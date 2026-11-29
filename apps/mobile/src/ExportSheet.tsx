@@ -2,8 +2,8 @@ import { getVideoThumbnails } from "@stackreel/engine";
 import { darkColors, fontSize, MIN_HIT_TARGET, radius, space } from "@stackreel/ui";
 import { File } from "expo-file-system";
 import { useKeepAwake } from "expo-keep-awake";
-import { useEffect, useState } from "react";
-import { Image, Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { AccessibilityInfo, Image, Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { Action, Screen, textStyles } from "./Screen";
 import type { SingleClipResolution } from "./clip-source";
 
@@ -41,8 +41,18 @@ export function ExportSheet({
   onShare,
 }: ExportSheetProps) {
   const busy = operation !== null;
-  const posterUri = operation?.kind === "export" ? null : outputUri;
+  const rendering = operation?.kind === "export";
+  const posterUri = rendering ? null : outputUri;
   const longestSide = Math.max(width, height);
+  const wasRendering = useRef(rendering);
+
+  useEffect(() => {
+    if (wasRendering.current && !rendering) {
+      const message = feedback?.message ?? (outputUri ? "MP4 ready." : null);
+      if (message) AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
+    }
+    wasRendering.current = rendering;
+  }, [rendering, feedback, outputUri]);
 
   function close() {
     if (!busy) onClose();
@@ -139,7 +149,7 @@ export function ExportSheet({
               {feedback.message}
             </Text>
           )}
-          {operation?.kind === "export" ? (
+          {rendering ? (
             <View style={styles.controls}>
               <ExportProgress progress={operation.progress} />
               <Action
@@ -274,6 +284,7 @@ const styles = StyleSheet.create({
   projectName: { color: darkColors.text, fontSize: fontSize["2xl"], fontWeight: "700" },
   spec: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     gap: space[3],
     borderTopColor: darkColors.border,
@@ -290,7 +301,7 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   frame: { borderColor: darkColors.accent, borderWidth: 2, borderRadius: radius.sm },
-  specText: { flex: 1 },
+  specText: { flexGrow: 1, maxWidth: "100%" },
   dimensions: { color: darkColors.text, fontVariant: ["tabular-nums"], fontSize: fontSize.lg, fontWeight: "600" },
   controls: { gap: space[3] },
   label: { color: darkColors.text, fontSize: fontSize.md, fontWeight: "600" },

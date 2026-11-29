@@ -1060,8 +1060,12 @@ export default function App() {
   }
 
   function hasExportFile(uri: string) {
-    const file = new File(uri);
-    if (file.exists && file.size > 0) return true;
+    try {
+      const file = new File(uri);
+      if (file.exists && file.size > 0) return true;
+    } catch {
+      // A cached movie may become inaccessible while its draft stays open.
+    }
     if (editor.kind === "template") storeTemplateDraft(editor, { ...templateDraft, outputUri: null });
     if (editor.kind === "single") storeSingleDraft(editor.draftId, { ...singleDraft, outputUri: null });
     setFeedback({ kind: "error", message: "The cached MP4 is unavailable. Tap Export MP4 to make a new copy." });
@@ -1374,7 +1378,8 @@ export default function App() {
             onBack={() => navigate({ ...editor.home })}
             onHistory={applyDraftHistory}
             onExport={() => {
-              if (source) begin({ kind: "export-sheet" });
+              if (!source || !begin({ kind: "export-sheet" })) return;
+              if (outputUri) hasExportFile(outputUri);
             }}
           />
         )

@@ -64,13 +64,15 @@ export function EditorNavigation({
             })}
           </View>
         )}
-        <Action
-          label="Export"
-          testID="editor-export-open"
-          disabled={busy || !canExport}
-          primary={canExport}
-          onPress={onExport}
-        />
+        <View style={styles.exportAction}>
+          <Action
+            label="Export"
+            testID="editor-export-open"
+            disabled={busy || !canExport}
+            primary={canExport}
+            onPress={onExport}
+          />
+        </View>
       </View>
     </View>
   );
@@ -85,7 +87,8 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     backgroundColor: darkColors.bg,
   },
-  row: { width: "100%", maxWidth: 440, flexDirection: "row", alignItems: "center", gap: space[1] },
+  row: { width: "100%", maxWidth: 440, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[1] },
+  exportAction: { maxWidth: "100%", marginLeft: "auto" },
   back: {
     flexDirection: "row",
     alignItems: "center",
@@ -94,7 +97,7 @@ const styles = StyleSheet.create({
     minWidth: MIN_HIT_TARGET,
     minHeight: MIN_HIT_TARGET,
     paddingLeft: space[2],
-    marginRight: "auto",
+    flexGrow: 1,
   },
   chevron: {
     width: 11,
