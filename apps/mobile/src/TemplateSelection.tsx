@@ -367,6 +367,63 @@ export function TemplateVideoSlots({
         onSelectSlot={onSelectSlot}
         onCueShot={onCueShot}
       />
+      {emptySlots.length >= 2 && (
+        <View style={[styles.panel, styles.slot]}>
+          <Text accessibilityRole="header" style={styles.cardTitle}>
+            Pick in this order
+          </Text>
+          <View style={styles.importList}>
+            {emptySlots.map((target, index) => {
+              const shotNumber = slots.findIndex(({ id }) => id === target.id) + 1;
+              const pickNumber = index + 1;
+              return (
+                <View
+                  key={target.id}
+                  accessible
+                  accessibilityLabel={`Pick ${pickNumber}, shot ${shotNumber}, ${target.label}, at least ${secondsLabel(target.minDurationUs, "long")}`}
+                  style={styles.importRow}
+                >
+                  <Text style={styles.pickNumber}>{pickNumber}</Text>
+                  <View style={styles.importDetails}>
+                    <Text style={styles.importShot}>
+                      {target.label}
+                      {emptySlots.length < slots.length && (
+                        <Text style={styles.shotReference}> · Shot {shotNumber}</Text>
+                      )}
+                    </Text>
+                    <Text style={styles.importMinimum}>{secondsLabel(target.minDurationUs)} minimum</Text>
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+          {recovery ? (
+            <>
+              <Text accessibilityRole="alert" style={textStyles.error}>
+                {recovery.error.message}
+              </Text>
+              <Text style={textStyles.body}>Choose a replacement to keep your other picks in order.</Text>
+              <Action
+                label={`Replace ${recovery.error.slot.label} from Photos`}
+                onPress={() => recovery.answer(true)}
+                primary
+              />
+              <Action label="Cancel import" onPress={() => recovery.answer(false)} />
+            </>
+          ) : (
+            <Action
+              label={
+                importingFrom === "Photos" && importingSlotId === undefined
+                  ? "Importing from Photos…"
+                  : "Choose videos from Photos"
+              }
+              onPress={() => onSelectOrdered(emptySlots)}
+              disabled={busy}
+              primary
+            />
+          )}
+        </View>
+      )}
       <View testID={`shot-inspector-${slot.id}`} style={[styles.panel, styles.slot]}>
         <View style={styles.slotCopy}>
           <Text accessibilityRole="header" style={styles.cardTitle}>
@@ -457,42 +514,6 @@ export function TemplateVideoSlots({
           {slotError.message}
         </Text>
       )}
-      {emptySlots.length >= 2 && (
-        <View style={[styles.panel, styles.slot]}>
-          <Text style={textStyles.body}>
-            Pick in slot order ·{" "}
-            {shots
-              .filter(({ status }) => status === "Empty")
-              .map(({ slot, number }) => `${number}. ${slot.label}`)
-              .join(" · ")}
-          </Text>
-          {recovery ? (
-            <>
-              <Text accessibilityRole="alert" style={textStyles.error}>
-                {recovery.error.message}
-              </Text>
-              <Text style={textStyles.body}>Choose a replacement to keep your other picks in order.</Text>
-              <Action
-                label={`Replace ${recovery.error.slot.label} from Photos`}
-                onPress={() => recovery.answer(true)}
-                primary
-              />
-              <Action label="Cancel import" onPress={() => recovery.answer(false)} />
-            </>
-          ) : (
-            <Action
-              label={
-                importingFrom === "Photos" && importingSlotId === undefined
-                  ? "Importing from Photos…"
-                  : "Choose videos from Photos"
-              }
-              onPress={() => onSelectOrdered(emptySlots)}
-              disabled={busy}
-              primary
-            />
-          )}
-        </View>
-      )}
       {swapPairs.length > 1 && !choosingSwap && (
         <Action label="Swap clips" testID="swap-video-slots" onPress={onChooseSwap} disabled={busy} />
       )}
@@ -515,8 +536,10 @@ export function TemplateVideoSlots({
   );
 }
 
-function secondsLabel(microseconds: number) {
-  return `${Number((microseconds / 1_000_000).toFixed(2))} s`;
+function secondsLabel(microseconds: number, unit: "short" | "long" = "short") {
+  const seconds = Number((microseconds / 1_000_000).toFixed(2));
+  if (unit === "long") return `${seconds} ${seconds === 1 ? "second" : "seconds"}`;
+  return `${seconds} s`;
 }
 
 const styles = StyleSheet.create({
@@ -551,6 +574,37 @@ const styles = StyleSheet.create({
   pressed: { backgroundColor: darkColors.elevated },
   disabled: { opacity: 0.55 },
   slot: { padding: space[3], gap: space[2] },
+  importList: { gap: space[1] },
+  importRow: { flexDirection: "row", alignItems: "baseline", gap: space[2] },
+  pickNumber: {
+    minWidth: space[6],
+    paddingHorizontal: space[1],
+    paddingVertical: space[1],
+    borderRadius: radius.sm,
+    overflow: "hidden",
+    backgroundColor: darkColors.elevated,
+    color: darkColors.accent,
+    fontSize: fontSize.sm,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+    textAlign: "center",
+  },
+  importDetails: {
+    flex: 1,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "baseline",
+    justifyContent: "space-between",
+    columnGap: space[2],
+  },
+  importShot: { maxWidth: "100%", color: darkColors.text, fontSize: fontSize.md, fontWeight: "600" },
+  shotReference: { color: darkColors.textMuted, fontSize: fontSize.sm, fontWeight: "400" },
+  importMinimum: {
+    maxWidth: "100%",
+    color: darkColors.textMuted,
+    fontSize: fontSize.sm,
+    fontVariant: ["tabular-nums"],
+  },
   slotCopy: { gap: space[1] },
   slotAction: { flexDirection: "row", flexWrap: "wrap", gap: space[2] },
 });

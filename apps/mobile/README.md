@@ -50,12 +50,16 @@ Tap **Clear video** on a filled slot or a slot with a missing saved video, then 
 This empties the slot in the saved draft and keeps your original video and other edits. Fill the slot again to
 restore preview and export, then export a new MP4 before sharing.
 
-When at least two video slots are empty, tap **Choose videos from Photos**. Pick videos in the numbered slot order
-shown above the button. You can choose fewer videos and fill the remaining slots later. Slots with a saved video
-or a missing-media warning are skipped until you clear them. If a video is too short or unreadable, the editor
-names its slot. Tap its **Replace … from Photos** button and pick one replacement. Your other picks keep their
-positions. To discard the selection, tap **Cancel import** or cancel the replacement picker. StackReel saves the
-videos together when every pick is ready, so one **Undo** removes the whole import.
+When at least two shots are empty, the guide below the storyboard lists them in Photos selection order, with the
+minimum length for each clip. In **Hook & Reveal**, pick at least three seconds for **Your hook shot**, two for
+**B-roll**, and four for **The reveal**. Tap **Choose videos from Photos** and select clips in the order shown
+in the guide. You can choose fewer clips and fill the remaining shots later. The guide skips filled shots and
+shots with missing media. [See the footage guide on iPhone](../../docs/ios-storyboard-import-guide.jpg).
+
+If a video is too short or unreadable, the editor names its slot. Tap its **Replace … from Photos** button and
+pick one replacement. Your other picks keep their positions. To discard the selection, tap **Cancel import** or
+cancel the replacement picker. StackReel saves the videos together when every pick is ready, so one **Undo**
+removes the whole import.
 [See how to replace a short B-roll clip on iPhone](../../docs/ios-ordered-import-recovery.png).
 
 Below the selected shot’s controls, tap **Swap Before and After** to exchange those two clips. In **Hook & Reveal**, the swap
@@ -251,7 +255,8 @@ offline to verify that all three movies ship with the app.
    an MP4 exported from silent clips. Edit a field and cancel, then reopen and apply the current wording. Check that
    **Share MP4** is still available both times. Tap **Back to templates**, reopen **Before / After**, and verify that
    the edits are still there. Reset and apply, then verify that the original text returns and sharing requires a new export.
-7. Open an empty **Hook & Reveal** draft and edit **Hook text**. Tap **Choose videos from Photos**, then choose a
+7. Open an empty **Hook & Reveal** draft and edit **Hook text**. Below the storyboard, check that the three shots
+   appear in order with minimums of three, two, and four seconds. Tap **Choose videos from Photos**, then choose a
    recognizable hook, a too-short video for **B-roll**, and a recognizable reveal. Tap **Cancel import** and check
    that all three slots are empty and the edited text is still there. Repeat the selection, tap **Replace B-roll
    from Photos**, and pick a valid video. Play the preview and verify all three positions. Tap **Undo import videos**

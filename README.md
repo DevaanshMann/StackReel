@@ -468,7 +468,7 @@ _Runs in parallel with Phase 3._
    - [ ] Categories and filters: _Trending style_, _Travel_, _Food_, _Fitness_, _Talking head_, _Product_
    - [ ] Template detail: preview, slot count, duration, "Use template"
 3. **Fill slots**
-   - [x] Select iOS videos from Photos in slot order and replace an invalid pick within the same import
+   - [x] See the remaining shots and their minimum clip lengths in the iOS storyboard, pick videos in order from Photos, and replace an invalid pick within the same import
    - [ ] Select Android videos in order and assign them to template slots
    - [x] Select shots from an iOS storyboard to trim, reframe, adjust volume, or replace footage
    - [ ] Select shots in the Android slot strip
