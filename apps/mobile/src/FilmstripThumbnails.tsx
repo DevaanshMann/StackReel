@@ -4,9 +4,8 @@ import { darkColors } from "@stackreel/ui";
 import { memo, useEffect, useMemo, useState } from "react";
 import { Image, StyleSheet, View } from "react-native";
 import { canvas } from "./clip-source";
+import type { ReelFilmstripSample } from "./reel-filmstrip";
 import { filmstripSamples } from "./trim-filmstrip";
-
-type ThumbnailRequest = { uri: string; timesUs: number[] };
 
 export const FilmstripThumbnails = memo(function FilmstripThumbnails({
   uri,
@@ -19,32 +18,53 @@ export const FilmstripThumbnails = memo(function FilmstripThumbnails({
   endFrame: number;
   onUnavailableChange?: (unavailable: boolean) => void;
 }) {
-  const request = useMemo<ThumbnailRequest>(
-    () => ({
-      uri,
-      timesUs: filmstripSamples(firstFrame, endFrame).map((frame) => frameToUs(frame, canvas.fps)),
-    }),
+  const samples = useMemo(
+    () => filmstripSamples(firstFrame, endFrame).map((frame) => ({ uri, timeUs: frameToUs(frame, canvas.fps) })),
     [uri, firstFrame, endFrame],
   );
-  const [result, setResult] = useState<{ request: ThumbnailRequest; frames: (string | null)[] } | null>(null);
-  const frames = result?.request === request ? result.frames : null;
+  return <FootageThumbnails samples={samples} onUnavailableChange={onUnavailableChange} />;
+});
+
+export const FootageThumbnails = memo(function FootageThumbnails({
+  samples,
+  onUnavailableChange,
+}: {
+  samples: readonly ReelFilmstripSample[];
+  onUnavailableChange?: ((unavailable: boolean) => void) | undefined;
+}) {
+  const [result, setResult] = useState<{ samples: typeof samples; frames: (string | null)[] } | null>(null);
+  const frames = result?.samples === samples ? result.frames : null;
   const unavailable = frames !== null && !frames.some(Boolean);
 
   useEffect(() => {
     let active = true;
     async function load() {
-      try {
-        const frames = await getVideoThumbnails(request.uri, request.timesUs);
-        if (active) setResult({ request, frames });
-      } catch {
-        if (active) setResult({ request, frames: [] });
-      }
+      const groups = new Map<string, { index: number; timeUs: number }[]>();
+      samples.forEach((sample, index) => {
+        if (!sample) return;
+        const group = groups.get(sample.uri) ?? [];
+        group.push({ index, timeUs: sample.timeUs });
+        groups.set(sample.uri, group);
+      });
+      const frames = Array<string | null>(samples.length).fill(null);
+      await Promise.all(
+        Array.from(groups, async ([uri, group]) => {
+          const times = [...new Set(group.map(({ timeUs }) => timeUs))];
+          try {
+            const thumbnails = await getVideoThumbnails(uri, times);
+            for (const { index, timeUs } of group) frames[index] = thumbnails[times.indexOf(timeUs)] ?? null;
+          } catch {
+            // A missing source leaves only its own tiles empty.
+          }
+        }),
+      );
+      if (active) setResult({ samples, frames });
     }
     void load();
     return () => {
       active = false;
     };
-  }, [request]);
+  }, [samples]);
 
   useEffect(() => {
     onUnavailableChange?.(unavailable);
@@ -52,10 +72,10 @@ export const FilmstripThumbnails = memo(function FilmstripThumbnails({
 
   function markUnavailable(index: number) {
     setResult((previous) => {
-      if (previous?.request !== request || !previous.frames[index]) return previous;
+      if (previous?.samples !== samples || !previous.frames[index]) return previous;
       const frames = [...previous.frames];
       frames[index] = null;
-      return { request, frames };
+      return { samples, frames };
     });
   }
 
@@ -66,10 +86,10 @@ export const FilmstripThumbnails = memo(function FilmstripThumbnails({
       importantForAccessibility="no-hide-descendants"
       style={styles.track}
     >
-      {request.timesUs.map((time, index) => {
+      {samples.map((_, index) => {
         const frame = frames?.[index];
         return (
-          <View key={time} style={styles.tile}>
+          <View key={index} style={styles.tile}>
             {frame && (
               <Image
                 accessible={false}
