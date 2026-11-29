@@ -1,0 +1,151 @@
+import { describe, expect, it, vi } from "vitest";
+import { createPreviewSeeker } from "../src/preview-seek";
+
+function setup() {
+  const pending: { resolve: () => void; reject: (error: Error) => void }[] = [];
+  const seek = vi.fn((_seconds: number) => new Promise<void>((resolve, reject) => pending.push({ resolve, reject })));
+  const onTarget = vi.fn();
+  const onReached = vi.fn();
+  const onError = vi.fn();
+  const seeker = createPreviewSeeker({ seek, onTarget, onReached, onError });
+
+  async function finish(error?: Error) {
+    expect(pending).toHaveLength(1);
+    const next = pending.shift()!;
+    if (error) next.reject(error);
+    else next.resolve();
+    await Promise.resolve();
+  }
+
+  return { seeker, seek, onTarget, onReached, onError, finish };
+}
+
+describe("preview seeking", () => {
+  it("shows the latest drag target immediately and seeks to the release position after a rapid reversal", async () => {
+    const { seeker, seek, onTarget, onReached, onError, finish } = setup();
+    seeker.scrub("start", 0.1, 10);
+    seeker.scrub("change", 0.9, 10);
+    seeker.scrub("change", 0.3, 10);
+    expect(onTarget.mock.calls).toEqual([[1], [9], [3]]);
+    expect(seeker.dragging).toBe(true);
+    expect(seek.mock.calls).toEqual([[1]]);
+    await finish();
+    expect(seek.mock.calls).toEqual([[1], [3]]);
+    expect(onReached).not.toHaveBeenCalled();
+
+    seeker.scrub("change", 0.6, 10);
+    seeker.scrub("complete", 0.4, 10);
+    expect(seeker.dragging).toBe(false);
+    expect(seeker.targetSeconds).toBe(4);
+    await finish(new Error("obsolete seek"));
+    expect(seek.mock.calls).toEqual([[1], [3], [4]]);
+    await finish();
+    expect(onReached.mock.calls).toEqual([[{ seconds: 4, held: false }]]);
+    expect(seeker.targetSeconds).toBeNull();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("preserves playback intent while holding the end and when releasing back in the middle", async () => {
+    const { seeker, onReached, finish } = setup();
+    seeker.scrub("start", 1, 10);
+    await finish();
+    expect(onReached).toHaveBeenLastCalledWith({ seconds: 10, held: true });
+    seeker.scrub("change", 0.6, 10);
+    seeker.scrub("complete", 0.6, 10);
+    await finish();
+    expect(onReached).toHaveBeenLastCalledWith({ seconds: 6, held: false });
+
+    seeker.scrub("start", 0.6, 10);
+    seeker.scrub("change", 1, 10);
+    seeker.scrub("complete", 1, 10);
+    await finish();
+    await finish();
+    expect(onReached).toHaveBeenLastCalledWith({ seconds: 10, held: false, playing: false });
+  });
+
+  it("lets a new drag take over before the preceding release has reached its frame", async () => {
+    const { seeker, seek, onReached, finish } = setup();
+    seeker.scrub("start", 0.2, 10);
+    seeker.scrub("complete", 0.7, 10);
+    seeker.scrub("start", 0.7, 10);
+    seeker.scrub("change", 0.4, 10);
+    await finish();
+    await finish();
+    expect(seek.mock.calls).toEqual([[2], [4]]);
+    expect(onReached.mock.calls).toEqual([[{ seconds: 4, held: true }]]);
+    expect(seeker.dragging).toBe(true);
+  });
+
+  it("honors a jump during a drag and ignores the interrupted gesture until a fresh touch", async () => {
+    const { seeker, seek, onReached, finish } = setup();
+    seeker.scrub("start", 0.3, 10);
+    seeker.jump(0, 10, true);
+    expect(seeker.dragging).toBe(false);
+    expect(seeker.scrub("change", 0.5, 10)).toBe(false);
+    expect(seeker.scrub("complete", 0.8, 10)).toBe(false);
+    await finish();
+    await finish();
+    expect(seek.mock.calls).toEqual([[3], [0]]);
+    expect(onReached.mock.calls).toEqual([[{ seconds: 0, held: false, playing: true }]]);
+    expect(seeker.scrub("start", 0.2, 10)).toBe(true);
+    await finish();
+    expect(onReached).toHaveBeenLastCalledWith({ seconds: 2, held: true });
+  });
+
+  it("settles the latest shot cue and accepts a fresh track tap after an interrupted release", async () => {
+    const { seeker, seek, onReached, finish } = setup();
+    seeker.scrub("start", 0.3, 10);
+    seeker.jump(4, 10, false);
+    seeker.jump(8, 10, false);
+    expect(seeker.scrub("complete", 0.3, 10)).toBe(false);
+    await finish();
+    await finish();
+    expect(onReached.mock.calls).toEqual([[{ seconds: 8, held: false, playing: false }]]);
+
+    seeker.scrub("start", 0.55, 10);
+    seeker.scrub("complete", 0.55, 10);
+    await finish();
+    expect(seek.mock.calls).toEqual([[3], [8], [5.5]]);
+    expect(onReached).toHaveBeenLastCalledWith({ seconds: 5.5, held: false });
+  });
+
+  it.each([undefined, new Error("unloaded")])("discards outstanding work on cancellation", async (cause) => {
+    const { seeker, seek, onError, onReached, finish } = setup();
+    seeker.scrub("start", 0.2, 10);
+    seeker.scrub("change", 0.8, 10);
+    seeker.cancel();
+    expect(seeker.dragging).toBe(false);
+    expect(seeker.targetSeconds).toBeNull();
+    expect(seeker.scrub("complete", 0.8, 10)).toBe(false);
+    await finish(cause);
+    expect(seek.mock.calls).toEqual([[2]]);
+    expect(onReached).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("retries a failed held seek on release and reports a failure of that final seek", async () => {
+    const { seeker, seek, onError, onReached, finish } = setup();
+    seeker.scrub("start", 0.4, 10);
+    await finish(new Error("interrupted"));
+    expect(seeker.dragging).toBe(true);
+    expect(onError).not.toHaveBeenCalled();
+    seeker.scrub("complete", 0.4, 10);
+    expect(seek.mock.calls).toEqual([[4], [4]]);
+    const cause = new Error("unavailable frame");
+    await finish(cause);
+    expect(onError.mock.calls).toEqual([[cause]]);
+    expect(onReached).not.toHaveBeenCalled();
+    expect(seeker.targetSeconds).toBeNull();
+  });
+
+  it("retries the exact release frame if the live seek it reused was interrupted", async () => {
+    const { seeker, seek, onError, onReached, finish } = setup();
+    seeker.scrub("start", 0.4, 10);
+    seeker.scrub("complete", 0.4, 10);
+    await finish(new Error("interrupted"));
+    expect(seek.mock.calls).toEqual([[4], [4]]);
+    expect(onError).not.toHaveBeenCalled();
+    await finish();
+    expect(onReached).toHaveBeenCalledExactlyOnceWith({ seconds: 4, held: false });
+  });
+});

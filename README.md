@@ -480,6 +480,7 @@ _Runs in parallel with Phase 3._
    - [ ] Crop and reframe: pinch and drag inside the 9:16 frame, with face-centered auto-reframe as a stretch goal
 4. **Preview & tweak**
    - [x] Full-screen iOS reel preview with play/pause and a scrubber
+   - [x] Find cuts by scrubbing a footage filmstrip with live picture updates in both iOS editors
    - [ ] Full-screen Android reel preview with play/pause and a scrubber
    - [x] iOS template preview safe-zone toggle for TikTok, Reels, and Shorts
    - [ ] Android template preview safe-zone toggle
