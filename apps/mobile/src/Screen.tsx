@@ -10,6 +10,7 @@ export type ScreenRef = { saveScrollPosition: () => void };
 export function Screen({
   ref,
   children,
+  header,
   footer,
   page,
   title = "StackReel",
@@ -19,6 +20,7 @@ export function Screen({
 }: {
   ref?: Ref<ScreenRef>;
   children: ReactNode;
+  header?: ReactNode;
   footer?: ReactNode;
   page?: string;
   title?: string | null;
@@ -79,6 +81,7 @@ export function Screen({
     <SafeAreaProvider>
       <SafeAreaView style={styles.safeArea}>
         <StatusBar barStyle="light-content" hidden={fullScreen} />
+        {header}
         <ScrollView
           ref={scroll}
           key={page}

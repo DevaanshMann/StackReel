@@ -10,7 +10,7 @@ export type ClipMetadata = { width: number; height: number; startUs: number; dur
 export type SingleClipFit = "contain" | "cover";
 export type SingleClipResolution = 720 | 1080;
 
-const exportCanvases: Record<SingleClipResolution, PlanCanvas> = {
+export const exportCanvases: Readonly<Record<SingleClipResolution, PlanCanvas>> = {
   720: canvas,
   1080: { ...canvas, width: 1080, height: 1920 },
 };
