@@ -428,6 +428,7 @@ const styles = StyleSheet.create({
   time: { ...textStyles.muted, fontVariant: ["tabular-nums"] },
   safeZoneControl: {
     minHeight: MIN_HIT_TARGET,
+    maxWidth: "100%",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",

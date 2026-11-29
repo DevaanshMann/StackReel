@@ -38,7 +38,9 @@ ends the history for that session. Reopening the draft resumes at the saved resu
 
 In a finished template or an imported single clip, the filmstrip shows footage from across the reel.
 Tap to jump, or drag the playhead and watch the picture change under your finger. A playing reel resumes
-when you lift your finger. A paused reel stays on the frame you chose.
+when you lift your finger unless you reach the end. A paused reel stays on the frame you chose.
+[See the iOS preview filmstrip](../../docs/ios-live-preview-filmstrip.jpg).
+
 Tap **Full screen** to inspect the cut at a larger size. Tap **Exit full screen** to return to the same position.
 On templates, you can also check the safe-zone guide while watching full screen.
 [See a template in full screen on iPhone](../../docs/ios-fullscreen-reel-preview.png).
