@@ -1,0 +1,84 @@
+type ScrubPhase = "start" | "change" | "complete";
+type PreviewSeek = { seconds: number; held: boolean; playing?: boolean };
+
+export function createPreviewSeeker({
+  seek,
+  onTarget,
+  onReached,
+  onError,
+}: {
+  seek: (seconds: number) => Promise<void>;
+  onTarget: (seconds: number) => void;
+  onReached: (result: PreviewSeek) => void;
+  onError: (cause: unknown) => void;
+}) {
+  let gesture: "idle" | "dragging" | "interrupted" = "idle";
+  let latest: PreviewSeek | null = null;
+  let running = false;
+
+  async function drain() {
+    running = true;
+    while (latest) {
+      const request: PreviewSeek = latest;
+      const startedWhileHeld = request.held;
+      try {
+        await seek(request.seconds);
+      } catch (cause) {
+        if (latest === request) {
+          // A release that adopted this failed live seek still needs its final frame.
+          if (startedWhileHeld && !request.held) continue;
+          latest = null;
+          // A subsequent move or release can retry an interrupted intermediate seek.
+          if (!request.held) onError(cause);
+        }
+        continue;
+      }
+      if (latest === request) {
+        latest = null;
+        onReached(request);
+      }
+    }
+    running = false;
+  }
+
+  function request(target: number, duration: number, held: boolean, playing?: boolean) {
+    const seconds = Math.max(0, Math.min(target, duration));
+    const playback = !held && seconds === duration ? false : playing;
+    // A release at the in-flight position can use that exact seek's completion.
+    if (latest?.seconds !== seconds) latest = { seconds, held };
+    latest.held = held;
+    if (playback === undefined) delete latest.playing;
+    else latest.playing = playback;
+    onTarget(seconds);
+    if (!running) void drain();
+  }
+
+  return {
+    get dragging() {
+      return gesture === "dragging";
+    },
+    get targetSeconds() {
+      return latest?.seconds ?? null;
+    },
+    scrub(phase: ScrubPhase, fraction: number, duration: number) {
+      if (!Number.isFinite(fraction) || !Number.isFinite(duration) || duration <= 0) return false;
+      if (phase === "start") gesture = "dragging";
+      if (gesture === "interrupted") {
+        if (phase === "complete") gesture = "idle";
+        return false;
+      }
+      if (phase === "complete") gesture = "idle";
+      request(Math.max(0, Math.min(1, fraction)) * duration, duration, gesture === "dragging");
+      return true;
+    },
+    jump(seconds: number, duration: number, playing?: boolean) {
+      if (!Number.isFinite(seconds) || !Number.isFinite(duration) || duration <= 0) return;
+      if (gesture === "dragging") gesture = "interrupted";
+      request(seconds, duration, false, playing);
+    },
+    cancel() {
+      latest = null;
+      if (gesture === "dragging") gesture = "interrupted";
+    },
+  };
+}

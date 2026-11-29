@@ -58,9 +58,9 @@ export function ReelTimeline({
     const x = touch.x + (touch.intent === "drag" ? dx : 0);
     const next = Math.max(0, Math.min(1, (x - inset) / touch.width));
     touch.lastFraction = next;
+    if (!wasDragging) onStart(next);
     if (released) onComplete(next);
     else if (wasDragging) onChange(next);
-    else onStart(next);
   }
 
   const position = `${Math.min(1, Math.max(0, fraction)) * 100}%` as const;

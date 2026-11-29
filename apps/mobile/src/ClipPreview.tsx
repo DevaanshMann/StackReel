@@ -5,11 +5,13 @@ import type { StackReelPreviewViewRef } from "@stackreel/engine";
 import { MIN_HIT_TARGET, darkColors, neutral, radius, space } from "@stackreel/ui";
 import { useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode, Ref } from "react";
-import { Pressable, ScrollView, StyleSheet, Switch, Text, useWindowDimensions, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import type { ViewProps, ViewStyle } from "react-native";
 import { useSafeAreaFrame, useSafeAreaInsets } from "react-native-safe-area-context";
+import { ReelTimeline } from "./ReelTimeline";
 import { SafeZoneOverlay } from "./SafeZoneOverlay";
 import { Action, textStyles } from "./Screen";
+import { createPreviewSeeker } from "./preview-seek";
 import { fitPreviewCanvas } from "./template-safe-zones";
 import type { SafeZoneGuide } from "./template-safe-zones";
 
@@ -73,8 +75,6 @@ export function ClipPreview({
   fullScreen?: { active: boolean; disabled: boolean; onChange: (expanded: boolean) => void };
 }) {
   const preview = useRef<StackReelPreviewViewRef>(null);
-  const dragging = useRef(false);
-  const pendingSeek = useRef<{ seconds: number } | null>(null);
   const cueBeforeReady = useRef<number | null>(trimEndStillUs === undefined ? null : trimEndStillUs / US_PER_SECOND);
   const replayFromStart = useRef(trimEndStillUs !== undefined);
   const [duration, setDuration] = useState(0);
@@ -83,59 +83,66 @@ export function ClipPreview({
   const [playing, setPlaying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showSafeZones, setShowSafeZones] = useState(false);
+  const [seeker] = useState(() =>
+    createPreviewSeeker({
+      seek(seconds) {
+        if (!preview.current) throw new Error("The preview is unavailable.");
+        return preview.current.seekTo(seconds);
+      },
+      onTarget(seconds) {
+        setScrubPosition(seconds);
+        setError(null);
+      },
+      onReached({ seconds, held, playing: nextPlaying }) {
+        setPosition(seconds);
+        if (held) return;
+        if (nextPlaying !== undefined) setPlaying(nextPlaying);
+        if (nextPlaying) replayFromStart.current = false;
+        setScrubPosition(null);
+      },
+      onError(cause) {
+        setPlaying(false);
+        setScrubPosition(null);
+        setError(errorMessage("Couldn’t move the playhead.", cause));
+      },
+    }),
+  );
+
+  useLayoutEffect(() => () => seeker.cancel(), [seeker]);
+  useLayoutEffect(() => {
+    if (suspended) {
+      seeker.cancel();
+      setScrubPosition(null);
+    }
+  }, [seeker, suspended]);
 
   useImperativeHandle(ref, () => ({
     cueShot(timeUs) {
       replayFromStart.current = false;
       setPlaying(false);
       const seconds = timeUs / US_PER_SECOND;
-      if (duration > 0) void seekToSeconds(seconds, duration);
+      if (duration > 0 && !suspended) seeker.jump(seconds, duration, false);
       else cueBeforeReady.current = seconds;
     },
   }));
 
   useLayoutEffect(() => {
     // The native ready event and a card tap can arrive in the same render batch.
-    if (duration > 0 && cueBeforeReady.current !== null) {
-      void seekToSeconds(cueBeforeReady.current, duration, replayFromStart.current);
+    if (!suspended && duration > 0 && cueBeforeReady.current !== null) {
+      seeker.jump(cueBeforeReady.current, duration, false);
       cueBeforeReady.current = null;
     }
-  }, [duration]);
+  }, [duration, seeker, suspended]);
 
-  async function seekToSeconds(target: number, durationSeconds: number, replay = false) {
-    replayFromStart.current = replay;
-    dragging.current = false;
-    const view = preview.current;
-    if (!view || durationSeconds <= 0) return;
-
-    const seconds = Math.max(0, Math.min(target, durationSeconds));
-    const request = { seconds };
-    pendingSeek.current = request;
-    setScrubPosition(seconds);
-    setError(null);
-    if (seconds >= durationSeconds) setPlaying(false);
-    try {
-      await view.seekTo(seconds);
-      if (preview.current !== view || pendingSeek.current !== request) return;
-      setPosition(seconds);
-      return true;
-    } catch (cause) {
-      if (preview.current === view && pendingSeek.current === request) {
-        setPlaying(false);
-        setError(errorMessage("Couldn’t move the playhead.", cause));
-      }
-    } finally {
-      if (preview.current === view && pendingSeek.current === request) {
-        pendingSeek.current = null;
-        setScrubPosition(null);
-      }
-    }
+  function scrub(phase: "start" | "change" | "complete", fraction: number) {
+    if (!suspended && seeker.scrub(phase, fraction, duration)) replayFromStart.current = false;
   }
 
-  async function togglePlayback() {
+  function togglePlayback() {
+    if (suspended || seeker.dragging || seeker.targetSeconds !== null) return;
     if (!playing && replayFromStart.current) {
-      if (!(await seekToSeconds(0, duration, true))) return;
-      replayFromStart.current = false;
+      seeker.jump(0, duration, true);
+      return;
     }
     setPlaying((wasPlaying) => !wasPlaying);
   }
@@ -143,7 +150,6 @@ export function ClipPreview({
   const expanded = fullScreen?.active ?? false;
   const windowFrame = useSafeAreaFrame();
   const insets = useSafeAreaInsets();
-  const { fontScale } = useWindowDimensions();
   // A ScrollView can offer its content the height of the entire inline editor.
   const fullHeight = Math.max(0, windowFrame.height - insets.top - insets.bottom);
   // Leave room for the project header, transport and tool dock on shorter phones.
@@ -152,9 +158,9 @@ export function ClipPreview({
   const inlineWidth = singleWorkspace ? workspaceWidth : storyboard ? 152 : previewMaxWidth;
   const seekDisabled = suspended || duration <= 0;
   const visiblePosition = scrubPosition ?? position;
-  const inlineStoryboard = storyboard && !expanded;
-  const inlineWorkspace = singleWorkspace && !expanded;
-  const wrapTransport = inlineWorkspace && fontScale >= 1.6;
+  const fraction = duration > 0 ? Math.max(0, Math.min(1, visiblePosition / duration)) : 0;
+  const workspace = storyboard || singleWorkspace;
+  const inlineWorkspace = workspace && !expanded;
   const fullScreenControl = fullScreen && (
     <Action
       testID={expanded ? "preview-fullscreen-close" : "preview-fullscreen-open"}
@@ -203,70 +209,94 @@ export function ClipPreview({
       </View>
     </Pressable>
   );
+  const playControl = (
+    <Action
+      label={playing ? "Pause" : "Play"}
+      onPress={togglePlayback}
+      disabled={seekDisabled || scrubPosition !== null}
+    />
+  );
+  const onStart = (fraction: number) => scrub("start", fraction);
+  const onChange = (fraction: number) => scrub("change", fraction);
+  const onComplete = (fraction: number) => scrub("complete", fraction);
+  const timesUnderTrack = !workspace || !!safeZoneGuide;
+  const timeline = (
+    <View
+      style={workspace ? styles.workspaceTimeline : styles.timeline}
+      testID="preview-position"
+      accessible
+      accessibilityRole="adjustable"
+      accessibilityLabel="Video position"
+      accessibilityValue={{ text: `${timeLabel(visiblePosition)} of ${timeLabel(duration)}` }}
+      accessibilityState={{ disabled: seekDisabled }}
+      accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
+      onAccessibilityAction={({ nativeEvent: { actionName } }) => {
+        if (seekDisabled || seeker.dragging || (actionName !== "increment" && actionName !== "decrement")) return;
+        const step = Math.min(5, duration / 10);
+        const from = seeker.targetSeconds ?? position;
+        replayFromStart.current = false;
+        seeker.jump(from + (actionName === "increment" ? step : -step), duration);
+      }}
+    >
+      <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        {workspace ? (
+          <ReelTimeline
+            source={source}
+            fraction={fraction}
+            disabled={seekDisabled}
+            onStart={onStart}
+            onChange={onChange}
+            onComplete={onComplete}
+          />
+        ) : (
+          <Slider
+            testID="preview-position-slider"
+            accessible={false}
+            disabled={seekDisabled}
+            value={duration > 0 ? position / duration : 0}
+            minimumTrackTintColor={darkColors.accent}
+            maximumTrackTintColor={darkColors.border}
+            thumbTintColor={darkColors.text}
+            style={styles.slider}
+            tapToSeek
+            onSlidingStart={onStart}
+            onValueChange={onChange}
+            onSlidingComplete={onComplete}
+          />
+        )}
+        {timesUnderTrack && (
+          <View style={styles.timestamps}>
+            <Text style={styles.time}>{timeLabel(visiblePosition)}</Text>
+            <Text style={styles.time}>{timeLabel(duration)}</Text>
+          </View>
+        )}
+      </View>
+    </View>
+  );
+
   const playbackControls = (
     <>
-      <View style={[styles.transport, wrapTransport && styles.wrappedTransport]}>
-        <Action
-          label={playing ? "Pause" : "Play"}
-          onPress={() => void togglePlayback()}
-          disabled={duration <= 0 || suspended || scrubPosition !== null}
-        />
-        {wrapTransport && expandControl}
-        <View
-          style={wrapTransport ? styles.wrappedTimeline : styles.timeline}
-          testID="preview-position"
-          accessible
-          accessibilityRole="adjustable"
-          accessibilityLabel="Video position"
-          accessibilityValue={{ text: `${timeLabel(visiblePosition)} of ${timeLabel(duration)}` }}
-          accessibilityState={{ disabled: seekDisabled }}
-          accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
-          onAccessibilityAction={({ nativeEvent: { actionName } }) => {
-            if (seekDisabled || dragging.current || (actionName !== "increment" && actionName !== "decrement")) return;
-            const step = Math.min(5, duration / 10);
-            const from = pendingSeek.current?.seconds ?? position;
-            const seconds = Math.min(duration, Math.max(0, from + (actionName === "increment" ? step : -step)));
-            void seekToSeconds(seconds, duration);
-          }}
-        >
-          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-            <Slider
-              testID="preview-position-slider"
-              accessible={false}
-              disabled={seekDisabled}
-              value={duration > 0 ? position / duration : 0}
-              minimumTrackTintColor={darkColors.accent}
-              maximumTrackTintColor={darkColors.border}
-              thumbTintColor={darkColors.text}
-              style={styles.slider}
-              tapToSeek
-              onSlidingStart={(fraction) => {
-                dragging.current = true;
-                pendingSeek.current = null;
-                setScrubPosition(fraction * duration);
-              }}
-              onValueChange={(fraction) => {
-                if (dragging.current) setScrubPosition(fraction * duration);
-                else void seekToSeconds(fraction * duration, duration);
-              }}
-              onSlidingComplete={(fraction) => void seekToSeconds(fraction * duration, duration)}
-            />
-            <View style={styles.timestamps}>
-              <Text style={styles.time}>{timeLabel(visiblePosition)}</Text>
-              <Text style={styles.time}>{timeLabel(duration)}</Text>
-            </View>
+      {workspace ? (
+        <>
+          {timeline}
+          <View style={styles.workspaceTransport}>
+            {playControl}
+            {!timesUnderTrack && (
+              <Text accessibilityElementsHidden importantForAccessibility="no" style={styles.time}>
+                {timeLabel(visiblePosition)} / {timeLabel(duration)}
+              </Text>
+            )}
+            {safeZoneControl}
+            {inlineWorkspace ? expandControl : fullScreenControl}
           </View>
-        </View>
-        {!wrapTransport && expandControl}
-      </View>
-      {inlineStoryboard ? (
-        <View style={styles.previewOptions}>
-          {safeZoneControl}
-          {fullScreenControl}
-        </View>
+        </>
       ) : (
-        safeZoneControl
+        <View style={styles.transport}>
+          {playControl}
+          {timeline}
+        </View>
       )}
+      {!workspace && safeZoneControl}
       {error && (
         <Text accessibilityRole="alert" style={textStyles.error}>
           {error}
@@ -280,12 +310,10 @@ export function ClipPreview({
       accessibilityViewIsModal={expanded}
       onAccessibilityEscape={expanded ? () => fullScreen?.onChange(false) : undefined}
       style={
-        expanded
-          ? [styles.fullPreview, { height: fullHeight }]
-          : [styles.controls, (storyboard || singleWorkspace) && styles.previewCard]
+        expanded ? [styles.fullPreview, { height: fullHeight }] : [styles.controls, workspace && styles.previewCard]
       }
     >
-      {!inlineStoryboard && !inlineWorkspace && fullScreenControl}
+      {!workspace && fullScreenControl}
       <PreviewFrame
         canvas={canvas}
         maxWidth={viewport?.maxWidth ?? inlineWidth}
@@ -300,14 +328,13 @@ export function ClipPreview({
             playing={playing && !suspended && scrubPosition === null}
             onReady={({ nativeEvent }) => setDuration(nativeEvent.durationSeconds)}
             onPositionChange={({ nativeEvent }) => {
-              if (duration <= 0 || dragging.current || pendingSeek.current) return;
+              if (duration <= 0 || seeker.dragging || seeker.targetSeconds !== null) return;
               const seconds = nativeEvent.positionSeconds;
               setPosition(Math.min(seconds, duration));
               if (seconds >= duration) setPlaying(false);
             }}
             onError={({ nativeEvent }) => {
-              dragging.current = false;
-              pendingSeek.current = null;
+              seeker.cancel();
               cueBeforeReady.current = null;
               setScrubPosition(null);
               setPlaying(false);
@@ -323,7 +350,7 @@ export function ClipPreview({
         <ScrollView
           scrollEnabled={expanded}
           style={expanded && styles.fullTransport}
-          contentContainerStyle={styles.controls}
+          contentContainerStyle={workspace ? styles.workspaceControls : styles.controls}
         >
           {playbackControls}
         </ScrollView>
@@ -369,7 +396,8 @@ const styles = StyleSheet.create({
     padding: space[3],
     gap: space[1],
   },
-  previewOptions: {
+  workspaceControls: { gap: space[1] },
+  workspaceTransport: {
     flexDirection: "row",
     flexWrap: "wrap",
     alignItems: "center",
@@ -377,8 +405,7 @@ const styles = StyleSheet.create({
     gap: space[2],
   },
   transport: { flexDirection: "row", alignItems: "center", gap: space[3] },
-  wrappedTransport: { flexWrap: "wrap", justifyContent: "space-between", rowGap: space[1] },
-  wrappedTimeline: { width: "100%" },
+  workspaceTimeline: { width: "100%" },
   expandButton: {
     width: MIN_HIT_TARGET,
     height: MIN_HIT_TARGET,
