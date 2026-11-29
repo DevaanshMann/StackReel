@@ -3,7 +3,6 @@ import { addExportProgressListener, cancelExport, exportMP4, probeVideo } from "
 import { darkColors, fontSize, radius, space } from "@stackreel/ui";
 import { randomUUID } from "expo-crypto";
 import { File } from "expo-file-system";
-import { useKeepAwake } from "expo-keep-awake";
 import { Asset, requestPermissionsAsync } from "expo-media-library";
 import { isAvailableAsync, shareAsync } from "expo-sharing";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -11,6 +10,8 @@ import type { ComponentRef } from "react";
 import { AccessibilityInfo, Alert, Pressable, StyleSheet, Text, View } from "react-native";
 import { ClipPreview, PreviewFrame, errorMessage } from "./ClipPreview";
 import type { ClipPreviewRef } from "./ClipPreview";
+import { EditorNavigation } from "./EditorNavigation";
+import { ExportSheet } from "./ExportSheet";
 import { ReframeSheet } from "./ReframeSheet";
 import { Action, Screen, textStyles } from "./Screen";
 import type { ScreenRef } from "./Screen";
@@ -27,7 +28,7 @@ import { TemplateTextEditor } from "./TemplateTextEditor";
 import { TemplateTrim } from "./TemplateTrim";
 import { TemplateVolume, VolumeSheet } from "./TemplateVolume";
 import { VideoImportActions } from "./VideoImportActions";
-import { canvas as singleClipCanvas } from "./clip-source";
+import { canvas as singleClipCanvas, exportCanvases } from "./clip-source";
 import type { ClipFrameRange, SingleClipFit, SingleClipResolution } from "./clip-source";
 import { clearDraftExport, restoreDraftExport, retainDraftExport } from "./draft-export";
 import { discardPickerCopy } from "./draft-files";
@@ -131,11 +132,13 @@ type MusicEdit = { kind: "music-volume" | "music-start"; editor: TemplateEditor;
 type SlotSwap = { kind: "swap"; editor: TemplateEditor; draft: TemplateDraft };
 type TextEdit = { kind: "text"; editor: TemplateEditor; textOverrides: TemplateTextOverrides };
 type ExportJob = { kind: "export"; id: string; cancelling: boolean };
+type ExportSheetSession = { kind: "export-sheet" };
 type Operation =
   | ImportOperation
   | { kind: "sample" }
   | { kind: "example"; template: MobileTemplate; source: number }
   | { kind: "fullscreen" }
+  | ExportSheetSession
   | SlotEdit
   | SingleTrimEdit
   | { kind: "single-reframe" | "single-volume" | "single-caption"; clip: SingleClip }
@@ -354,21 +357,21 @@ export default function App() {
     return activeOperation.current === operation && isCurrentScreen();
   }
 
-  function begin(operation: Operation) {
-    if (activeOperation.current || !isCurrentScreen()) return false;
+  function begin(operation: Operation, from: ExportSheetSession | null = null) {
+    if (activeOperation.current !== from || !isCurrentScreen()) return false;
     activeOperation.current = operation;
     setActivity(operation.kind === "export" ? { ...operation, progress: 0 } : operation);
     if (operation.kind !== "fullscreen") {
-      setFrameOpen(false);
+      if (operation.kind !== "export-sheet" && from === null) setFrameOpen(false);
       setFeedback(null);
     }
     return true;
   }
 
-  function finish(operation: Operation) {
+  function finish(operation: Operation, returnTo: ExportSheetSession | null = null) {
     if (activeOperation.current !== operation) return;
-    activeOperation.current = null;
-    setActivity(null);
+    activeOperation.current = returnTo;
+    setActivity(returnTo);
   }
 
   function resetDraftSession(next: Editor) {
@@ -888,7 +891,13 @@ export default function App() {
 
   function changeExportResolution(resolution: SingleClipResolution) {
     const clip = singleDraft.clip;
-    if (!clip || clip.exportResolution === resolution || activeOperation.current || !isCurrentScreen()) return;
+    if (
+      !clip ||
+      clip.exportResolution === resolution ||
+      activity?.kind !== "export-sheet" ||
+      !isCurrentOperation(activity)
+    )
+      return;
     try {
       publishSingleEdit(setSingleClipExportResolution(clip, resolution));
       setFeedback(null);
@@ -1006,9 +1015,9 @@ export default function App() {
   }
 
   async function startExport() {
-    if (editor.kind === "home" || !source) return;
+    if (editor.kind === "home" || !source || activity?.kind !== "export-sheet") return;
     const job: ExportJob = { kind: "export", id: randomUUID(), cancelling: false };
-    if (!begin(job)) return;
+    if (!begin(job, activity)) return;
     try {
       const clip = singleDraft.clip;
       const exportSource = clip ? singleExportSource(clip) : source;
@@ -1029,7 +1038,7 @@ export default function App() {
         else setFeedback({ kind: "error", message: errorMessage("Couldn’t export the MP4.", cause) });
       }
     } finally {
-      finish(job);
+      finish(job, activity);
     }
   }
 
@@ -1051,8 +1060,12 @@ export default function App() {
   }
 
   function hasExportFile(uri: string) {
-    const file = new File(uri);
-    if (file.exists && file.size > 0) return true;
+    try {
+      const file = new File(uri);
+      if (file.exists && file.size > 0) return true;
+    } catch {
+      // A cached movie may become inaccessible while its draft stays open.
+    }
     if (editor.kind === "template") storeTemplateDraft(editor, { ...templateDraft, outputUri: null });
     if (editor.kind === "single") storeSingleDraft(editor.draftId, { ...singleDraft, outputUri: null });
     setFeedback({ kind: "error", message: "The cached MP4 is unavailable. Tap Export MP4 to make a new copy." });
@@ -1061,7 +1074,7 @@ export default function App() {
 
   async function shareVideo() {
     const operation = { kind: "share" } as const;
-    if (!outputUri || !begin(operation)) return;
+    if (!outputUri || activity?.kind !== "export-sheet" || !begin(operation, activity)) return;
     try {
       if (!hasExportFile(outputUri)) return;
       if (!(await isAvailableAsync())) throw new Error("Sharing is unavailable on this device.");
@@ -1071,13 +1084,13 @@ export default function App() {
         setFeedback({ kind: "error", message: errorMessage("Couldn’t share the MP4.", cause) });
       }
     } finally {
-      finish(operation);
+      finish(operation, activity);
     }
   }
 
   async function saveVideoToPhotos() {
     const operation = { kind: "save-photos" } as const;
-    if (!outputUri || !begin(operation)) return;
+    if (!outputUri || activity?.kind !== "export-sheet" || !begin(operation, activity)) return;
 
     function reportResult(kind: Feedback["kind"], message: string) {
       if (!isCurrentOperation(operation)) return;
@@ -1103,7 +1116,7 @@ export default function App() {
     } catch (cause) {
       reportResult("error", errorMessage("Couldn’t save the MP4 to Photos.", cause));
     } finally {
-      finish(operation);
+      finish(operation, activity);
     }
   }
 
@@ -1190,42 +1203,19 @@ export default function App() {
   const swapping = activity?.kind === "swap";
   const editingText = activity?.kind === "text";
   const clip = singleDraft.clip;
-  const { undoLabel, redoLabel } = historyLabels;
-  const backAction = (
-    <Action
-      label={fromProjects ? "‹ Projects" : "‹ Templates"}
-      accessibilityLabel={backLabel}
-      onPress={() => navigate({ ...editor.home })}
-      disabled={busy}
-    />
-  );
-  const historyControls = (
-    <View role="toolbar" accessibilityLabel="Edit history" style={styles.buttonRow}>
-      <Action
-        label={undoLabel && !clip ? `Undo ${undoLabel}` : "Undo"}
-        accessibilityLabel={undoLabel ? `Undo ${undoLabel}` : "Undo"}
-        testID={`${editor.kind}-undo`}
-        onPress={() => applyDraftHistory("undo")}
-        disabled={busy || !undoLabel}
-      />
-      <Action
-        label={redoLabel && !clip ? `Redo ${redoLabel}` : "Redo"}
-        accessibilityLabel={redoLabel ? `Redo ${redoLabel}` : "Redo"}
-        testID={`${editor.kind}-redo`}
-        onPress={() => applyDraftHistory("redo")}
-        disabled={busy || !redoLabel}
-      />
-    </View>
-  );
+  const exportOperation = exporting
+    ? activity
+    : activity?.kind === "save-photos" || activity?.kind === "share"
+      ? { kind: activity.kind }
+      : null;
+  const isExportSheetOpen = activity?.kind === "export-sheet" || exportOperation !== null;
+  const exportCanvas = clip ? exportCanvases[clip.exportResolution] : canvas;
+  const projectTitle = templateDraft.name ?? template?.name ?? singleProjectLabel ?? "Single-clip editor";
   const editorHeader = (
     <>
-      <View style={styles.editorNavigation}>
-        {backAction}
-        {(template || clip) && historyControls}
-      </View>
       <View style={styles.details}>
         <Text accessibilityRole="header" style={textStyles.heading} numberOfLines={clip ? 2 : undefined}>
-          {templateDraft.name ?? template?.name ?? singleProjectLabel ?? "Single-clip editor"}
+          {projectTitle}
         </Text>
         {(template || clip) && (
           <Text style={textStyles.muted}>
@@ -1364,68 +1354,11 @@ export default function App() {
           onRemove={removeMusic}
         />
       )}
-      <View style={styles.actions}>
-        {clip && (
-          <View style={styles.details}>
-            <Text style={textStyles.body}>Export resolution</Text>
-            <View style={styles.buttonRow}>
-              {([720, 1080] as const).map((resolution) => {
-                const selected = clip.exportResolution === resolution;
-                return (
-                  <Action
-                    key={resolution}
-                    label={`${selected ? "✓ " : ""}${resolution}p`}
-                    accessibilityLabel={`${resolution}p export resolution`}
-                    testID={`single-export-${resolution}p`}
-                    selected={selected}
-                    primary={selected}
-                    disabled={busy}
-                    onPress={() => changeExportResolution(resolution)}
-                  />
-                );
-              })}
-            </View>
-          </View>
-        )}
-        {feedback && feedback.slotId === undefined && feedback.scope === undefined && (
-          <Text accessibilityRole="alert" style={feedback.kind === "error" ? textStyles.error : textStyles.muted}>
-            {feedback.message}
-          </Text>
-        )}
-        {exporting && (
-          <>
-            <ExportProgress percentage={Math.floor(activity.progress * 100)} />
-            <Action
-              label={activity.cancelling ? "Cancelling…" : "Cancel export"}
-              onPress={() => requestCancel(activity.id)}
-              disabled={activity.cancelling}
-            />
-          </>
-        )}
-        {outputUri && (
-          <>
-            <Action
-              label={activity?.kind === "save-photos" ? "Saving to Photos…" : "Save to Photos"}
-              onPress={saveVideoToPhotos}
-              disabled={busy}
-            />
-            <Action
-              label={activity?.kind === "share" ? "Sharing…" : "Share MP4"}
-              onPress={shareVideo}
-              disabled={busy}
-              primary
-            />
-          </>
-        )}
-        {(editor.kind === "template" || source) && !exporting && (
-          <Action
-            label="Export MP4"
-            onPress={startExport}
-            disabled={busy || !source}
-            primary={!!source && !outputUri}
-          />
-        )}
-      </View>
+      {!isExportSheetOpen && feedback && feedback.slotId === undefined && feedback.scope === undefined && (
+        <Text accessibilityRole="alert" style={feedback.kind === "error" ? textStyles.error : textStyles.muted}>
+          {feedback.message}
+        </Text>
+      )}
     </>
   );
   const editorScreen = (
@@ -1434,6 +1367,23 @@ export default function App() {
       page={editor.draftId}
       title={null}
       fullScreen={fullScreen}
+      header={
+        !fullScreen && (
+          <EditorNavigation
+            destination={fromProjects ? "Projects" : "Templates"}
+            editorKind={editor.kind}
+            history={template || clip ? historyLabels : null}
+            busy={busy}
+            canExport={!!source}
+            onBack={() => navigate({ ...editor.home })}
+            onHistory={applyDraftHistory}
+            onExport={() => {
+              if (!source || !begin({ kind: "export-sheet" })) return;
+              if (outputUri) hasExportFile(outputUri);
+            }}
+          />
+        )
+      }
       footer={
         !fullScreen &&
         clip && (
@@ -1604,7 +1554,7 @@ export default function App() {
           singleWorkspace={!!clip}
           canvas={canvas}
           source={source}
-          suspended={busy && !exporting}
+          suspended={busy}
           fullScreen={{
             active: fullScreen,
             disabled: busy,
@@ -1635,6 +1585,30 @@ export default function App() {
   return (
     <>
       {editorScreen}
+      {isExportSheetOpen && (
+        <ExportSheet
+          title={projectTitle}
+          width={exportCanvas.width}
+          height={exportCanvas.height}
+          fps={exportCanvas.fps}
+          resolution={clip?.exportResolution}
+          outputUri={outputUri}
+          operation={exportOperation}
+          feedback={feedback}
+          onClose={() => {
+            if (activity?.kind !== "export-sheet" || !isCurrentOperation(activity)) return;
+            setFeedback(null);
+            finish(activity);
+          }}
+          onResolution={changeExportResolution}
+          onExport={startExport}
+          onCancelExport={() => {
+            if (exporting) void requestCancel(activity.id);
+          }}
+          onSave={saveVideoToPhotos}
+          onShare={shareVideo}
+        />
+      )}
       {activity?.kind === "single-caption" && (
         <SingleClipCaptionEditor
           caption={activity.clip.caption}
@@ -1695,25 +1669,6 @@ function HomeTabBar({
   );
 }
 
-function ExportProgress({ percentage }: { percentage: number }) {
-  useKeepAwake();
-
-  return (
-    <View
-      accessible
-      accessibilityRole="progressbar"
-      accessibilityLabel="Export progress"
-      accessibilityValue={{ min: 0, max: 100, now: percentage }}
-      style={styles.progress}
-    >
-      <Text style={textStyles.body}>Exporting MP4 · {percentage}%</Text>
-      <View style={styles.progressTrack}>
-        <View style={[styles.progressFill, { width: `${percentage}%` }]} />
-      </View>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   tabBar: {
     alignItems: "center",
@@ -1735,16 +1690,8 @@ const styles = StyleSheet.create({
   disabled: { opacity: 0.55 },
   tabLabel: { color: darkColors.textMuted, fontSize: fontSize.md, fontWeight: "600", textAlign: "center" },
   activeTabLabel: { color: darkColors.accent },
-  editorNavigation: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: space[2],
-  },
   navigation: { alignSelf: "flex-start" },
   details: { gap: space[1] },
-  buttonRow: { flexDirection: "row", flexWrap: "wrap", maxWidth: "100%", gap: space[2] },
   actions: { gap: space[2] },
   projectMedia: {
     borderTopWidth: StyleSheet.hairlineWidth,
@@ -1753,7 +1700,4 @@ const styles = StyleSheet.create({
     gap: space[3],
   },
   sectionHeading: { color: darkColors.text, fontSize: fontSize.lg, fontWeight: "700" },
-  progress: { gap: space[2], marginBottom: space[1] },
-  progressTrack: { height: 6, borderRadius: radius.full, backgroundColor: darkColors.border, overflow: "hidden" },
-  progressFill: { height: "100%", backgroundColor: darkColors.accent },
 });

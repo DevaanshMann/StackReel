@@ -11,7 +11,7 @@ the template name to start or resume a reel. [See a gallery example on iPhone](.
 
 To try an edit with footage already in place, tap **Edit sample reel** on the **Before / After** card. This opens
 **Balcony in bloom**, an eight-second project with two balcony shots. Change “Three pots, one summer” in **Edit text**,
-replace either video, or tap **Export MP4** to render the reel. The sample works offline without Photos access.
+replace either video, or open **Export** and tap **Export MP4** to render the reel. The sample works offline without Photos access.
 Reopen it from **Projects** to continue editing. Tapping **Edit sample reel** again creates a separate copy.
 [See the sample reel action in the iPhone gallery](../../docs/ios-edit-sample-reel.png).
 
@@ -126,10 +126,9 @@ frame you’ll keep. Press **Play** to review the cut from **In**. **Apply trim*
 Reopen **Trim** to extend either end, or tap **Reset trim** to select the full video.
 [See the single-clip filmstrip on iPhone](../../docs/ios-single-clip-filmstrip.jpg).
 
-Under **Export resolution**, choose **720p** (720 × 1280) or **1080p** (1080 × 1920), then tap **Export MP4**.
+Open **Export** at the top of the editor. Choose **720p** (720 × 1280) or **1080p** (1080 × 1920), then tap **Export MP4**.
 Both sizes use the same framing, caption, and sound at 30 fps. Drafts start at 720p and remember your choice
 when you reopen them or replace the video. After changing resolution, export again to save or share that size.
-[See the export resolution picker on iPhone](../../docs/ios-single-clip-export-resolution.png).
 
 Tap **Caption**, enter up to 80 characters, then tap **Apply caption**. The caption wraps to fit and appears
 throughout the selected cut in preview and in the exported MP4. Open **Caption** again to change it, or **Clear caption**
@@ -171,12 +170,13 @@ previous video with its edits. Making a different edit after undoing clears Redo
 or quit StackReel, the draft keeps the version on screen and the next editing session starts with empty history.
 [See a restored video and its history controls on iPhone](../../docs/ios-single-clip-undo-redo.jpg).
 
-After exporting a single clip or a template, tap **Save to Photos** to add the MP4 to your photo library.
+In either editor, **Export** stays at the top as you scroll. Open it to see the output dimensions and frame rate.
+Tap **Export MP4** to render. When the file is ready, tap **Save to Photos** to add the MP4 to your photo library.
 iOS asks for permission to add videos to Photos. You can still use **Share MP4** if you decline.
-You can close StackReel and come back to share later. Reopen the draft from **Projects** to save or share its last
+Tap **Done** to return to your edit. To share later, reopen the draft from **Projects** and tap **Export** to access its last
 completed MP4. If you change the reel or its export resolution, or iOS clears the cached video to free space, tap
 **Export MP4** again. To keep a permanent copy, use **Save to Photos** or **Share MP4** → **Save to Files**.
-[See the save and share controls in a reopened sample reel](../../docs/ios-reopened-export.jpg).
+[See the finished sample reel in the export sheet](../../docs/ios-editor-export-sheet.jpg).
 
 You can make several reels from the same template. Open a template and make an edit to save your first draft.
 To start another, go back to **Templates** and tap **New draft** on that template’s card. When a template has
@@ -225,7 +225,7 @@ offline to verify that all three movies ship with the app.
 1. On the Simulator, use `xcrun simctl addmedia booted /path/to/clip.mp4` to seed Photos. Prepare videos long enough
    for all slots and a video shorter than the minimum. Use **Save to Files** from the Photos share sheet to make a
    video available in Files too.
-2. Open **Before / After**. Select **Before** and **After** in the storyboard to check their duration guidance and verify **Export MP4** is disabled
+2. Open **Before / After**. Select **Before** and **After** in the storyboard to check their duration guidance and verify **Export** is disabled
    until both videos are added. Open **Edit text** and check that all three fields show their defaults and limits.
    Use emoji to reach a field’s limit, then go one character past it and verify that **Apply text** is disabled.
    Enter a new **Before label** and **Caption**, clear the **After label**, and apply.
@@ -233,7 +233,7 @@ offline to verify that all three movies ship with the app.
    access. Open **Trim** and move the slider. Play the selected segment and check its audio, then apply and confirm that
    the slot shows the new source times. Fill **After** using **Choose from Files** and confirm that **Play**, **Pause**,
    and **Video position** preview the edit across the cut.
-3. Tap **Export MP4** and check the progress indicator. Tap **Save to Photos**, grant add-only access, and play the
+3. Open **Export**, tap **Export MP4**, and check the progress indicator. Tap **Save to Photos**, grant add-only access, and play the
    exported video in Photos. Repeat with Photos access denied and confirm **Share MP4** still opens the share sheet.
    Return to the draft and cancel **Replace from Files**. Use **Replace from Photos** to select the short video. Confirm
    that the previous selection and export are still available after both attempts. Replace the slot with a valid video
