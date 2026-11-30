@@ -1,6 +1,6 @@
 import { US_PER_SECOND } from "@stackreel/core";
 import { getVideoThumbnails } from "@stackreel/engine";
-import { darkColors, fontSize, radius, space } from "@stackreel/ui";
+import { MIN_HIT_TARGET, darkColors, fontSize, radius, space } from "@stackreel/ui";
 import { useEffect, useRef, useState } from "react";
 import type { ComponentRef } from "react";
 import { Image, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
@@ -42,6 +42,7 @@ export function ShotStoryboard({
   shots,
   selected,
   busy,
+  compact = false,
   cueTimes,
   onSelectSlot,
   onCueShot,
@@ -49,6 +50,7 @@ export function ShotStoryboard({
   shots: readonly StoryboardShot[];
   selected: StoryboardShot;
   busy: boolean;
+  compact?: boolean;
   cueTimes: Readonly<Record<string, number>>;
   onSelectSlot: (id: string) => void;
   onCueShot: (timeUs: number) => void;
@@ -58,27 +60,48 @@ export function ShotStoryboard({
   const [focusedId, setFocusedId] = useState<string>();
   const { fontScale } = useWindowDimensions();
   const gap = space[2];
-  const minWidth = 112 * Math.max(1, fontScale);
+  const minWidth = (compact ? 96 : 112) * Math.max(1, fontScale);
   const width = Math.min(
     viewport || minWidth,
     Math.max(minWidth, (viewport - gap * (shots.length - 1)) / shots.length),
   );
-  const readyCount = shots.filter(({ status }) => status === "Ready").length;
+  const canScroll = width * shots.length + gap * (shots.length - 1) > viewport;
+  // VoiceOver can jump to a named shot even if its button is outside the viewport.
+  const jumpActions =
+    compact && canScroll && !busy
+      ? shots.map(({ slot, number, status }) => ({
+          name: slot.id,
+          label: `Go to shot ${number}, ${slot.label}, ${status}`,
+        }))
+      : undefined;
   const selectedOffset = (selected.number - 1) * (width + gap) - (viewport - width) / 2;
   useEffect(() => {
     if (viewport > 0) strip.current?.scrollTo({ x: Math.max(0, selectedOffset), animated: false });
   }, [selectedOffset, viewport]);
 
+  function cueTime(id: string) {
+    return Object.hasOwn(cueTimes, id) ? cueTimes[id] : undefined;
+  }
+
+  function selectShot(id: string) {
+    if (busy) return;
+    onSelectSlot(id);
+    const cueUs = cueTime(id);
+    if (cueUs !== undefined) onCueShot(cueUs);
+  }
+
   return (
     <View style={styles.section}>
-      <View style={styles.heading}>
-        <Text accessibilityRole="header" style={styles.title}>
-          Storyboard
-        </Text>
-        <Text style={styles.progress}>
-          {readyCount} of {shots.length} ready
-        </Text>
-      </View>
+      {!compact && (
+        <View style={styles.heading}>
+          <Text accessibilityRole="header" style={styles.title}>
+            Storyboard
+          </Text>
+          <Text style={styles.progress}>
+            {shots.filter(({ status }) => status === "Ready").length} of {shots.length} ready
+          </Text>
+        </View>
+      )}
       <ScrollView
         ref={strip}
         horizontal
@@ -88,7 +111,7 @@ export function ShotStoryboard({
       >
         {shots.map(({ slot, number, clip, status, thumbnailTimeUs }) => {
           const chosen = selected.slot.id === slot.id;
-          const cueUs = Object.hasOwn(cueTimes, slot.id) ? cueTimes[slot.id] : undefined;
+          const cueUs = cueTime(slot.id);
           const cueLabel = cueUs === undefined ? undefined : timeLabel(cueUs / US_PER_SECOND);
           return (
             <Pressable
@@ -98,6 +121,14 @@ export function ShotStoryboard({
               accessibilityLabel={`Shot ${number} of ${shots.length}, ${slot.label}, ${status}`}
               accessibilityValue={cueLabel ? { text: `Preview at ${cueLabel}` } : undefined}
               accessibilityState={{ selected: chosen, disabled: busy }}
+              accessibilityActions={jumpActions?.filter(({ name }) => name !== slot.id)}
+              onAccessibilityAction={
+                jumpActions
+                  ? ({ nativeEvent: { actionName } }) => {
+                      if (jumpActions.some(({ name }) => name === actionName)) selectShot(actionName);
+                    }
+                  : undefined
+              }
               accessibilityHint={
                 cueLabel ? "Pauses the preview here and shows controls for this shot." : "Shows controls for this shot."
               }
@@ -105,42 +136,58 @@ export function ShotStoryboard({
               focusable={!busy}
               onFocus={() => setFocusedId(slot.id)}
               onBlur={() => setFocusedId(undefined)}
-              onPress={() => {
-                onSelectSlot(slot.id);
-                if (cueUs !== undefined) onCueShot(cueUs);
-              }}
+              onPress={() => selectShot(slot.id)}
               style={({ pressed }) => [
                 styles.card,
+                compact && styles.compactButton,
                 { width },
                 chosen && styles.selected,
                 focusedId === slot.id && styles.focused,
                 pressed && styles.pressed,
               ]}
             >
-              <View style={[styles.frame, cueLabel && styles.cueFrame]}>
-                {clip && thumbnailTimeUs !== undefined ? (
-                  <ShotThumbnail key={`${clip.uri}/${thumbnailTimeUs}`} uri={clip.uri} timeUs={thumbnailTimeUs} />
-                ) : (
-                  <Text style={[styles.placeholder, status === "Missing" && styles.missing]}>
-                    {status === "Missing" ? "!" : "+"}
-                  </Text>
-                )}
-                {cueLabel && (
-                  <View style={styles.cueBadge}>
-                    <Text style={styles.cueTime}>{cueLabel}</Text>
-                  </View>
-                )}
-              </View>
-              <View style={styles.caption}>
-                <Text style={styles.label}>
+              {compact ? (
+                <Text style={[styles.label, styles.compactLabel]}>
                   {number}. {slot.label}
+                  {status !== "Ready" && (
+                    <Text style={status === "Missing" ? styles.missing : styles.empty}>
+                      {" "}
+                      {status === "Missing" ? "!" : "+"}
+                    </Text>
+                  )}
                 </Text>
-                <Text
-                  style={[styles.status, status === "Missing" && styles.missing, status === "Ready" && styles.ready]}
-                >
-                  {status}
-                </Text>
-              </View>
+              ) : (
+                <>
+                  <View style={[styles.frame, cueLabel && styles.cueFrame]}>
+                    {clip && thumbnailTimeUs !== undefined ? (
+                      <ShotThumbnail key={`${clip.uri}/${thumbnailTimeUs}`} uri={clip.uri} timeUs={thumbnailTimeUs} />
+                    ) : (
+                      <Text style={[styles.placeholder, status === "Missing" && styles.missing]}>
+                        {status === "Missing" ? "!" : "+"}
+                      </Text>
+                    )}
+                    {cueLabel && (
+                      <View style={styles.cueBadge}>
+                        <Text style={styles.cueTime}>{cueLabel}</Text>
+                      </View>
+                    )}
+                  </View>
+                  <View style={styles.caption}>
+                    <Text style={styles.label}>
+                      {number}. {slot.label}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.status,
+                        status === "Missing" && styles.missing,
+                        status === "Ready" && styles.ready,
+                      ]}
+                    >
+                      {status}
+                    </Text>
+                  </View>
+                </>
+              )}
             </Pressable>
           );
         })}
@@ -168,6 +215,14 @@ const styles = StyleSheet.create({
     borderColor: darkColors.border,
     backgroundColor: darkColors.surface,
   },
+  compactButton: {
+    minHeight: MIN_HIT_TARGET,
+    paddingHorizontal: space[2],
+    paddingVertical: space[1],
+    justifyContent: "center",
+  },
+  compactLabel: { textAlign: "center" },
+  empty: { color: darkColors.textMuted },
   selected: { borderColor: darkColors.accent, backgroundColor: darkColors.elevated },
   focused: { borderColor: darkColors.text },
   pressed: { opacity: 0.8 },

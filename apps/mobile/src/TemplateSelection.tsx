@@ -3,7 +3,6 @@ import type { ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { getDraftProjects } from "./draft-names";
 import { Action, textStyles } from "./Screen";
-import { ShotStoryboard } from "./ShotStoryboard";
 import type { StoryboardShot } from "./template-storyboard";
 import { trimTimeLabel } from "./TemplateTrim";
 import { VideoImportActions } from "./VideoImportActions";
@@ -289,9 +288,6 @@ export function TemplateVideoSlots({
   shots,
   selected,
   emptySlots,
-  onSelectSlot,
-  cueTimes,
-  onCueShot,
   recoverableName,
   busy,
   importingSlotId,
@@ -308,9 +304,6 @@ export function TemplateVideoSlots({
   shots: readonly StoryboardShot[];
   selected: StoryboardShot;
   emptySlots: readonly TemplateVideoSlot[];
-  onSelectSlot: (slotId: string) => void;
-  cueTimes: Readonly<Record<string, number>>;
-  onCueShot: (timeUs: number) => void;
   recoverableName: string | undefined;
   busy: boolean;
   importingSlotId: string | undefined;
@@ -334,14 +327,6 @@ export function TemplateVideoSlots({
   const visibleSwapPairs = choosingSwap || swapPairs.length === 1 ? swapPairs : [];
   return (
     <View style={styles.list}>
-      <ShotStoryboard
-        shots={shots}
-        selected={selected}
-        busy={busy}
-        cueTimes={cueTimes}
-        onSelectSlot={onSelectSlot}
-        onCueShot={onCueShot}
-      />
       {emptySlots.length >= 2 && (
         <View style={[styles.panel, styles.slot]}>
           <Text accessibilityRole="header" style={styles.cardTitle}>
