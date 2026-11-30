@@ -30,48 +30,30 @@ export function SingleClipToolDock({
       label: "Trim clip",
       hint: "Adjusts the start and end of the clip.",
       onPress: onTrim,
-      icon: (
-        <Text allowFontScaling={false} style={styles.scissors}>
-          ✂︎
-        </Text>
-      ),
+      icon: "trim",
     },
     {
       name: "Frame",
       label: "Frame clip",
       hint: "Choose how the clip fits the reel or adjust its crop.",
       onPress: onFrame,
-      icon: (
-        <View style={styles.frameIcon}>
-          <View style={styles.innerFrame} />
-        </View>
-      ),
+      icon: "reframe",
     },
     {
       name: "Volume",
       label: "Original audio volume",
       hint: "Adjusts or mutes the clip’s sound.",
       onPress: onVolume,
-      icon: (
-        <View style={styles.waveform}>
-          {[8, 16, 22, 12, 6].map((height) => (
-            <View key={height} style={[styles.bar, { height }]} />
-          ))}
-        </View>
-      ),
+      icon: "volume",
     },
     {
       name: "Caption",
       label: hasCaption ? "Edit caption" : "Add caption",
       hint: "Opens the clip’s caption editor.",
       onPress: onCaption,
-      icon: (
-        <Text allowFontScaling={false} style={styles.captionIcon}>
-          Aa
-        </Text>
-      ),
+      icon: "caption",
     },
-  ];
+  ] as const;
 
   return (
     <View role="toolbar" accessibilityLabel="Clip editing tools" testID="single-tool-dock" style={styles.dock}>
@@ -95,9 +77,7 @@ export function SingleClipToolDock({
               disabled && styles.disabled,
             ]}
           >
-            <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.icon}>
-              {icon}
-            </View>
+            <ClipToolIcon kind={icon} />
             <Text style={styles.label}>{name}</Text>
           </Pressable>
         ))}
@@ -146,3 +126,36 @@ const styles = StyleSheet.create({
   bar: { width: 3, borderRadius: radius.full, backgroundColor: darkColors.accent },
   captionIcon: { fontSize: 20, fontWeight: "600", color: darkColors.accent, letterSpacing: -1 },
 });
+
+const glyphs = {
+  trim: (
+    <Text allowFontScaling={false} style={styles.scissors}>
+      ✂︎
+    </Text>
+  ),
+  reframe: (
+    <View style={styles.frameIcon}>
+      <View style={styles.innerFrame} />
+    </View>
+  ),
+  volume: (
+    <View style={styles.waveform}>
+      {[8, 16, 22, 12, 6].map((height) => (
+        <View key={height} style={[styles.bar, { height }]} />
+      ))}
+    </View>
+  ),
+  caption: (
+    <Text allowFontScaling={false} style={styles.captionIcon}>
+      Aa
+    </Text>
+  ),
+};
+
+export function ClipToolIcon({ kind }: { kind: keyof typeof glyphs }) {
+  return (
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.icon}>
+      {glyphs[kind]}
+    </View>
+  );
+}

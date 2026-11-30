@@ -5,7 +5,7 @@ import { randomUUID } from "expo-crypto";
 import { File } from "expo-file-system";
 import { Asset, requestPermissionsAsync } from "expo-media-library";
 import { isAvailableAsync, shareAsync } from "expo-sharing";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComponentRef } from "react";
 import { AccessibilityInfo, Alert, Pressable, StyleSheet, Text, View } from "react-native";
 import { ClipPreview, PreviewFrame, errorMessage } from "./ClipPreview";
@@ -24,6 +24,7 @@ import { TemplateMusicControls } from "./TemplateMusicControls";
 import { TemplateMusicStart } from "./TemplateMusicStart";
 import { TemplateGallery, TemplateProjects, TemplateVideoSlots } from "./TemplateSelection";
 import type { ImportRecovery } from "./TemplateSelection";
+import { TemplateShotToolDock } from "./TemplateShotToolDock";
 import { TemplateTextEditor } from "./TemplateTextEditor";
 import { TemplateTrim } from "./TemplateTrim";
 import { TemplateVolume, VolumeSheet } from "./TemplateVolume";
@@ -66,6 +67,7 @@ import {
 import type { TemplateDraftEdits, TemplateDraftSession } from "./template-drafts";
 import {
   createTemplateSource,
+  getEmptyVideoSlots,
   getTemplateGainDb,
   getTemplateTextFields,
   mobileTemplates,
@@ -87,7 +89,7 @@ import { importTemplateMusic } from "./template-music-import";
 import type { MusicSource } from "./template-music-import";
 import { getTemplateSafeZoneGuide } from "./template-safe-zones";
 import { createBeforeAfterSample } from "./template-sample";
-import { getStoryboardCueTimes } from "./template-storyboard";
+import { getSelectedShot, getStoryboardCueTimes, getStoryboardShots } from "./template-storyboard";
 import { importTemplateVideos, removeCachedFile, SlotImportError } from "./template-video-import";
 import { pickVideo } from "./video-picker";
 import type { VideoPickerSource } from "./video-picker";
@@ -240,6 +242,7 @@ export default function App() {
   const mounted = useRef(false);
   const editorScreenRef = useRef<ScreenRef>(null);
   const reelPreviewRef = useRef<ClipPreviewRef>(null);
+  const pendingEditCueUs = useRef<number | undefined>(undefined);
   const frameButtonRef = useRef<ComponentRef<typeof Pressable>>(null);
   const [frameOpen, setFrameOpen] = useState(false);
   const activeOperation = useRef<Operation | null>(null);
@@ -261,6 +264,16 @@ export default function App() {
   const cueTimes = useMemo(() => (template ? getStoryboardCueTimes(template) : {}), [template]);
   const textFields = template ? getTemplateTextFields(template) : [];
   const templateDraft = getEditorDraft(templateDrafts, editor);
+  const shots =
+    editor.kind === "template" ? getStoryboardShots(editor.slots, templateDraft.clips, templateDraft.missingSlots) : [];
+  const selectedShot = getSelectedShot(shots, selectedSlotId);
+  const effectiveSlotId = selectedShot?.slot.id;
+  // Keep the initial selection when its footage arrives or its readiness changes.
+  useEffect(() => {
+    if (effectiveSlotId !== undefined && effectiveSlotId !== selectedSlotId) setSelectedSlotId(effectiveSlotId);
+  }, [effectiveSlotId, selectedSlotId]);
+  const canRelinkShot =
+    selectedShot?.status === "Missing" && Object.hasOwn(templateDraft.recoverableSlots, selectedShot.slot.id);
   const singleDraft = editor.kind === "single" ? (singleDrafts[editor.draftId] ?? emptySingleDraft) : emptySingleDraft;
   const singleProjects = useMemo(
     () => getNamedDrafts(singleDrafts, (draft) => draft.clip?.name ?? draft.recovery?.name ?? "Single-clip draft"),
@@ -269,6 +282,12 @@ export default function App() {
   const singleProjectLabel =
     editor.kind === "single" ? singleProjects.find((project) => project.draftId === editor.draftId)?.label : undefined;
   const source = template ? templateDraft.source : (singleDraft.clip?.source ?? null);
+  // A changed cut mounts a new player. Queue its shot cue before the native ready event.
+  useLayoutEffect(() => {
+    const cueUs = pendingEditCueUs.current;
+    pendingEditCueUs.current = undefined;
+    if (cueUs !== undefined) reelPreviewRef.current?.cueShot(cueUs);
+  }, [source]);
   const outputUri = template ? templateDraft.outputUri : singleDraft.outputUri;
   const canvas = template?.canvas ?? singleClipCanvas;
   const fullScreen = activity?.kind === "fullscreen";
@@ -581,6 +600,7 @@ export default function App() {
     const edits = { ...draft, name: draft.name ?? editor.template.name };
     const saved = session.history.commit(edits, label);
     publishDraftEdit(editor, { ...edits, ...saved }, draft.outputUri, session.history);
+    return saved.source;
   }
 
   function applyDraftHistory(direction: HistoryDirection) {
@@ -650,8 +670,8 @@ export default function App() {
 
   function openSlotEdit(kind: SlotEdit["kind"], slot: TemplateVideoSlot) {
     const clip = templateDraft.clips[slot.id];
-    if (kind === "volume" && templateDraft.missingSlots.includes(slot.id)) return;
-    if (editor.kind === "template" && clip) begin({ kind, editor, slot, clip });
+    if (!clip || editor.kind !== "template" || templateDraft.missingSlots.includes(slot.id)) return;
+    if (begin({ kind, editor, slot, clip })) reelPreviewRef.current?.pause();
   }
 
   function applySlotEdit(operation: SlotEdit, update: (clip: TemplateClip) => TemplateClip) {
@@ -665,7 +685,8 @@ export default function App() {
     const updated = update(clip);
     if (updated !== clip) {
       const clips = { ...draft.clips, [slot.id]: updated };
-      commitDraftEdit(editor, { ...draft, clips }, slotEditLabels[operation.kind]);
+      const editedSource = commitDraftEdit(editor, { ...draft, clips }, slotEditLabels[operation.kind]);
+      if (editedSource && editedSource !== draft.source) pendingEditCueUs.current = cueTimes[slot.id];
     }
     finish(operation);
   }
@@ -1233,31 +1254,24 @@ export default function App() {
   );
   const editorDetails = (
     <>
-      {editor.kind === "template" && (
+      {editor.kind === "template" && selectedShot && (
         <TemplateVideoSlots
-          slots={editor.slots}
-          selectedSlotId={selectedSlotId}
+          shots={shots}
+          selected={selectedShot}
+          emptySlots={getEmptyVideoSlots(editor.slots, templateDraft.clips, templateDraft.missingSlots)}
           onSelectSlot={setSelectedSlotId}
           cueTimes={source ? cueTimes : {}}
           onCueShot={(timeUs) => {
             if (!activeOperation.current && isCurrentScreen()) reelPreviewRef.current?.cueShot(timeUs);
           }}
-          clips={templateDraft.clips}
-          missingSlots={templateDraft.missingSlots}
-          recoverableSlots={templateDraft.recoverableSlots}
-          relinking={importing && activity.relink === true}
+          recoverableName={canRelinkShot ? templateDraft.recoverableSlots[selectedShot.slot.id] : undefined}
           busy={busy}
           importingSlotId={importing ? activity.slotId : undefined}
-          importingFrom={importing ? activity.source : undefined}
+          importingFrom={importing && !activity.relink ? activity.source : undefined}
           recovery={importing ? activity.recovery : undefined}
-          slotError={feedback?.kind === "error" && feedback.slotId !== undefined ? feedback : null}
           swapError={feedback?.scope === "swap" ? feedback.message : undefined}
-          onRelink={(slot, source) => selectTemplateVideos([slot], source, true)}
           onSelectOrdered={(slots) => selectTemplateVideos(slots, "Photos")}
           onSelect={(slot, source) => selectTemplateVideos([slot], source)}
-          onTrim={(slot) => openSlotEdit("trim", slot)}
-          onReframe={(slot) => openSlotEdit("reframe", slot)}
-          onVolume={(slot) => openSlotEdit("volume", slot)}
           onClear={confirmClearVideo}
           onChooseSwap={() => startSlotSwap()}
           onSwap={(first, second) =>
@@ -1385,37 +1399,55 @@ export default function App() {
         )
       }
       footer={
-        !fullScreen &&
-        clip && (
-          <View>
-            {frameOpen && (
-              <SingleClipFramePanel
-                fit={clip.fit}
-                onChangeFit={changeSingleFraming}
-                onReframe={() => begin({ kind: "single-reframe", clip })}
-                onClose={() => {
-                  setFrameOpen(false);
-                  requestAnimationFrame(() => {
-                    if (frameButtonRef.current)
-                      AccessibilityInfo.sendAccessibilityEvent(frameButtonRef.current, "focus");
-                  });
+        !fullScreen && selectedShot ? (
+          <TemplateShotToolDock
+            shot={selectedShot}
+            recoverable={canRelinkShot}
+            error={
+              feedback?.kind === "error" && feedback.slotId === selectedShot.slot.id ? feedback.message : undefined
+            }
+            importingFrom={
+              importing && activity.slotId === selectedShot.slot.id && !!activity.relink === canRelinkShot
+                ? activity.source
+                : undefined
+            }
+            busy={busy}
+            onEdit={(kind) => openSlotEdit(kind, selectedShot.slot)}
+            onPick={(picker) => selectTemplateVideos([selectedShot.slot], picker, canRelinkShot)}
+          />
+        ) : (
+          !fullScreen &&
+          clip && (
+            <View>
+              {frameOpen && (
+                <SingleClipFramePanel
+                  fit={clip.fit}
+                  onChangeFit={changeSingleFraming}
+                  onReframe={() => begin({ kind: "single-reframe", clip })}
+                  onClose={() => {
+                    setFrameOpen(false);
+                    requestAnimationFrame(() => {
+                      if (frameButtonRef.current)
+                        AccessibilityInfo.sendAccessibilityEvent(frameButtonRef.current, "focus");
+                    });
+                  }}
+                  error={feedback?.scope === "framing" ? feedback.message : undefined}
+                />
+              )}
+              <SingleClipToolDock
+                disabled={busy}
+                frameExpanded={frameOpen}
+                frameButtonRef={frameButtonRef}
+                hasCaption={!!clip.caption}
+                onTrim={() => begin({ kind: "single-trim", clip })}
+                onFrame={() => {
+                  if (!activeOperation.current && isCurrentScreen()) setFrameOpen((open) => !open);
                 }}
-                error={feedback?.scope === "framing" ? feedback.message : undefined}
+                onVolume={() => begin({ kind: "single-volume", clip })}
+                onCaption={() => begin({ kind: "single-caption", clip })}
               />
-            )}
-            <SingleClipToolDock
-              disabled={busy}
-              frameExpanded={frameOpen}
-              frameButtonRef={frameButtonRef}
-              hasCaption={!!clip.caption}
-              onTrim={() => begin({ kind: "single-trim", clip })}
-              onFrame={() => {
-                if (!activeOperation.current && isCurrentScreen()) setFrameOpen((open) => !open);
-              }}
-              onVolume={() => begin({ kind: "single-volume", clip })}
-              onCaption={() => begin({ kind: "single-caption", clip })}
-            />
-          </View>
+            </View>
+          )
         )
       }
     >

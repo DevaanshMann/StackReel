@@ -1,14 +1,13 @@
 import { darkColors, fontSize, radius, space } from "@stackreel/ui";
-import { useEffect } from "react";
 import type { ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { getDraftProjects } from "./draft-names";
 import { Action, textStyles } from "./Screen";
 import { ShotStoryboard } from "./ShotStoryboard";
-import { getSelectedShot, getStoryboardShots } from "./template-storyboard";
+import type { StoryboardShot } from "./template-storyboard";
 import { trimTimeLabel } from "./TemplateTrim";
 import { VideoImportActions } from "./VideoImportActions";
-import { getEmptyVideoSlots, getVideoSlots, mobileTemplates } from "./template-editor";
+import { getVideoSlots, mobileTemplates } from "./template-editor";
 import type { MobileTemplate, TemplateClip, TemplateVideoSlot } from "./template-editor";
 import { templatePreviews } from "./template-previews";
 import type { SlotImportError } from "./template-video-import";
@@ -287,70 +286,46 @@ function GalleryCard({
 export type ImportRecovery = { error: SlotImportError; answer: (replace: boolean) => void };
 
 export function TemplateVideoSlots({
-  selectedSlotId,
+  shots,
+  selected,
+  emptySlots,
   onSelectSlot,
   cueTimes,
   onCueShot,
-  slots,
-  clips,
-  missingSlots,
-  recoverableSlots,
-  relinking,
+  recoverableName,
   busy,
   importingSlotId,
   importingFrom,
   recovery,
-  slotError,
-  onRelink,
   swapError,
   onSelect,
   onSelectOrdered,
-  onTrim,
-  onReframe,
-  onVolume,
   onClear,
   onChooseSwap,
   onSwap,
   onCancelSwap,
 }: {
-  selectedSlotId: string | undefined;
+  shots: readonly StoryboardShot[];
+  selected: StoryboardShot;
+  emptySlots: readonly TemplateVideoSlot[];
   onSelectSlot: (slotId: string) => void;
   cueTimes: Readonly<Record<string, number>>;
   onCueShot: (timeUs: number) => void;
-  slots: readonly TemplateVideoSlot[];
-  clips: Readonly<Record<string, TemplateClip>>;
-  missingSlots: readonly string[];
-  recoverableSlots: Readonly<Record<string, string>>;
-  relinking: boolean;
+  recoverableName: string | undefined;
   busy: boolean;
   importingSlotId: string | undefined;
   importingFrom: VideoPickerSource | undefined;
   recovery: ImportRecovery | undefined;
-  slotError: { slotId?: string; message: string } | null;
   swapError: string | undefined;
-  onRelink: (slot: TemplateVideoSlot, source: VideoPickerSource) => void;
   onSelect: (slot: TemplateVideoSlot, source: VideoPickerSource) => void;
-  onSelectOrdered: (slots: TemplateVideoSlot[]) => void;
-  onTrim: (slot: TemplateVideoSlot) => void;
-  onReframe: (slot: TemplateVideoSlot) => void;
-  onVolume: (slot: TemplateVideoSlot) => void;
+  onSelectOrdered: (slots: readonly TemplateVideoSlot[]) => void;
   onClear: (slot: TemplateVideoSlot) => void;
   onChooseSwap: () => void;
   onSwap: (first: TemplateVideoSlot, second: TemplateVideoSlot) => void;
   onCancelSwap: (() => void) | undefined;
 }) {
-  const shots = getStoryboardShots(slots, clips, missingSlots);
-  const selected = getSelectedShot(shots, selectedSlotId);
-  const effectiveId = selected?.slot.id;
-  useEffect(() => {
-    if (effectiveId !== undefined && selectedSlotId !== effectiveId) onSelectSlot(effectiveId);
-  }, [effectiveId, selectedSlotId, onSelectSlot]);
-
-  if (!selected) return null;
   const { slot, clip } = selected;
   const missing = selected.status === "Missing";
-  const recoverable = missing && Object.hasOwn(recoverableSlots, slot.id);
-  const emptySlots = getEmptyVideoSlots(slots, clips, missingSlots);
   const filledSlots = shots.filter(({ status }) => status === "Ready").map(({ slot }) => slot);
   const swapPairs = filledSlots.flatMap((first, index) =>
     filledSlots.slice(index + 1).map((second) => ({ first, second })),
@@ -374,7 +349,7 @@ export function TemplateVideoSlots({
           </Text>
           <View style={styles.importList}>
             {emptySlots.map((target, index) => {
-              const shotNumber = slots.findIndex(({ id }) => id === target.id) + 1;
+              const shotNumber = shots.findIndex(({ slot }) => slot.id === target.id) + 1;
               const pickNumber = index + 1;
               return (
                 <View
@@ -387,7 +362,7 @@ export function TemplateVideoSlots({
                   <View style={styles.importDetails}>
                     <Text style={styles.importShot}>
                       {target.label}
-                      {emptySlots.length < slots.length && (
+                      {emptySlots.length < shots.length && (
                         <Text style={styles.shotReference}> · Shot {shotNumber}</Text>
                       )}
                     </Text>
@@ -447,56 +422,22 @@ export function TemplateVideoSlots({
           </Text>
           {missing && (
             <Text accessibilityRole="alert" style={textStyles.error}>
-              {recoverable
-                ? `“${recoverableSlots[slot.id]}” is unavailable. Relink the original to keep your trim, framing, and audio level.`
+              {recoverableName !== undefined
+                ? `“${recoverableName}” is unavailable. Relink the original to keep your trim, framing, and audio level.`
                 : "Saved video is missing. Replace it or clear this slot."}
             </Text>
           )}
         </View>
-        {clip && (
-          <View style={styles.slotAction}>
-            <Action
-              label="Trim"
-              accessibilityLabel={`Trim ${slot.label}`}
-              onPress={() => onTrim(slot)}
-              disabled={busy}
-            />
-            <Action
-              label="Reframe"
-              accessibilityLabel={`Reframe ${slot.label}`}
-              testID={`reframe-${slot.id}`}
-              onPress={() => onReframe(slot)}
-              disabled={busy}
-            />
-            {!missing && (
-              <Action
-                label="Volume"
-                accessibilityLabel={`Volume for ${slot.label}`}
-                testID={`volume-${slot.id}`}
-                onPress={() => onVolume(slot)}
-                disabled={busy}
-              />
-            )}
-          </View>
-        )}
-        {recoverable && (
+        {(selected.status === "Ready" || recoverableName !== undefined) && (
           <VideoImportActions
-            action="Relink"
-            importingFrom={relinking && importingSlotId === slot.id ? importingFrom : undefined}
+            action="Replace"
+            importingFrom={importingSlotId === slot.id ? importingFrom : undefined}
             busy={busy}
-            primary
+            primary={false}
             slotLabel={slot.label}
-            onSelect={(source) => onRelink(slot, source)}
+            onSelect={(source) => onSelect(slot, source)}
           />
         )}
-        <VideoImportActions
-          action={clip || missing ? "Replace" : "Choose"}
-          importingFrom={!relinking && importingSlotId === slot.id ? importingFrom : undefined}
-          busy={busy}
-          primary={!recoverable && (missing || (!clip && emptySlots.length < 2))}
-          slotLabel={slot.label}
-          onSelect={(source) => onSelect(slot, source)}
-        />
         {(clip || missing) && (
           <View style={styles.slotAction}>
             <Action
@@ -509,11 +450,6 @@ export function TemplateVideoSlots({
           </View>
         )}
       </View>
-      {slotError?.slotId === slot.id && (
-        <Text accessibilityRole="alert" style={textStyles.error}>
-          {slotError.message}
-        </Text>
-      )}
       {swapPairs.length > 1 && !choosingSwap && (
         <Action label="Swap clips" testID="swap-video-slots" onPress={onChooseSwap} disabled={busy} />
       )}
