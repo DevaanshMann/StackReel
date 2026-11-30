@@ -1,5 +1,16 @@
 import { darkColors, fontSize, MIN_HIT_TARGET, radius, space } from "@stackreel/ui";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { useEffect } from "react";
+import {
+  AccessibilityInfo,
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
+import { textStyles } from "./Screen";
 import { ClipToolIcon } from "./SingleClipToolDock";
 import type { StoryboardShot } from "./template-storyboard";
 import type { VideoPickerSource } from "./video-picker";
@@ -15,6 +26,7 @@ export function TemplateShotToolDock({
   shot,
   recoverable,
   busy,
+  error,
   importingFrom,
   onEdit,
   onPick,
@@ -22,11 +34,15 @@ export function TemplateShotToolDock({
   shot: StoryboardShot;
   recoverable: boolean;
   busy: boolean;
+  error: string | undefined;
   importingFrom?: VideoPickerSource | undefined;
   onEdit: (kind: (typeof editTools)[number]["kind"]) => void;
   onPick: (source: VideoPickerSource) => void;
 }) {
   const { height, fontScale } = useWindowDimensions();
+  useEffect(() => {
+    if (error) AccessibilityInfo.announceForAccessibility(error);
+  }, [error]);
   const compact = height < 480;
   const ready = shot.status === "Ready";
   const shotLabel = `shot ${shot.number}, ${shot.slot.label}`;
@@ -91,6 +107,13 @@ export function TemplateShotToolDock({
           </Text>
           {!ready && <Text style={styles.context}>{pickAction}</Text>}
         </View>
+        {error && (
+          <ScrollView style={[styles.scroll, { maxHeight: height * 0.18 }]} keyboardShouldPersistTaps="handled">
+            <Text accessibilityRole="alert" testID="template-shot-error" style={textStyles.error}>
+              {error}
+            </Text>
+          </ScrollView>
+        )}
         {compact ? (
           <ScrollView
             horizontal

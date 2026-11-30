@@ -1269,7 +1269,6 @@ export default function App() {
           importingSlotId={importing ? activity.slotId : undefined}
           importingFrom={importing && !activity.relink ? activity.source : undefined}
           recovery={importing ? activity.recovery : undefined}
-          slotError={feedback?.kind === "error" && feedback.slotId !== undefined ? feedback : null}
           swapError={feedback?.scope === "swap" ? feedback.message : undefined}
           onSelectOrdered={(slots) => selectTemplateVideos(slots, "Photos")}
           onSelect={(slot, source) => selectTemplateVideos([slot], source)}
@@ -1404,6 +1403,9 @@ export default function App() {
           <TemplateShotToolDock
             shot={selectedShot}
             recoverable={canRelinkShot}
+            error={
+              feedback?.kind === "error" && feedback.slotId === selectedShot.slot.id ? feedback.message : undefined
+            }
             importingFrom={
               importing && activity.slotId === selectedShot.slot.id && !!activity.relink === canRelinkShot
                 ? activity.source

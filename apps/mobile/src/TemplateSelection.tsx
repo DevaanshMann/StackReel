@@ -297,7 +297,6 @@ export function TemplateVideoSlots({
   importingSlotId,
   importingFrom,
   recovery,
-  slotError,
   swapError,
   onSelect,
   onSelectOrdered,
@@ -317,7 +316,6 @@ export function TemplateVideoSlots({
   importingSlotId: string | undefined;
   importingFrom: VideoPickerSource | undefined;
   recovery: ImportRecovery | undefined;
-  slotError: { slotId?: string; message: string } | null;
   swapError: string | undefined;
   onSelect: (slot: TemplateVideoSlot, source: VideoPickerSource) => void;
   onSelectOrdered: (slots: readonly TemplateVideoSlot[]) => void;
@@ -452,11 +450,6 @@ export function TemplateVideoSlots({
           </View>
         )}
       </View>
-      {slotError?.slotId === slot.id && (
-        <Text accessibilityRole="alert" style={textStyles.error}>
-          {slotError.message}
-        </Text>
-      )}
       {swapPairs.length > 1 && !choosingSwap && (
         <Action label="Swap clips" testID="swap-video-slots" onPress={onChooseSwap} disabled={busy} />
       )}
