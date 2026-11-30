@@ -4,7 +4,7 @@ import { StackReelPreviewView } from "@stackreel/engine";
 import type { StackReelPreviewViewRef } from "@stackreel/engine";
 import { darkColors, radius, space } from "@stackreel/ui";
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Keyboard, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { errorMessage, PreviewFrame, timeLabel } from "./ClipPreview";
 import { textStyles } from "./Screen";
 
@@ -60,7 +60,16 @@ function PausedFrame({ source, cueUs }: { source: string; cueUs: number }) {
 }
 
 export function TemplateTextPreview({ canvas, source, cueUs }: { canvas: Size; source: string | null; cueUs: number }) {
-  const { height } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
+  const [keyboard, setKeyboard] = useState(() => Keyboard.metrics());
+  useEffect(() => {
+    const change = Keyboard.addListener("keyboardWillChangeFrame", ({ endCoordinates }) => setKeyboard(endCoordinates));
+    const hide = Keyboard.addListener("keyboardWillHide", () => setKeyboard(undefined));
+    return () => {
+      change.remove();
+      hide.remove();
+    };
+  }, []);
   if (!source) {
     return (
       <View style={styles.empty}>
@@ -69,9 +78,14 @@ export function TemplateTextPreview({ canvas, source, cueUs }: { canvas: Size; s
     );
   }
   const time = timeLabel(cueUs / US_PER_SECOND);
+  // Keep the top and bottom overlays in view alongside the focused field.
+  const frameHeight =
+    keyboard && keyboard.width >= width && keyboard.screenY < height
+      ? Math.min(height * 0.36, keyboard.screenY * 0.3)
+      : height * 0.36;
   return (
     <View testID="template-text-preview" style={styles.stage}>
-      <PreviewFrame canvas={canvas} maxWidth={Math.min(225, (height * 0.36 * canvas.width) / canvas.height)}>
+      <PreviewFrame canvas={canvas} maxWidth={Math.min(225, (frameHeight * canvas.width) / canvas.height)}>
         <PausedFrame key={source} source={source} cueUs={cueUs} />
       </PreviewFrame>
       <Text accessibilityLabel={`Reel frame at ${time}`} style={styles.time}>
