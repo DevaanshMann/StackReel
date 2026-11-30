@@ -3,7 +3,7 @@ import { frameToUs } from "@stackreel/core";
 import { darkColors, space } from "@stackreel/ui";
 import { useMemo, useRef, useState } from "react";
 import { Modal, StyleSheet, Text, View } from "react-native";
-import { ClipPreview, errorMessage } from "./ClipPreview";
+import { ClipPreview, errorMessage, tryPreviewSource } from "./ClipPreview";
 import { Action, Screen, textStyles } from "./Screen";
 import { trimTimeLabel } from "./TemplateTrim";
 import { getTemplateMusicStartRange } from "./template-editor";
@@ -32,7 +32,10 @@ export function TemplateMusicStart({
   const [error, setError] = useState<string | null>(null);
   const shown = dragFrame ?? selection;
   const time = trimTimeLabel(frameToUs(shown, 30));
-  const previewSource = useMemo(() => createPreview(selection), [createPreview, selection]);
+  const preview = useMemo(
+    () => tryPreviewSource(() => createPreview(selection), "Couldn’t preview the music start."),
+    [createPreview, selection],
+  );
 
   function clampFrame(value: number) {
     return Math.max(0, Math.min(maxFrame, Math.round(value)));
@@ -153,10 +156,14 @@ export function TemplateMusicStart({
             The reel uses this track from its beginning. Choose a longer track to move the start.
           </Text>
         )}
-        {previewSource ? (
+        {preview.error ? (
+          <Text accessibilityRole="alert" style={textStyles.error}>
+            {preview.error} You can still apply the start or cancel.
+          </Text>
+        ) : preview.source ? (
           <ClipPreview
-            key={previewSource}
-            source={previewSource}
+            key={preview.source}
+            source={preview.source}
             canvas={canvas}
             suspended={dragFrame !== null}
             viewport={{ maxWidth: 176, props: { testID: "music-start-preview" }, videoStyle: StyleSheet.absoluteFill }}

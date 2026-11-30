@@ -8,7 +8,7 @@ import { isAvailableAsync, shareAsync } from "expo-sharing";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComponentRef } from "react";
 import { AccessibilityInfo, Alert, Pressable, StyleSheet, Text, View } from "react-native";
-import { ClipPreview, PreviewFrame, errorMessage } from "./ClipPreview";
+import { ClipPreview, PreviewFrame, errorMessage, tryPreviewSource } from "./ClipPreview";
 import type { ClipPreviewRef } from "./ClipPreview";
 import { EditorNavigation } from "./EditorNavigation";
 import { ExportSheet } from "./ExportSheet";
@@ -285,19 +285,12 @@ export default function App() {
   const readySource = template ? templateDraft.source : (singleDraft.clip?.source ?? null);
   // Only a complete source belongs in export history or the saved MP4 record.
   const preview = useMemo(() => {
-    if (!template || readySource || templateDraft.loadError) return { source: readySource };
-    try {
-      return {
-        source: createTemplatePreviewSource(
-          template,
-          templateDraft.clips,
-          templateDraft.textOverrides,
-          templateDraft.music,
-        ),
-      };
-    } catch (cause) {
-      return { source: null, error: errorMessage("Couldn’t preview this rough cut.", cause) };
-    }
+    if (!template || readySource || templateDraft.loadError) return { source: readySource, error: null };
+    return tryPreviewSource(
+      () =>
+        createTemplatePreviewSource(template, templateDraft.clips, templateDraft.textOverrides, templateDraft.music),
+      "Couldn’t preview this rough cut.",
+    );
   }, [template, readySource, templateDraft]);
   // Deliver a cue after the edit is committed, including when the new player is still loading.
   useLayoutEffect(() => {

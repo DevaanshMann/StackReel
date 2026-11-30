@@ -422,6 +422,14 @@ export function errorMessage(summary: string, cause: unknown) {
   return typeof message === "string" && message ? `${summary} ${message}` : summary;
 }
 
+export function tryPreviewSource(createSource: () => string | null, summary: string) {
+  try {
+    return { source: createSource(), error: null };
+  } catch (cause) {
+    return { source: null, error: errorMessage(summary, cause) };
+  }
+}
+
 export function timeLabel(seconds: number) {
   const tenths = Math.max(0, Math.floor(seconds * 10));
   const total = Math.floor(tenths / 10);
