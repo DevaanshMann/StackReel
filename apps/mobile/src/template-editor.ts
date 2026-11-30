@@ -422,6 +422,25 @@ export function createTemplateSource(
   textOverrides: TemplateTextOverrides = {},
   music?: TemplateMusic | null,
 ): string | null {
+  return resolveTemplateSource("export", template, clips, textOverrides, music);
+}
+
+export function createTemplatePreviewSource(
+  template: MobileTemplate,
+  clips: Readonly<Record<string, TemplateClip>>,
+  textOverrides: TemplateTextOverrides = {},
+  music?: TemplateMusic | null,
+): string | null {
+  return resolveTemplateSource("preview", template, clips, textOverrides, music);
+}
+
+function resolveTemplateSource(
+  mode: "preview" | "export",
+  template: MobileTemplate,
+  clips: Readonly<Record<string, TemplateClip>>,
+  textOverrides: TemplateTextOverrides,
+  music?: TemplateMusic | null,
+): string | null {
   const text: Project["overrides"]["text"] = {};
   const entries = Object.entries(textOverrides);
   if (entries.length > 0) {
@@ -435,7 +454,11 @@ export function createTemplateSource(
   const musicStartFrame = music ? getTemplateMusicStartRange(music, template.durationUs).startFrame : 0;
 
   const clipFor = (id: string) => (Object.hasOwn(clips, id) ? clips[id] : undefined);
-  if (template.slots.some((slot) => slot.kind === "video" && slot.optional !== true && !clipFor(slot.id))) return null;
+  const videoSlots = template.slots.filter((slot) => slot.kind === "video");
+  const unfilled = videoSlots.filter((slot) => !clipFor(slot.id));
+  if (mode === "preview" ? unfilled.length === videoSlots.length : unfilled.some((slot) => slot.optional !== true)) {
+    return null;
+  }
 
   const musicSlotId = music ? template.audio?.music?.slot : undefined;
   // Keep the editor's freeze policy for other slots while allowing the resolver to loop music.
@@ -484,6 +507,9 @@ export function createTemplateSource(
   const plan = resolve(project, { assets: assetInfo });
   const heldLayers = new Set<string>();
   for (const warning of plan.warnings) {
+    if (mode === "preview" && warning.type === "missing-slot" && unfilled.some((slot) => slot.id === warning.slotId)) {
+      continue;
+    }
     if (warning.type !== "clip-too-short") throw new Error(warning.message);
     if (warning.layerId === "music" && warning.slotId === musicSlotId && warning.policy === "loop") continue;
     // Equal frame counts can differ by microseconds. Align those edits as before.

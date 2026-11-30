@@ -6,6 +6,7 @@ import {
   applyTemplateTextEdits,
   createTemplateClip,
   createTemplateMusic,
+  createTemplatePreviewSource,
   createTemplateSource,
   defaultTemplateReframe,
   getTemplateCrop,
@@ -45,7 +46,7 @@ function fillSlots(template: MobileTemplate): Record<string, TemplateClip> {
 }
 
 function parseSource(source: string | null): { plan: RenderPlan; assets: Record<string, string> } {
-  if (source === null) throw new Error("Expected a complete template");
+  if (source === null) throw new Error("Expected a template source");
   return JSON.parse(source);
 }
 
@@ -73,6 +74,100 @@ describe("mobile template catalog", () => {
       { id: "item2", label: "Number 2", minDurationUs: 4_000_000, trimDurationUs: 4_766_667 },
       { id: "item1", label: "Number 1", minDurationUs: 4_000_000, trimDurationUs: 6_500_000 },
     ]);
+  });
+});
+
+describe("rough-cut preview source", () => {
+  it.each(mobileTemplates)("previews any single shot and matches the finished $name source exactly", (template) => {
+    const clips = fillSlots(template);
+    const music = createTemplateMusic("file:///music.m4a", "Music", { startUs: 0, durationUs: template.durationUs });
+    const text = { [getTemplateTextFields(template)[0]!.id]: "Edited" };
+    expect(createTemplatePreviewSource(template, { obsolete: Object.values(clips)[0]! }, text, music)).toBeNull();
+    for (const [id, clip] of Object.entries(clips)) {
+      const partial = { [id]: clip };
+      const { plan, assets } = parseSource(createTemplatePreviewSource(template, partial, text));
+      expect(assets).toEqual({ [`slot:${id}`]: clip.uri });
+      expect(plan.layers.filter((layer) => layer.kind === "video").map((layer) => layer.slotId)).toEqual([id]);
+      expect(plan.audio.map((entry) => entry.slotId)).toEqual([id]);
+      expect(plan).toMatchObject({ durationUs: template.durationUs, warnings: [] });
+      expect(checkPlanInvariants(plan)).toEqual([]);
+      expect(createTemplateSource(template, partial, text)).toBeNull();
+    }
+    const complete = createTemplateSource(template, clips, text, music);
+    expect(complete).not.toBeNull();
+    expect(createTemplatePreviewSource(template, clips, text, music)).toBe(complete);
+  });
+
+  it("preserves held shots, selected trims, framing, text and the music mix across a leading gap", () => {
+    const template = hookAndReveal;
+    const slots = getVideoSlots(template);
+    const bRoll = createTemplateClip(slots[1]!, "file:///short.mov", "B-roll", {
+      ...videoSize,
+      startUs: 100_000,
+      durationUs: 2_000_000,
+    });
+    const reveal = createTemplateClip(slots[2]!, "file:///long.mov", "Reveal", {
+      width: 1920,
+      height: 1080,
+      startUs: 0,
+      durationUs: 6_000_000,
+    });
+    const clips = {
+      clip2: bRoll,
+      clip3: setTemplateClipReframe(setTemplateClipTrim(slots[2]!, reveal, 30), template.canvas, {
+        zoom: 2,
+        x: 0.6,
+        y: 0.4,
+      }),
+    };
+    const text = { "text/0": "New hook" };
+    const music = setTemplateMusicVolume(
+      createTemplateMusic("file:///song.m4a", "Song", {
+        startUs: 0,
+        durationUs: 1_000_000,
+      }),
+      50,
+    );
+    const { plan } = parseSource(createTemplatePreviewSource(template, clips, text, music));
+    const full = parseSource(createTemplateSource(template, { ...fillSlots(template), ...clips }, text, music)).plan;
+    expect(plan.layers).toEqual(full.layers.filter((layer) => layer.id !== "main/0"));
+    expect(plan.layers).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: "text/0", text: "New hook" }),
+        expect.objectContaining({
+          id: "main/1",
+          startUs: 3_000_000,
+          endUs: 5_200_000,
+          source: expect.objectContaining({ sourceStartUs: 100_000, sourceEndUs: 2_100_000, fitMode: "freeze" }),
+        }),
+        expect.objectContaining({
+          id: "main/2",
+          source: expect.objectContaining({ sourceStartUs: 1_000_000, sourceEndUs: 5_000_000 }),
+        }),
+      ]),
+    );
+    expect(plan.audio.filter((entry) => entry.kind === "video")).toEqual(
+      full.audio.filter((entry) => entry.kind === "video" && entry.id !== "main/0"),
+    );
+    expect(plan.audio.find((entry) => entry.kind === "music")).toMatchObject({
+      startUs: 0,
+      endUs: 9_000_000,
+      gainDb: getTemplateGainDb(50, -6),
+      source: { afterEnd: "loop" },
+      ducking: { regions: [{ startUs: 3_000_000, endUs: 9_000_000 }] },
+    });
+    expect(checkPlanInvariants(plan)).toEqual([]);
+  });
+
+  it("still rejects invalid edits and resolver warnings unrelated to unfilled video slots", () => {
+    const before = fillSlots(beforeAfter).before!;
+    expect(() => createTemplatePreviewSource(beforeAfter, { before: { ...before, trimInUs: 1 } })).toThrow();
+    expect(() => createTemplatePreviewSource(beforeAfter, {}, { unknown: "Edit" })).toThrow("No editable text field");
+    const requiredAudio: MobileTemplate = {
+      ...beforeAfter,
+      slots: beforeAfter.slots.map((slot) => (slot.id === "music" ? { ...slot, optional: false } : slot)),
+    };
+    expect(() => createTemplatePreviewSource(requiredAudio, { before })).toThrow('"Background music" needs media');
   });
 });
 
