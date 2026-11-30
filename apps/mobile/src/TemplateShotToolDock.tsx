@@ -87,7 +87,7 @@ export function TemplateShotToolDock({
   const buttonWidth = 56 * fontScale + (compact ? 40 : space[4]);
   const buttons = actions.map(({ id, label, accessibilityLabel, icon, importing, onPress }) => (
     <Pressable
-      key={id}
+      key={id === "text" ? id : `${shot.slot.id}/${id}`}
       testID={id === "text" ? "edit-template-text" : `template-shot-${id}-${shot.slot.id}`}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}

@@ -3,7 +3,7 @@ import { US_PER_SECOND } from "@stackreel/core";
 import { StackReelPreviewView } from "@stackreel/engine";
 import type { StackReelPreviewViewRef } from "@stackreel/engine";
 import { MIN_HIT_TARGET, darkColors, fontSize, neutral, radius, space } from "@stackreel/ui";
-import { useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode, Ref } from "react";
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import type { ViewProps, ViewStyle } from "react-native";
@@ -14,6 +14,7 @@ import { Action, textStyles } from "./Screen";
 import { createPreviewSeeker } from "./preview-seek";
 import { fitPreviewCanvas } from "./template-safe-zones";
 import type { SafeZoneGuide } from "./template-safe-zones";
+import { getShotAtTime } from "./template-storyboard";
 import type { RoughCutGap, ShotTimeRange } from "./template-storyboard";
 
 type PreviewCanvas = { width: number; height: number };
@@ -78,9 +79,8 @@ export function ClipPreview({
         ranges: readonly ShotTimeRange[];
         durationUs: number;
         selectedSlotId: string;
-        initialCueUs: number | undefined;
         controls: ReactNode;
-        onReviewPosition: (timeUs: number) => void;
+        onReviewShot: (slotId: string) => void;
       }
     | undefined;
   singleWorkspace?: boolean;
@@ -92,8 +92,7 @@ export function ClipPreview({
   fullScreen?: { active: boolean; disabled: boolean; onChange: (expanded: boolean) => void };
 }) {
   const preview = useRef<StackReelPreviewViewRef>(null);
-  const initialCueUs = trimEndStillUs ?? shotTimeline?.initialCueUs;
-  const cueBeforeReady = useRef<number | null>(initialCueUs ? initialCueUs / US_PER_SECOND : null);
+  const cueBeforeReady = useRef<number | null>(trimEndStillUs === undefined ? null : trimEndStillUs / US_PER_SECOND);
   const replayFromStart = useRef(trimEndStillUs !== undefined);
   const [duration, setDuration] = useState(0);
   const [position, setPosition] = useState(0);
@@ -118,7 +117,8 @@ export function ClipPreview({
         if (nextPlaying) replayFromStart.current = false;
         setScrubPosition(null);
       },
-      onError(cause) {
+      onError(cause, lastReachedSeconds) {
+        if (lastReachedSeconds !== undefined) setPosition(lastReachedSeconds);
         setPlaying(false);
         setScrubPosition(null);
         setError(errorMessage("Couldn’t move the playhead.", cause));
@@ -127,12 +127,32 @@ export function ClipPreview({
   );
 
   useLayoutEffect(() => () => seeker.cancel(), [seeker]);
-  useLayoutEffect(() => {
-    if (suspended) {
+  const visiblePosition = scrubPosition ?? position;
+  const settleBeforeSheet = useEffectEvent(() => {
+    if (shotTimeline) {
+      // Keep the release seek queued when a tool opens before the native player catches up.
+      if (seeker.dragging) seeker.jump(visiblePosition, duration);
+    } else {
       seeker.cancel();
       setScrubPosition(null);
     }
-  }, [seeker, suspended]);
+  });
+  useLayoutEffect(() => {
+    if (suspended) settleBeforeSheet();
+  }, [suspended]);
+
+  const reviewedSlotId =
+    shotTimeline && duration > 0
+      ? getShotAtTime(
+          shotTimeline.ranges,
+          Math.round(visiblePosition * US_PER_SECOND),
+          Math.round(duration * US_PER_SECOND),
+        )
+      : undefined;
+  const followShot = useEffectEvent((id: string) => shotTimeline?.onReviewShot(id));
+  useLayoutEffect(() => {
+    if (!suspended && reviewedSlotId !== undefined) followShot(reviewedSlotId);
+  }, [reviewedSlotId, suspended]);
 
   useImperativeHandle(ref, () => ({
     pause() {
@@ -156,10 +176,7 @@ export function ClipPreview({
   }, [duration, seeker, suspended]);
 
   function scrub(phase: "start" | "change" | "complete", fraction: number) {
-    if (!suspended && seeker.scrub(phase, fraction, duration)) {
-      replayFromStart.current = false;
-      shotTimeline?.onReviewPosition(Math.round(fraction * duration * US_PER_SECOND));
-    }
+    if (!suspended && seeker.scrub(phase, fraction, duration)) replayFromStart.current = false;
   }
 
   function togglePlayback() {
@@ -183,7 +200,6 @@ export function ClipPreview({
     fullHeight > 0 ? Math.min(260, fullHeight * 0.42 * (canvas.width / canvas.height)) : previewMaxWidth;
   const inlineWidth = singleWorkspace ? workspaceWidth : shotTimeline ? timelineWidth : previewMaxWidth;
   const seekDisabled = suspended || duration <= 0;
-  const visiblePosition = scrubPosition ?? position;
   const fraction = duration > 0 ? Math.max(0, Math.min(1, visiblePosition / duration)) : 0;
   // Gap ranges are half-open. A playhead parked at the end still shows the final frame.
   const playheadUs = roughCut ? Math.min(Math.round(visiblePosition * US_PER_SECOND), roughCut.durationUs - 1) : 0;
@@ -267,9 +283,7 @@ export function ClipPreview({
         const step = Math.min(5, duration / 10);
         const from = seeker.targetSeconds ?? position;
         replayFromStart.current = false;
-        const target = Math.max(0, Math.min(duration, from + (actionName === "increment" ? step : -step)));
-        seeker.jump(target, duration);
-        shotTimeline?.onReviewPosition(Math.round(target * US_PER_SECOND));
+        seeker.jump(from + (actionName === "increment" ? step : -step), duration);
       }}
     >
       <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
@@ -408,7 +422,6 @@ export function ClipPreview({
               if (duration <= 0 || seeker.dragging || seeker.targetSeconds !== null) return;
               const seconds = nativeEvent.positionSeconds;
               setPosition(Math.min(seconds, duration));
-              if (playing && !suspended) shotTimeline?.onReviewPosition(Math.round(seconds * US_PER_SECOND));
               if (seconds >= duration) setPlaying(false);
             }}
             onError={({ nativeEvent }) => {

@@ -1,9 +1,18 @@
 import { US_PER_SECOND } from "@stackreel/core";
 import { getVideoThumbnails } from "@stackreel/engine";
 import { MIN_HIT_TARGET, darkColors, fontSize, radius, space } from "@stackreel/ui";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ComponentRef } from "react";
-import { Image, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import {
+  AccessibilityInfo,
+  Image,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { timeLabel } from "./ClipPreview";
 import type { StoryboardShot } from "./template-storyboard";
 
@@ -56,6 +65,8 @@ export function ShotStoryboard({
   onCueShot: (timeUs: number) => void;
 }) {
   const strip = useRef<ComponentRef<typeof ScrollView>>(null);
+  const buttons = useRef(new Map<string, ComponentRef<typeof Pressable>>());
+  const scrolling = useRef(false);
   const [viewport, setViewport] = useState(0);
   const [focusedId, setFocusedId] = useState<string>();
   const { fontScale } = useWindowDimensions();
@@ -74,10 +85,17 @@ export function ShotStoryboard({
           label: `Go to shot ${number}, ${slot.label}, ${status}`,
         }))
       : undefined;
-  const selectedOffset = (selected.number - 1) * (width + gap) - (viewport - width) / 2;
+  const centerShot = useCallback(
+    (number: number) => {
+      if (viewport <= 0) return;
+      const x = (number - 1) * (width + gap) - (viewport - width) / 2;
+      strip.current?.scrollTo({ x: Math.max(0, x), animated: false });
+    },
+    [gap, viewport, width],
+  );
   useEffect(() => {
-    if (viewport > 0) strip.current?.scrollTo({ x: Math.max(0, selectedOffset), animated: false });
-  }, [selectedOffset, viewport]);
+    if (!scrolling.current) centerShot(selected.number);
+  }, [centerShot, selected.number]);
 
   function cueTime(id: string) {
     return Object.hasOwn(cueTimes, id) ? cueTimes[id] : undefined;
@@ -107,6 +125,18 @@ export function ShotStoryboard({
         horizontal
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.strip}
+        onScrollBeginDrag={() => {
+          scrolling.current = true;
+        }}
+        onScrollEndDrag={() => {
+          scrolling.current = false;
+        }}
+        onMomentumScrollBegin={() => {
+          scrolling.current = true;
+        }}
+        onMomentumScrollEnd={() => {
+          scrolling.current = false;
+        }}
         onLayout={({ nativeEvent }) => setViewport(nativeEvent.layout.width)}
       >
         {shots.map(({ slot, number, clip, status, thumbnailTimeUs }) => {
@@ -116,6 +146,10 @@ export function ShotStoryboard({
           return (
             <Pressable
               key={slot.id}
+              ref={(button) => {
+                if (button) buttons.current.set(slot.id, button);
+                else buttons.current.delete(slot.id);
+              }}
               testID={`storyboard-shot-${slot.id}`}
               accessibilityRole="button"
               accessibilityLabel={`Shot ${number} of ${shots.length}, ${slot.label}, ${status}`}
@@ -125,7 +159,14 @@ export function ShotStoryboard({
               onAccessibilityAction={
                 jumpActions
                   ? ({ nativeEvent: { actionName } }) => {
-                      if (jumpActions.some(({ name }) => name === actionName)) selectShot(actionName);
+                      const destination = shots.find((shot) => shot.slot.id === actionName);
+                      if (!destination) return;
+                      selectShot(actionName);
+                      centerShot(destination.number);
+                      requestAnimationFrame(() => {
+                        const target = buttons.current.get(actionName);
+                        if (target) AccessibilityInfo.sendAccessibilityEvent(target, "focus");
+                      });
                     }
                   : undefined
               }

@@ -481,6 +481,7 @@ _Runs in parallel with Phase 3._
 4. **Preview & tweak**
    - [x] Full-screen iOS reel preview with play/pause and a scrubber
    - [x] Find cuts by scrubbing a footage filmstrip with live picture updates in both iOS editors
+   - [x] Select a template shot directly on the iOS filmstrip and edit the footage at the playhead
    - [x] Play a template rough cut from the first video and locate unfilled shots on the iOS filmstrip
    - [ ] Full-screen Android reel preview with play/pause and a scrubber
    - [x] iOS template preview safe-zone toggle for TikTok, Reels, and Shorts

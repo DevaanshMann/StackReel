@@ -10,16 +10,19 @@ export function createPreviewSeeker({
   seek: (seconds: number) => Promise<void>;
   onTarget: (seconds: number) => void;
   onReached: (result: PreviewSeek) => void;
-  onError: (cause: unknown) => void;
+  onError: (cause: unknown, lastReachedSeconds?: number) => void;
 }) {
   let gesture: "idle" | "dragging" | "interrupted" = "idle";
   let latest: PreviewSeek | null = null;
   let running = false;
+  let generation = 0;
+  let unreportedSeconds: number | undefined;
 
   async function drain() {
     running = true;
     while (latest) {
       const request: PreviewSeek = latest;
+      const requestGeneration = generation;
       const startedWhileHeld = request.held;
       try {
         await seek(request.seconds);
@@ -29,13 +32,21 @@ export function createPreviewSeeker({
           if (startedWhileHeld && !request.held) continue;
           latest = null;
           // A subsequent move or release can retry an interrupted intermediate seek.
-          if (!request.held) onError(cause);
+          if (!request.held) {
+            const lastReachedSeconds = unreportedSeconds;
+            unreportedSeconds = undefined;
+            onError(cause, lastReachedSeconds);
+          }
         }
         continue;
       }
       if (latest === request) {
         latest = null;
+        unreportedSeconds = undefined;
         onReached(request);
+      } else if (generation === requestGeneration) {
+        // The player reached this frame while a newer request was queued. Keep it in case the newer seek fails.
+        unreportedSeconds = request.seconds;
       }
     }
     running = false;
@@ -77,6 +88,8 @@ export function createPreviewSeeker({
       request(seconds, duration, false, playing);
     },
     cancel() {
+      generation++;
+      unreportedSeconds = undefined;
       latest = null;
       if (gesture === "dragging") gesture = "interrupted";
     },

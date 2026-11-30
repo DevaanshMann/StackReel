@@ -94,7 +94,6 @@ import { createBeforeAfterSample } from "./template-sample";
 import {
   getRoughCutGaps,
   getSelectedShot,
-  getShotAtTime,
   getShotTimeRanges,
   getStoryboardCueTimes,
   getStoryboardShots,
@@ -750,8 +749,6 @@ export default function App() {
     if (textOverrides !== draft.textOverrides) {
       commitDraftEdit(editor, { ...draft, textOverrides }, "text edit");
       pendingEditCueUs.current = cueUs;
-      const slotId = getShotAtTime(shotRanges, cueUs, editor.template.durationUs);
-      if (slotId !== undefined) setSelectedSlotId(slotId);
     }
     finish(operation);
   }
@@ -814,6 +811,9 @@ export default function App() {
       if (isCurrentOperation(operation)) {
         if (cause instanceof SlotImportError) {
           setSelectedSlotId(cause.slot.id);
+          // Keep a failed ordered pick and its recovery actions in view when the picker closes.
+          const cueUs = storyboardCues[cause.slot.id];
+          if (cueUs !== undefined && selectedSlotId !== cause.slot.id) reelPreviewRef.current?.cueShot(cueUs);
           setFeedback({ kind: "error", slotId: cause.slot.id, message: cause.message });
         } else {
           const summary = relink
@@ -1652,16 +1652,14 @@ export default function App() {
                   ranges: shotRanges,
                   durationUs: template.durationUs,
                   selectedSlotId: selectedShot.slot.id,
-                  initialCueUs: storyboardCues[selectedShot.slot.id],
                   controls: storyboard,
-                  onReviewPosition: (timeUs) => {
+                  onReviewShot: (slotId) => {
                     if (
                       !isCurrentScreen() ||
                       (activeOperation.current && activeOperation.current.kind !== "fullscreen")
                     )
                       return;
-                    const slotId = getShotAtTime(shotRanges, timeUs, template.durationUs);
-                    if (slotId !== undefined) setSelectedSlotId(slotId);
+                    setSelectedSlotId(slotId);
                   },
                 }
               : undefined

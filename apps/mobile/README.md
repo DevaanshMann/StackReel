@@ -15,19 +15,18 @@ replace either video, or open **Export** and tap **Export MP4** to render the re
 Reopen it from **Projects** to continue editing. Tapping **Edit sample reel** again creates a separate copy.
 [See the sample reel action in the iPhone gallery](../../docs/ios-edit-sample-reel.png).
 
-The **Storyboard** shows the shots in order. Tap a shot to see its source and editing controls. Once the reel is
-playable, each shot also shows its time in the reel. Tapping the card pauses the preview there so you can inspect
-the cut or press **Play** to watch from that point. In **Balcony in bloom**, tap **After** to jump to 0:03.8,
-just past the crossfade. Tap the card again any time to return to that frame.
-The bottom toolbar names the selected shot. Tap **Trim**, **Reframe**, or **Volume** there to edit its footage.
-Apply a change to see the edited shot at its cue. Cancel to stay at the frame you were viewing.
-[See the selected-shot toolbar on iPhone](../../docs/ios-storyboard-shot-tools.jpg).
+Before you add footage, the **Storyboard** shows the shots in order. Adding the first video opens the reel timeline.
+Cut markers divide the filmstrip into shots. Scrub to a frame and the highlighted shot and bottom toolbar follow the
+playhead. In **Balcony in bloom**, scrub to 0:05 and tap **Reframe** to edit **After**. Cancel to return to the frame
+you picked. To jump directly to a shot, tap its name below the filmstrip. Tapping **After** pauses at 0:03.8,
+just past the crossfade. Use **Trim**, **Reframe**, or **Volume** in the toolbar to edit the selected shot.
+[See the shot timeline on iPhone](../../docs/ios-shot-timeline.jpg).
 
 Each selected shot shows its minimum clip duration. For an empty shot, tap **Photos** or **Files** in the toolbar to add a
 video. Use **Replace from Photos** or **Replace from Files** to choose a different video. The iOS Photos picker gives StackReel access
 to the videos you select. Adding the first video opens a **Rough cut**. Play or scrub the full timeline to check
-your footage against the template text and soundtrack. The filmstrip marks gaps. Tap an unfilled storyboard card to
-find that shot in the reel, then add or relink its video. Filling the last required shot enables **Export**.
+your footage against the template text and soundtrack. The filmstrip marks gaps. Scrub into a gap or tap its shot name,
+then use the toolbar to add or relink its video. Filling the last required shot enables **Export**.
 [See the rough cut on iPhone](../../docs/ios-rough-cut-preview.jpg).
 
 If a clip meets the minimum and ends before its slot does, the reel holds the last frame. The clip’s

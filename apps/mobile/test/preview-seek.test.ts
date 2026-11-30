@@ -123,6 +123,63 @@ describe("preview seeking", () => {
     expect(onError).not.toHaveBeenCalled();
   });
 
+  it("recovers the latest superseded frame when the final seek fails, then consumes that fallback", async () => {
+    const { seeker, onReached, onError, finish } = setup();
+    seeker.scrub("start", 0.1, 10);
+    seeker.scrub("change", 0.6, 10);
+    await finish();
+    seeker.scrub("complete", 0.9, 10);
+    await finish();
+    expect(onReached).not.toHaveBeenCalled();
+    const cause = new Error("unavailable frame");
+    await finish(cause);
+    expect(onError).toHaveBeenLastCalledWith(cause, 6);
+
+    seeker.jump(8, 10);
+    await finish(cause);
+    expect(onError).toHaveBeenLastCalledWith(cause, undefined);
+  });
+
+  it("keeps a reached frame across an interrupted held seek until release", async () => {
+    const { seeker, onError, finish } = setup();
+    seeker.scrub("start", 0, 10);
+    seeker.scrub("change", 0.7, 10);
+    await finish();
+    const cause = new Error("interrupted");
+    await finish(cause);
+    expect(onError).not.toHaveBeenCalled();
+    seeker.scrub("complete", 0.7, 10);
+    await finish(cause);
+    expect(onError).toHaveBeenCalledExactlyOnceWith(cause, 0);
+  });
+
+  it("clears earlier undelivered positions when the latest target is acknowledged", async () => {
+    const { seeker, onReached, onError, finish } = setup();
+    seeker.scrub("start", 0.1, 10);
+    seeker.scrub("change", 0.6, 10);
+    await finish();
+    await finish();
+    expect(onReached).toHaveBeenCalledExactlyOnceWith({ seconds: 6, held: true });
+    seeker.scrub("complete", 0.9, 10);
+    const cause = new Error("unavailable frame");
+    await finish(cause);
+    expect(onError).toHaveBeenCalledExactlyOnceWith(cause, undefined);
+  });
+
+  it("discards both a remembered frame and an in-flight success when cancellation precedes a new seek", async () => {
+    const { seeker, onError, onReached, finish } = setup();
+    seeker.jump(2, 10);
+    seeker.jump(6, 10);
+    await finish();
+    seeker.cancel();
+    seeker.jump(8, 10);
+    await finish();
+    const cause = new Error("unavailable frame");
+    await finish(cause);
+    expect(onReached).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledExactlyOnceWith(cause, undefined);
+  });
+
   it("retries a failed held seek on release and reports a failure of that final seek", async () => {
     const { seeker, seek, onError, onReached, finish } = setup();
     seeker.scrub("start", 0.4, 10);
@@ -133,7 +190,7 @@ describe("preview seeking", () => {
     expect(seek.mock.calls).toEqual([[4], [4]]);
     const cause = new Error("unavailable frame");
     await finish(cause);
-    expect(onError.mock.calls).toEqual([[cause]]);
+    expect(onError).toHaveBeenCalledExactlyOnceWith(cause, undefined);
     expect(onReached).not.toHaveBeenCalled();
     expect(seeker.targetSeconds).toBeNull();
   });
