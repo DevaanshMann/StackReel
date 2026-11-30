@@ -41,7 +41,7 @@ export function TemplateTextEditor({
   const [error, setError] = useState<string | null>(null);
   const strip = useRef<ComponentRef<typeof ScrollView>>(null);
   const tabOffsets = useRef(new Map<string, number>());
-  const { width, fontScale } = useWindowDimensions();
+  const { width, height, fontScale } = useWindowDimensions();
   const inputs = fields.map((field) => {
     const value = values[field.id] ?? field.defaultText;
     const count = [...value].length;
@@ -112,26 +112,45 @@ export function TemplateTextEditor({
       </View>
     </View>
   );
-  // At accessibility sizes the entire header can scroll clear of the keyboard.
-  const scrollHeader = fontScale > 1.5;
+  const stage =
+    selected &&
+    (invalid || preview.error ? (
+      <View style={styles.previewNotice}>
+        <Text accessibilityRole="alert" style={invalid ? textStyles.error : textStyles.body}>
+          {invalid ? `Shorten ${invalid.field.label} to preview and apply.` : preview.error}
+        </Text>
+        {invalid && invalid.field.id !== selected.field.id && (
+          <Action label={`Edit ${invalid.field.label}`} onPress={() => selectLayer(invalid.field.id)} />
+        )}
+      </View>
+    ) : (
+      <TemplateTextPreview canvas={canvas} source={preview.source} cueUs={selected.field.cueUs} />
+    ));
+  // The keyboard scrolls the field into view. Keep the picture outside that scroll
+  // area when there's room, and make the whole sheet scrollable on short windows.
+  const scrollHeader = fontScale > 1.5 || height < 560;
   return (
     <Modal animationType="slide" presentationStyle="pageSheet" onRequestClose={onCancel}>
-      <Screen title={null} header={scrollHeader ? undefined : header} adjustForKeyboard>
-        {scrollHeader && header}
+      <Screen
+        title={null}
+        header={
+          !scrollHeader && (
+            <>
+              {header}
+              <View style={styles.pinnedStage}>{stage}</View>
+            </>
+          )
+        }
+        adjustForKeyboard
+      >
+        {scrollHeader && (
+          <>
+            {header}
+            {stage}
+          </>
+        )}
         {selected && (
           <>
-            {invalid || preview.error ? (
-              <View style={styles.previewNotice}>
-                <Text accessibilityRole="alert" style={invalid ? textStyles.error : textStyles.body}>
-                  {invalid ? `Shorten ${invalid.field.label} to preview and apply.` : preview.error}
-                </Text>
-                {invalid && invalid.field.id !== selected.field.id && (
-                  <Action label={`Edit ${invalid.field.label}`} onPress={() => selectLayer(invalid.field.id)} />
-                )}
-              </View>
-            ) : (
-              <TemplateTextPreview canvas={canvas} source={preview.source} cueUs={selected.field.cueUs} />
-            )}
             <View style={styles.layers}>
               <View style={styles.layerHeading}>
                 <Text accessibilityRole="header" style={styles.sectionTitle}>
@@ -226,6 +245,13 @@ export function TemplateTextEditor({
 }
 
 const styles = StyleSheet.create({
+  pinnedStage: {
+    alignSelf: "center",
+    width: "100%",
+    maxWidth: 440 + 2 * space[5],
+    paddingHorizontal: space[5],
+    paddingTop: space[3],
+  },
   header: {
     flexDirection: "row",
     flexWrap: "wrap",
