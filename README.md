@@ -470,7 +470,7 @@ _Runs in parallel with Phase 3._
 3. **Fill slots**
    - [x] See the remaining shots and their minimum clip lengths in the iOS storyboard, pick videos in order from Photos, and replace an invalid pick within the same import
    - [ ] Select Android videos in order and assign them to template slots
-   - [x] Select shots from an iOS storyboard to trim, reframe, adjust volume, or replace footage
+   - [x] Select an iOS storyboard shot and trim, reframe, adjust volume, or add missing footage from its bottom toolbar
    - [ ] Select shots in the Android slot strip
    - [ ] Long-press to reorder clips in the slot strip
    - [x] iOS trim sheet with a source filmstrip and a draggable window for longer clips. Clips that meet the template minimum can hold their last frame through the rest of the slot.

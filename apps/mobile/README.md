@@ -19,10 +19,11 @@ The **Storyboard** shows the shots in order. Tap a shot to see its source and ed
 playable, each shot also shows its time in the reel. Tapping the card pauses the preview there so you can inspect
 the cut or press **Play** to watch from that point. In **Balcony in bloom**, tap **After** to jump to 0:03.8,
 just past the crossfade. Tap the card again any time to return to that frame.
-Empty and missing shots still open their footage controls.
-[See the shot and its preview on iPhone](../../docs/ios-storyboard-preview-cues.jpg).
+The bottom toolbar names the selected shot. Tap **Trim**, **Reframe**, or **Volume** there to edit its footage.
+Apply a change to see the edited shot at its cue. Cancel to stay at the frame you were viewing.
+[See the selected-shot toolbar on iPhone](../../docs/ios-storyboard-shot-tools.jpg).
 
-Each selected shot shows its minimum clip duration. Tap **Choose from Photos** or **Choose from Files** to add a
+Each selected shot shows its minimum clip duration. For an empty shot, tap **Photos** or **Files** in the toolbar to add a
 video. Use **Replace from Photos** or **Replace from Files** to choose a different video. The iOS Photos picker gives StackReel access
 to the videos you select. Once every required slot is filled, you can play, scrub, export, and share the assembled H.264
 MP4. If a clip meets the minimum and ends before its slot does, the reel holds the last frame. The clip’s
@@ -199,7 +200,7 @@ Tap **Delete** beside a draft and confirm to remove its edits and imported media
 original files stay in place. [See two Before / After reels in Projects](../../docs/ios-multiple-template-drafts.png).
 When drafts share a name, the delete confirmation also shows the selected draft’s template.
 [See the confirmation for a Before / After draft](../../docs/ios-same-name-delete-confirmation.png).
-If a template slot’s saved video is missing, tap **Relink from Photos** or **Relink from Files** and choose the
+If a template slot’s saved video is missing, select the shot and use **Photos** or **Files** under **Relink original** to choose the
 original video. When its dimensions and playable frame range match, the slot gets its saved trim, framing, and
 volume back. To use different footage with a fresh cut, choose **Replace** instead. You can also clear the slot.
 [See the relink controls for the Before slot on iPhone](../../docs/ios-template-slot-relink.png).
@@ -237,9 +238,9 @@ offline to verify that all three movies ship with the app.
    until both videos are added. Open **Edit text** and check that all three fields show their defaults and limits.
    Use emoji to reach a field’s limit, then go one character past it and verify that **Apply text** is disabled.
    Enter a new **Before label** and **Caption**, clear the **After label**, and apply.
-   Fill **Before** using **Choose from Photos**. Check that the picker offers videos and iOS does not request library
+   Select **Before** and tap **Photos** in the toolbar. Check that the picker offers videos and iOS does not request library
    access. Open **Trim** and move the slider. Play the selected segment and check its audio, then apply and confirm that
-   the slot shows the new source times. Fill **After** using **Choose from Files** and confirm that **Play**, **Pause**,
+   the slot shows the new source times. Select **After** and tap **Files** in the toolbar and confirm that **Play**, **Pause**,
    and **Video position** preview the edit across the cut.
 3. Open **Export**, tap **Export MP4**, and check the progress indicator. Tap **Save to Photos**, grant add-only access, and play the
    exported video in Photos. Repeat with Photos access denied and confirm **Share MP4** still opens the share sheet.
@@ -248,7 +249,7 @@ offline to verify that all three movies ship with the app.
    from Photos and verify that the preview starts over and sharing requires a new export.
 4. Export the draft and reopen **Trim**. Move the slider and cancel, then reopen and apply the existing window. Check
    that **Share MP4** is still available after each action. Apply a different window and confirm the template preview
-   returns to the beginning and sharing requires another export. Try **Trim** on a video that has exactly the required
+   pauses at the edited shot’s storyboard cue and sharing requires another export. Try **Trim** on a video that has exactly the required
    number of frames and check the disabled slider and its explanation.
 5. In a draft with one filled slot, open **Reframe** on a landscape video. Use a silent clip with visible detail on both
    sides. Drag horizontally, pinch to zoom, and try the three sliders. Apply the framing, add the remaining videos,

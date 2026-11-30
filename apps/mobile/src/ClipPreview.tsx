@@ -16,7 +16,7 @@ import { fitPreviewCanvas } from "./template-safe-zones";
 import type { SafeZoneGuide } from "./template-safe-zones";
 
 type PreviewCanvas = { width: number; height: number };
-export type ClipPreviewRef = { cueShot: (timeUs: number) => void };
+export type ClipPreviewRef = { cueShot: (timeUs: number) => void; pause: () => void };
 const previewMaxWidth = 224;
 
 export function PreviewFrame({
@@ -117,6 +117,9 @@ export function ClipPreview({
   }, [seeker, suspended]);
 
   useImperativeHandle(ref, () => ({
+    pause() {
+      setPlaying(false);
+    },
     cueShot(timeUs) {
       replayFromStart.current = false;
       setPlaying(false);
@@ -155,7 +158,8 @@ export function ClipPreview({
   // Leave room for the project header, transport and tool dock on shorter phones.
   const workspaceWidth =
     fullHeight > 0 ? Math.min(300, fullHeight * 0.53 * (canvas.width / canvas.height)) : previewMaxWidth;
-  const inlineWidth = singleWorkspace ? workspaceWidth : storyboard ? 152 : previewMaxWidth;
+  const storyboardWidth = fullHeight > 0 ? Math.min(152, fullHeight * 0.3 * (canvas.width / canvas.height)) : 152;
+  const inlineWidth = singleWorkspace ? workspaceWidth : storyboard ? storyboardWidth : previewMaxWidth;
   const seekDisabled = suspended || duration <= 0;
   const visiblePosition = scrubPosition ?? position;
   const fraction = duration > 0 ? Math.max(0, Math.min(1, visiblePosition / duration)) : 0;
