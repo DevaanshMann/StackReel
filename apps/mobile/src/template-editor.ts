@@ -1,4 +1,13 @@
-import { checkTrim, createProject, frameToUs, itemKey, resolve, US_PER_SECOND, usToFrame } from "@stackreel/core";
+import {
+  checkTrim,
+  createProject,
+  frameToUs,
+  itemKey,
+  PLAN_DEFAULTS,
+  resolve,
+  US_PER_SECOND,
+  usToFrame,
+} from "@stackreel/core";
 import type { AssetInfo, AudioEntry, Crop, Project, Size, SlotBinding, VideoLayer } from "@stackreel/core";
 import { validate } from "@stackreel/template-schema";
 import type { TextItem, Transition } from "@stackreel/template-schema";
@@ -13,7 +22,7 @@ export { getTemplateGainDb };
 export { maxClipReframeZoom as maxTemplateReframeZoom } from "./clip-reframe";
 export type MobileTemplate = Project["template"];
 export type TemplateVideoSlot = { id: string; label: string; minDurationUs: number; trimDurationUs: number };
-export type TemplateTextField = { id: string; label: string; defaultText: string; maxChars?: number };
+export type TemplateTextField = { id: string; label: string; defaultText: string; maxChars?: number; cueUs: number };
 export type TemplateTextOverrides = Readonly<Record<string, string>>;
 export type TemplateReframe = ClipReframe;
 export type TemplateClip = {
@@ -124,6 +133,26 @@ const textFieldLabels: Readonly<Record<string, string>> = {
   "hook-and-reveal/text/0": "Hook text",
 };
 
+function textPreviewCueUs(item: TextItem, fps: number): number {
+  const frame = (us: number) => usToFrame(us, fps, "round");
+  const start = frame(item.startUs);
+  const end = frame(item.startUs + item.durationUs);
+  if (end <= start + 1) return frameToUs(start, fps);
+
+  const { animation } = item;
+  const enterUs =
+    animation?.in && animation.in !== "none" ? (animation.inDurationUs ?? PLAN_DEFAULTS.animationDurationUs) : 0;
+  const exitUs =
+    animation?.out && animation.out !== "none" ? (animation.outDurationUs ?? PLAN_DEFAULTS.animationDurationUs) : 0;
+  const startUs = frameToUs(start, fps);
+  const endUs = frameToUs(end, fps);
+  // Match the resolver's ramps from the snapped layer boundaries. Entrance takes priority
+  // if the animations overlap, and the last frame is the closest an entrance-only layer gets to fully shown.
+  const firstStill = Math.min(end - 1, frame(Math.min(endUs, startUs + enterUs)));
+  const lastStill = Math.max(firstStill, Math.min(end - 1, frame(Math.max(startUs, endUs - exitUs))));
+  return frameToUs(Math.floor((firstStill + lastStill) / 2), fps);
+}
+
 export function getTemplateTextFields(template: MobileTemplate): TemplateTextField[] {
   const textSlots = template.slots.filter((slot) => slot.kind === "text");
   const fields: TemplateTextField[] = [];
@@ -138,6 +167,7 @@ export function getTemplateTextFields(template: MobileTemplate): TemplateTextFie
         id,
         label: slot?.label ?? textFieldLabels[`${template.id}/${id}`] ?? "Text",
         defaultText: item.text.default,
+        cueUs: textPreviewCueUs(item, template.canvas.fps),
         ...(maxChars !== Infinity && { maxChars }),
       });
     });

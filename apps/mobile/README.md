@@ -1,7 +1,7 @@
 # StackReel mobile
 
 StackReel opens to the iOS template gallery. **Before / After** takes two videos, and **Hook & Reveal** takes three.
-For a ranked list, open **Top 5 Countdown** and pick five videos in order, from number 5 to number 1. Tap **Edit text**
+For a ranked list, open **Top 5 Countdown** and pick five videos in order, from number 5 to number 1. Tap **Text**
 to set the list title and name each pick. The template adds the rank numbers and ends the 25-second reel on your winner.
 [See the countdown in the iPhone preview](../../docs/ios-top-5-countdown.png).
 
@@ -10,7 +10,7 @@ The silent examples come with the app and play offline. Tap **Close example** to
 the template name to start or resume a reel. [See a gallery example on iPhone](../../docs/ios-gallery-example.jpg).
 
 To try an edit with footage already in place, tap **Edit sample reel** on the **Before / After** card. This opens
-**Balcony in bloom**, an eight-second project with two balcony shots. Change “Three pots, one summer” in **Edit text**,
+**Balcony in bloom**, an eight-second project with two balcony shots. Change “Three pots, one summer” in **Text**,
 replace either video, or open **Export** and tap **Export MP4** to render the reel. The sample works offline without Photos access.
 Reopen it from **Projects** to continue editing. Tapping **Edit sample reel** again creates a separate copy.
 [See the sample reel action in the iPhone gallery](../../docs/ios-edit-sample-reel.png).
@@ -100,11 +100,13 @@ playable range, you can try again. Use **Replace music from Files** to start a n
 to continue with the clips’ own audio. Removing missing music keeps any MP4 already exported without the track.
 [See the Restore Daybreak control on iPhone](../../docs/ios-template-music-relink.png).
 
-Tap **Edit text** to change a template’s captions and labels, even before adding videos. The editor shows the current
-wording, the template defaults, and character counts for fields with limits. Clear a field to hide that overlay.
-Tap **Apply text** to save the wording, **Cancel** to discard your changes, or **Reset** followed by **Apply text**
+Tap **Text** in the storyboard toolbar, then choose a label or caption. With footage in place, the preview pauses
+on a frame where that layer appears. As you type, check the wording, placement, and line breaks on the reel.
+You can also edit before adding videos. Clear the field to hide its overlay.
+Tap **Apply text** to save the wording, **Cancel** to discard your changes, or **Reset all to defaults** followed by **Apply text**
 to restore the template defaults. The wording stays with the draft as you replace, trim, or reframe its
-clips. Applied changes update preview and require a new export before sharing.
+clips. After applying a change, the preview opens on the selected layer’s frame. Export again to share the new wording.
+[See the text editor on iPhone](../../docs/ios-live-template-text.jpg).
 
 Each filled slot shows its current start and end times within the source video. Tap **Trim** to see frames from the
 source in order. Drag the highlighted window onto the scene you want, or tap a scene outside the window to center
@@ -235,7 +237,7 @@ offline to verify that all three movies ship with the app.
    for all slots and a video shorter than the minimum. Use **Save to Files** from the Photos share sheet to make a
    video available in Files too.
 2. Open **Before / After**. Select **Before** and **After** in the storyboard to check their duration guidance and verify **Export** is disabled
-   until both videos are added. Open **Edit text** and check that all three fields show their defaults and limits.
+   until both videos are added. Open **Text** and select each of the three layers to check its default and character limit.
    Use emoji to reach a field’s limit, then go one character past it and verify that **Apply text** is disabled.
    Enter a new **Before label** and **Caption**, clear the **After label**, and apply.
    Select **Before** and tap **Photos** in the toolbar. Check that the picker offers videos and iOS does not request library
@@ -378,7 +380,7 @@ offline to verify that all three movies ship with the app.
     Relaunch StackReel, reopen the draft from **Projects**, and check that **1080p** is selected.
 32. Open **Top 5 Countdown** and use **Choose videos from Photos** to pick five different four-second videos,
     starting with fifth place. Use a winner with motion and sound near the end. Change the list title and all five
-    names in **Edit text**. Reopen the draft from **Projects**, preview it, and export. Play the saved MP4 and check
+    names in **Text**. Reopen the draft from **Projects**, preview it, and export. Play the saved MP4 and check
     each clip against its rank and name. With background music off, the winner’s last frame should hold silently
     from 22.5 seconds through the end of the 25-second reel.
 33. Open **Edit sample reel** and add a song with a recognizable chorus after the first eight seconds.
