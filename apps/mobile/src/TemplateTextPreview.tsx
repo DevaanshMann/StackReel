@@ -73,7 +73,7 @@ export function TemplateTextPreview({ canvas, source, cueUs }: { canvas: Size; s
   if (!source) {
     return (
       <View style={styles.empty}>
-        <Text style={textStyles.muted}>Add the required videos to preview your text on the reel.</Text>
+        <Text style={textStyles.muted}>Add a video to preview your text on the reel.</Text>
       </View>
     );
   }

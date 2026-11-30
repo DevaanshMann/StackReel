@@ -1,9 +1,10 @@
-import { darkColors, radius } from "@stackreel/ui";
+import { accent, darkColors, fontSize, radius } from "@stackreel/ui";
 import { useMemo, useRef } from "react";
-import { StyleSheet, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import type { GestureResponderEvent } from "react-native";
 import { FootageThumbnails } from "./FilmstripThumbnails";
 import { getReelFilmstrip } from "./reel-filmstrip";
+import type { RoughCutGap } from "./template-storyboard";
 import { filmstripIntent } from "./trim-filmstrip";
 import type { FilmstripIntent } from "./trim-filmstrip";
 
@@ -12,6 +13,7 @@ const inset = 5;
 export function ReelTimeline({
   source,
   fraction,
+  roughCut,
   disabled,
   onStart,
   onChange,
@@ -19,6 +21,7 @@ export function ReelTimeline({
 }: {
   source: string;
   fraction: number;
+  roughCut?: { gaps: readonly RoughCutGap[]; durationUs: number } | undefined;
   disabled: boolean;
   onStart: (fraction: number) => void;
   onChange: (fraction: number) => void;
@@ -98,6 +101,25 @@ export function ReelTimeline({
       <View style={styles.trackArea}>
         <View style={styles.frames}>
           <FootageThumbnails samples={samples} />
+          {roughCut &&
+            roughCut.durationUs > 0 &&
+            roughCut.gaps.map((gap) => (
+              <View
+                key={`${gap.slotId}/${gap.startUs}`}
+                style={[
+                  styles.gap,
+                  gap.missing && styles.missingGap,
+                  {
+                    left: `${(gap.startUs / roughCut.durationUs) * 100}%`,
+                    width: `${((gap.endUs - gap.startUs) / roughCut.durationUs) * 100}%`,
+                  },
+                ]}
+              >
+                <Text allowFontScaling={false} style={[styles.gapSymbol, gap.missing && styles.missingSymbol]}>
+                  {gap.missing ? "!" : "+"}
+                </Text>
+              </View>
+            ))}
           <View style={[styles.elapsed, { width: position }]} />
         </View>
         <View style={[styles.playhead, { left: position }]}>
@@ -124,6 +146,22 @@ const styles = StyleSheet.create({
     borderColor: darkColors.border,
   },
   elapsed: { position: "absolute", left: 0, bottom: 0, height: 2, backgroundColor: darkColors.accent },
+  gap: {
+    position: "absolute",
+    top: 0,
+    bottom: 0,
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+    backgroundColor: `${accent[950]}E6`,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderStyle: "dashed",
+    borderColor: accent[300],
+  },
+  missingGap: { backgroundColor: darkColors.elevated, borderColor: darkColors.warning },
+  gapSymbol: { color: accent[300], fontSize: fontSize.lg, fontWeight: "600" },
+  missingSymbol: { color: darkColors.warning },
   playhead: { position: "absolute", top: 1, bottom: 1, width: 10, marginLeft: -5, alignItems: "center" },
   stem: {
     position: "absolute",

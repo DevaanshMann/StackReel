@@ -2,7 +2,7 @@ import Slider from "@react-native-community/slider";
 import { US_PER_SECOND } from "@stackreel/core";
 import { StackReelPreviewView } from "@stackreel/engine";
 import type { StackReelPreviewViewRef } from "@stackreel/engine";
-import { MIN_HIT_TARGET, darkColors, neutral, radius, space } from "@stackreel/ui";
+import { MIN_HIT_TARGET, darkColors, fontSize, neutral, radius, space } from "@stackreel/ui";
 import { useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode, Ref } from "react";
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
@@ -14,10 +14,16 @@ import { Action, textStyles } from "./Screen";
 import { createPreviewSeeker } from "./preview-seek";
 import { fitPreviewCanvas } from "./template-safe-zones";
 import type { SafeZoneGuide } from "./template-safe-zones";
+import type { RoughCutGap } from "./template-storyboard";
 
 type PreviewCanvas = { width: number; height: number };
 export type ClipPreviewRef = { cueShot: (timeUs: number) => void; pause: () => void };
 const previewMaxWidth = 224;
+const exportRequirement = "Fill all required shots to export.";
+
+function describeGap(gap: RoughCutGap) {
+  return `Shot ${gap.number} · ${gap.label} · ${gap.missing ? "Missing media" : "Empty shot"}`;
+}
 
 export function PreviewFrame({
   canvas,
@@ -59,6 +65,7 @@ export function ClipPreview({
   storyboard = false,
   singleWorkspace = false,
   trimEndStillUs,
+  roughCut,
   safeZoneGuide,
   fullScreen,
 }: {
@@ -70,6 +77,7 @@ export function ClipPreview({
   singleWorkspace?: boolean;
   /** Show the last retained frame after an Out edit, then play the cut from its beginning. */
   trimEndStillUs?: number | undefined;
+  roughCut?: { gaps: readonly RoughCutGap[]; ready: number; total: number; durationUs: number } | undefined;
   viewport?: { maxWidth: number; props: ViewProps; videoStyle: ViewStyle };
   safeZoneGuide?: SafeZoneGuide | null;
   fullScreen?: { active: boolean; disabled: boolean; onChange: (expanded: boolean) => void };
@@ -163,6 +171,12 @@ export function ClipPreview({
   const seekDisabled = suspended || duration <= 0;
   const visiblePosition = scrubPosition ?? position;
   const fraction = duration > 0 ? Math.max(0, Math.min(1, visiblePosition / duration)) : 0;
+  // Gap ranges are half-open. A playhead parked at the end still shows the final frame.
+  const playheadUs = roughCut ? Math.min(Math.round(visiblePosition * US_PER_SECOND), roughCut.durationUs - 1) : 0;
+  const activeGap =
+    duration > 0 ? roughCut?.gaps.find(({ startUs, endUs }) => startUs <= playheadUs && playheadUs < endUs) : undefined;
+  const gapLabel = activeGap ? describeGap(activeGap) : "";
+  const positionLabel = `${timeLabel(visiblePosition)} of ${timeLabel(duration)}`;
   const workspace = storyboard || singleWorkspace;
   const inlineWorkspace = workspace && !expanded;
   const fullScreenControl = fullScreen && (
@@ -231,7 +245,7 @@ export function ClipPreview({
       accessible
       accessibilityRole="adjustable"
       accessibilityLabel="Video position"
-      accessibilityValue={{ text: `${timeLabel(visiblePosition)} of ${timeLabel(duration)}` }}
+      accessibilityValue={{ text: gapLabel ? `${positionLabel}. ${gapLabel}` : positionLabel }}
       accessibilityState={{ disabled: seekDisabled }}
       accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
       onAccessibilityAction={({ nativeEvent: { actionName } }) => {
@@ -246,6 +260,7 @@ export function ClipPreview({
         {workspace ? (
           <ReelTimeline
             source={source}
+            roughCut={roughCut}
             fraction={fraction}
             disabled={seekDisabled}
             onStart={onStart}
@@ -280,6 +295,43 @@ export function ClipPreview({
 
   const playbackControls = (
     <>
+      {roughCut && (
+        <View testID="rough-cut-header" style={styles.roughCutHeader}>
+          <View style={styles.roughCutHeading}>
+            <Text accessibilityRole="header" style={styles.roughCutTitle}>
+              Rough cut
+            </Text>
+            <Text
+              accessibilityLabel={`${roughCut.ready} of ${roughCut.total} shots ready`}
+              accessibilityHint={exportRequirement}
+              style={styles.roughCutCount}
+            >
+              {roughCut.ready} of {roughCut.total} ready
+            </Text>
+          </View>
+          <View style={styles.detailRow}>
+            <Text
+              testID={activeGap ? "rough-cut-active-gap" : undefined}
+              style={[styles.roughCutDetail, activeGap && styles.gapLabel, activeGap?.missing && styles.missingGap]}
+            >
+              {gapLabel || exportRequirement}
+            </Text>
+            {/* Measure every possible wrap in the same row so the scrubber stays under the finger. */}
+            <View
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+              style={styles.detailSizer}
+            >
+              <Text style={styles.roughCutDetail}>{exportRequirement}</Text>
+              {roughCut.gaps.map((gap) => (
+                <Text key={`${gap.slotId}/${gap.startUs}`} style={[styles.roughCutDetail, styles.gapLabel]}>
+                  {describeGap(gap)}
+                </Text>
+              ))}
+            </View>
+          </View>
+        </View>
+      )}
       {workspace ? (
         <>
           {timeline}
@@ -401,6 +453,21 @@ const styles = StyleSheet.create({
     gap: space[1],
   },
   workspaceControls: { gap: space[1] },
+  roughCutHeader: { gap: 2, paddingVertical: space[1] },
+  roughCutHeading: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "baseline",
+    justifyContent: "space-between",
+    columnGap: space[2],
+  },
+  roughCutTitle: { color: darkColors.text, fontSize: fontSize.lg, fontWeight: "700" },
+  roughCutCount: { color: darkColors.accent, fontSize: fontSize.sm, fontWeight: "600", fontVariant: ["tabular-nums"] },
+  detailRow: { flexDirection: "row", overflow: "hidden" },
+  detailSizer: { flexDirection: "row", width: "100%", opacity: 0 },
+  roughCutDetail: { width: "100%", flexShrink: 0, color: darkColors.textMuted, fontSize: fontSize.sm },
+  gapLabel: { color: darkColors.text, fontSize: fontSize.sm, fontWeight: "600" },
+  missingGap: { color: darkColors.warning },
   workspaceTransport: {
     flexDirection: "row",
     flexWrap: "wrap",

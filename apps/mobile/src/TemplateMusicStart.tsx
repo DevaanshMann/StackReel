@@ -162,7 +162,7 @@ export function TemplateMusicStart({
             viewport={{ maxWidth: 176, props: { testID: "music-start-preview" }, videoStyle: StyleSheet.absoluteFill }}
           />
         ) : (
-          <Text style={textStyles.muted}>Add all required videos to preview the mix.</Text>
+          <Text style={textStyles.muted}>Add a video to preview the mix.</Text>
         )}
         {error && (
           <Text accessibilityRole="alert" style={textStyles.error}>

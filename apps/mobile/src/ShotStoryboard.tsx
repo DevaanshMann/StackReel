@@ -88,7 +88,7 @@ export function ShotStoryboard({
       >
         {shots.map(({ slot, number, clip, status, thumbnailTimeUs }) => {
           const chosen = selected.slot.id === slot.id;
-          const cueUs = status === "Ready" && Object.hasOwn(cueTimes, slot.id) ? cueTimes[slot.id] : undefined;
+          const cueUs = Object.hasOwn(cueTimes, slot.id) ? cueTimes[slot.id] : undefined;
           const cueLabel = cueUs === undefined ? undefined : timeLabel(cueUs / US_PER_SECOND);
           return (
             <Pressable
