@@ -3,7 +3,7 @@ import { US_PER_SECOND } from "@stackreel/core";
 import { StackReelPreviewView } from "@stackreel/engine";
 import type { StackReelPreviewViewRef } from "@stackreel/engine";
 import { MIN_HIT_TARGET, darkColors, fontSize, neutral, radius, space } from "@stackreel/ui";
-import { useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode, Ref } from "react";
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import type { ViewProps, ViewStyle } from "react-native";
@@ -14,7 +14,8 @@ import { Action, textStyles } from "./Screen";
 import { createPreviewSeeker } from "./preview-seek";
 import { fitPreviewCanvas } from "./template-safe-zones";
 import type { SafeZoneGuide } from "./template-safe-zones";
-import type { RoughCutGap } from "./template-storyboard";
+import { getShotAtTime } from "./template-storyboard";
+import type { RoughCutGap, ShotTimeRange } from "./template-storyboard";
 
 type PreviewCanvas = { width: number; height: number };
 export type ClipPreviewRef = { cueShot: (timeUs: number) => void; pause: () => void };
@@ -62,7 +63,7 @@ export function ClipPreview({
   source,
   suspended,
   viewport,
-  storyboard = false,
+  shotTimeline,
   singleWorkspace = false,
   trimEndStillUs,
   roughCut,
@@ -73,7 +74,15 @@ export function ClipPreview({
   canvas: PreviewCanvas;
   source: string;
   suspended: boolean;
-  storyboard?: boolean;
+  shotTimeline?:
+    | {
+        ranges: readonly ShotTimeRange[];
+        durationUs: number;
+        selectedSlotId: string;
+        controls: ReactNode;
+        onReviewShot: (slotId: string) => void;
+      }
+    | undefined;
   singleWorkspace?: boolean;
   /** Show the last retained frame after an Out edit, then play the cut from its beginning. */
   trimEndStillUs?: number | undefined;
@@ -108,7 +117,8 @@ export function ClipPreview({
         if (nextPlaying) replayFromStart.current = false;
         setScrubPosition(null);
       },
-      onError(cause) {
+      onError(cause, lastReachedSeconds) {
+        if (lastReachedSeconds !== undefined) setPosition(lastReachedSeconds);
         setPlaying(false);
         setScrubPosition(null);
         setError(errorMessage("Couldn’t move the playhead.", cause));
@@ -117,12 +127,32 @@ export function ClipPreview({
   );
 
   useLayoutEffect(() => () => seeker.cancel(), [seeker]);
-  useLayoutEffect(() => {
-    if (suspended) {
+  const visiblePosition = scrubPosition ?? position;
+  const settleBeforeSheet = useEffectEvent(() => {
+    if (shotTimeline) {
+      // Keep the release seek queued when a tool opens before the native player catches up.
+      if (seeker.dragging) seeker.jump(visiblePosition, duration);
+    } else {
       seeker.cancel();
       setScrubPosition(null);
     }
-  }, [seeker, suspended]);
+  });
+  useLayoutEffect(() => {
+    if (suspended) settleBeforeSheet();
+  }, [suspended]);
+
+  const reviewedSlotId =
+    shotTimeline && duration > 0
+      ? getShotAtTime(
+          shotTimeline.ranges,
+          Math.round(visiblePosition * US_PER_SECOND),
+          Math.round(duration * US_PER_SECOND),
+        )
+      : undefined;
+  const followShot = useEffectEvent((id: string) => shotTimeline?.onReviewShot(id));
+  useLayoutEffect(() => {
+    if (!suspended && reviewedSlotId !== undefined) followShot(reviewedSlotId);
+  }, [reviewedSlotId, suspended]);
 
   useImperativeHandle(ref, () => ({
     pause() {
@@ -166,10 +196,10 @@ export function ClipPreview({
   // Leave room for the project header, transport and tool dock on shorter phones.
   const workspaceWidth =
     fullHeight > 0 ? Math.min(300, fullHeight * 0.53 * (canvas.width / canvas.height)) : previewMaxWidth;
-  const storyboardWidth = fullHeight > 0 ? Math.min(152, fullHeight * 0.3 * (canvas.width / canvas.height)) : 152;
-  const inlineWidth = singleWorkspace ? workspaceWidth : storyboard ? storyboardWidth : previewMaxWidth;
+  const timelineWidth =
+    fullHeight > 0 ? Math.min(260, fullHeight * 0.42 * (canvas.width / canvas.height)) : previewMaxWidth;
+  const inlineWidth = singleWorkspace ? workspaceWidth : shotTimeline ? timelineWidth : previewMaxWidth;
   const seekDisabled = suspended || duration <= 0;
-  const visiblePosition = scrubPosition ?? position;
   const fraction = duration > 0 ? Math.max(0, Math.min(1, visiblePosition / duration)) : 0;
   // Gap ranges are half-open. A playhead parked at the end still shows the final frame.
   const playheadUs = roughCut ? Math.min(Math.round(visiblePosition * US_PER_SECOND), roughCut.durationUs - 1) : 0;
@@ -177,7 +207,7 @@ export function ClipPreview({
     duration > 0 ? roughCut?.gaps.find(({ startUs, endUs }) => startUs <= playheadUs && playheadUs < endUs) : undefined;
   const gapLabel = activeGap ? describeGap(activeGap) : "";
   const positionLabel = `${timeLabel(visiblePosition)} of ${timeLabel(duration)}`;
-  const workspace = storyboard || singleWorkspace;
+  const workspace = !!shotTimeline || singleWorkspace;
   const inlineWorkspace = workspace && !expanded;
   const fullScreenControl = fullScreen && (
     <Action
@@ -261,6 +291,9 @@ export function ClipPreview({
           <ReelTimeline
             source={source}
             roughCut={roughCut}
+            shotRanges={shotTimeline?.ranges}
+            selectedSlotId={shotTimeline?.selectedSlotId}
+            durationUs={shotTimeline?.durationUs}
             fraction={fraction}
             disabled={seekDisabled}
             onStart={onStart}
@@ -334,7 +367,7 @@ export function ClipPreview({
       )}
       {workspace ? (
         <>
-          {timeline}
+          {!shotTimeline && timeline}
           <View style={styles.workspaceTransport}>
             {playControl}
             {!timesUnderTrack && (
@@ -345,6 +378,8 @@ export function ClipPreview({
             {safeZoneControl}
             {inlineWorkspace ? expandControl : fullScreenControl}
           </View>
+          {shotTimeline && timeline}
+          {!expanded && shotTimeline?.controls}
         </>
       ) : (
         <View style={styles.transport}>

@@ -4,6 +4,8 @@ import type { MobileTemplate, TemplateClip } from "../src/template-editor";
 import {
   getRoughCutGaps,
   getSelectedShot,
+  getShotAtTime,
+  getShotTimeRanges,
   getStoryboardCueTimes,
   getStoryboardShots,
 } from "../src/template-storyboard";
@@ -24,33 +26,100 @@ const clip: TemplateClip = {
   width: 1080,
   height: 1920,
 };
+const timelines = [
+  { template: mobileTemplates[0]!, cuts: [0, 3_500_000, 8_000_000] },
+  { template: mobileTemplates[1]!, cuts: [0, 3_000_000, 5_000_000, 9_000_000] },
+  { template: mobileTemplates[2]!, cuts: [0, 5_000_000, 9_500_000, 14_000_000, 18_500_000, 25_000_000] },
+];
+
+describe("editable shots on the reel timeline", () => {
+  it.each(timelines)(
+    "selects the incoming $template.name shot at its cut through its last frame",
+    ({ template, cuts }) => {
+      const slots = getVideoSlots(template);
+      const shots = getStoryboardShots(slots, Object.fromEntries(slots.map((slot) => [slot.id, clip])), []);
+      const ranges = getShotTimeRanges(template, shots);
+      expect(ranges).toEqual(slots.map((slot, i) => ({ slotId: slot.id, startUs: cuts[i], endUs: cuts[i + 1] })));
+      for (const range of ranges) {
+        expect(getShotAtTime(ranges, range.startUs, template.durationUs)).toBe(range.slotId);
+        expect(getShotAtTime(ranges, range.endUs - 1, template.durationUs)).toBe(range.slotId);
+      }
+      expect(getShotAtTime(ranges, template.durationUs, template.durationUs)).toBe(slots.at(-1)!.id);
+    },
+  );
+
+  it("selects the frontmost footage or visible unfilled shot, including adjacent occurrences of one slot", () => {
+    const template: MobileTemplate = {
+      ...mobileTemplates[0]!,
+      durationUs: 4_000_000,
+      tracks: [
+        { type: "video", id: "base", items: [{ slot: "intro", startUs: 0, durationUs: 3_520_000 }] },
+        {
+          type: "video",
+          id: "upper",
+          items: [
+            { slot: "detail", startUs: 500_000, durationUs: 3_000_000 },
+            { slot: "reveal", startUs: 1_000_000, durationUs: 500_000 },
+            { slot: "reveal", startUs: 1_500_000, durationUs: 500_000 },
+            { slot: "detail", startUs: 3_600_000, durationUs: 900_000 },
+          ],
+        },
+      ],
+    };
+    const shots = getStoryboardShots(slots, { intro: clip, reveal: clip }, ["detail"]);
+    const ranges = getShotTimeRanges(template, shots);
+    expect(ranges).toEqual([
+      { slotId: "intro", startUs: 0, endUs: 1_000_000 },
+      { slotId: "reveal", startUs: 1_000_000, endUs: 1_500_000 },
+      { slotId: "reveal", startUs: 1_500_000, endUs: 2_000_000 },
+      { slotId: "intro", startUs: 2_000_000, endUs: 3_533_333 },
+      { slotId: "detail", startUs: 3_600_000, endUs: 4_000_000 },
+    ]);
+    expect(getShotAtTime(ranges, 3_533_333, template.durationUs)).toBeUndefined();
+    expect(getShotAtTime(ranges, 4_000_000, template.durationUs)).toBe("detail");
+    expect(getRoughCutGaps(template, shots, ranges)).toEqual([
+      { slotId: "detail", startUs: 3_600_000, endUs: 4_000_000, label: "detail", number: 2, missing: true },
+    ]);
+    const filledUpperTrack = getStoryboardShots(slots, { intro: clip, detail: clip, reveal: clip }, []);
+    const filled = getShotTimeRanges(template, filledUpperTrack);
+    expect(getShotAtTime(filled, 500_000, template.durationUs)).toBe("detail");
+    expect(getShotAtTime(filled, 1_000_000, template.durationUs)).toBe("reveal");
+    expect(getShotAtTime(filled, 2_000_000, template.durationUs)).toBe("detail");
+  });
+
+  it("leaves an uncovered final frame or unavailable player position unselected", () => {
+    const ranges = [{ slotId: "intro", startUs: 0, endUs: 2_000_000 }];
+    expect(getShotAtTime(ranges, 3_000_000, 3_000_000)).toBeUndefined();
+    expect(getShotAtTime(ranges, NaN, 3_000_000)).toBeUndefined();
+    expect(getShotAtTime(ranges, 0, 0)).toBeUndefined();
+  });
+});
 
 describe("rough-cut gaps", () => {
-  it.each([
-    { template: mobileTemplates[0]!, cuts: [0, 3_500_000, 8_000_000] },
-    { template: mobileTemplates[1]!, cuts: [0, 3_000_000, 5_000_000, 9_000_000] },
-    { template: mobileTemplates[2]!, cuts: [0, 5_000_000, 9_500_000, 14_000_000, 18_500_000, 25_000_000] },
-  ])("places each empty or missing $template.name shot at its cut, including reel boundaries", ({ template, cuts }) => {
-    const slots = getVideoSlots(template);
-    const clips = Object.fromEntries(slots.map((slot) => [slot.id, clip]));
-    expect(getRoughCutGaps(template, getStoryboardShots(slots, clips, []))).toEqual([]);
-    for (const [index, slot] of slots.entries()) {
-      const { [slot.id]: _empty, ...others } = clips;
-      for (const missing of [false, true]) {
-        const shots = missing ? getStoryboardShots(slots, clips, [slot.id]) : getStoryboardShots(slots, others, []);
-        expect(getRoughCutGaps(template, shots)).toEqual([
-          {
-            slotId: slot.id,
-            label: slot.label,
-            number: index + 1,
-            missing,
-            startUs: cuts[index],
-            endUs: cuts[index + 1],
-          },
-        ]);
+  it.each(timelines)(
+    "places each empty or missing $template.name shot at its cut, including reel boundaries",
+    ({ template, cuts }) => {
+      const slots = getVideoSlots(template);
+      const clips = Object.fromEntries(slots.map((slot) => [slot.id, clip]));
+      expect(getRoughCutGaps(template, getStoryboardShots(slots, clips, []))).toEqual([]);
+      for (const [index, slot] of slots.entries()) {
+        const { [slot.id]: _empty, ...others } = clips;
+        for (const missing of [false, true]) {
+          const shots = missing ? getStoryboardShots(slots, clips, [slot.id]) : getStoryboardShots(slots, others, []);
+          expect(getRoughCutGaps(template, shots)).toEqual([
+            {
+              slotId: slot.id,
+              label: slot.label,
+              number: index + 1,
+              missing,
+              startUs: cuts[index],
+              endUs: cuts[index + 1],
+            },
+          ]);
+        }
       }
-    }
-  });
+    },
+  );
 
   it("snaps repeated occurrences separately and skips timeline holes and frames covered on another track", () => {
     const template: MobileTemplate = {

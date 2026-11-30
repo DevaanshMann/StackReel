@@ -4,7 +4,7 @@ import { StyleSheet, Text, View } from "react-native";
 import type { GestureResponderEvent } from "react-native";
 import { FootageThumbnails } from "./FilmstripThumbnails";
 import { getReelFilmstrip } from "./reel-filmstrip";
-import type { RoughCutGap } from "./template-storyboard";
+import type { RoughCutGap, ShotTimeRange } from "./template-storyboard";
 import { filmstripIntent } from "./trim-filmstrip";
 import type { FilmstripIntent } from "./trim-filmstrip";
 
@@ -14,6 +14,9 @@ export function ReelTimeline({
   source,
   fraction,
   roughCut,
+  shotRanges,
+  selectedSlotId,
+  durationUs = roughCut?.durationUs,
   disabled,
   onStart,
   onChange,
@@ -22,12 +25,19 @@ export function ReelTimeline({
   source: string;
   fraction: number;
   roughCut?: { gaps: readonly RoughCutGap[]; durationUs: number } | undefined;
+  shotRanges?: readonly ShotTimeRange[] | undefined;
+  selectedSlotId?: string | undefined;
+  durationUs?: number | undefined;
   disabled: boolean;
   onStart: (fraction: number) => void;
   onChange: (fraction: number) => void;
   onComplete: (fraction: number) => void;
 }) {
   const samples = useMemo(() => getReelFilmstrip(source), [source]);
+  const cutTimesUs = useMemo(() => {
+    const endpoints = new Set(shotRanges?.flatMap(({ startUs, endUs }) => [startUs, endUs]));
+    return [...endpoints].filter((timeUs) => timeUs > 0 && timeUs < (durationUs ?? 0));
+  }, [shotRanges, durationUs]);
   const width = useRef(0);
   const gesture = useRef<{
     id: GestureResponderEvent["nativeEvent"]["identifier"];
@@ -120,6 +130,24 @@ export function ReelTimeline({
                 </Text>
               </View>
             ))}
+          {durationUs !== undefined && durationUs > 0 && (
+            <>
+              {cutTimesUs.map((timeUs) => (
+                <View key={timeUs} style={[styles.cut, { left: `${(timeUs / durationUs) * 100}%` }]} />
+              ))}
+              {shotRanges
+                ?.filter(({ slotId }) => slotId === selectedSlotId)
+                .map(({ startUs, endUs }) => (
+                  <View
+                    key={`${startUs}/${endUs}`}
+                    style={[
+                      styles.selectedSpan,
+                      { left: `${(startUs / durationUs) * 100}%`, width: `${((endUs - startUs) / durationUs) * 100}%` },
+                    ]}
+                  />
+                ))}
+            </>
+          )}
           <View style={[styles.elapsed, { width: position }]} />
         </View>
         <View style={[styles.playhead, { left: position }]}>
@@ -146,6 +174,25 @@ const styles = StyleSheet.create({
     borderColor: darkColors.border,
   },
   elapsed: { position: "absolute", left: 0, bottom: 0, height: 2, backgroundColor: darkColors.accent },
+  cut: {
+    position: "absolute",
+    top: 0,
+    bottom: 0,
+    width: 2,
+    marginLeft: -1,
+    borderLeftWidth: 1,
+    borderColor: darkColors.bg,
+    backgroundColor: darkColors.text,
+  },
+  selectedSpan: {
+    position: "absolute",
+    top: 2,
+    bottom: 3,
+    borderWidth: 2,
+    borderRadius: radius.sm,
+    borderColor: darkColors.accent,
+    backgroundColor: `${darkColors.accent}12`,
+  },
   gap: {
     position: "absolute",
     top: 0,

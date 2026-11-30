@@ -15,6 +15,7 @@ import { ExportSheet } from "./ExportSheet";
 import { ReframeSheet } from "./ReframeSheet";
 import { Action, Screen, textStyles } from "./Screen";
 import type { ScreenRef } from "./Screen";
+import { ShotStoryboard } from "./ShotStoryboard";
 import { SingleClipCaptionEditor } from "./SingleClipCaptionEditor";
 import { SingleClipFramePanel } from "./SingleClipFramePanel";
 import { SingleClipToolDock } from "./SingleClipToolDock";
@@ -90,7 +91,13 @@ import { importTemplateMusic } from "./template-music-import";
 import type { MusicSource } from "./template-music-import";
 import { getTemplateSafeZoneGuide } from "./template-safe-zones";
 import { createBeforeAfterSample } from "./template-sample";
-import { getRoughCutGaps, getSelectedShot, getStoryboardCueTimes, getStoryboardShots } from "./template-storyboard";
+import {
+  getRoughCutGaps,
+  getSelectedShot,
+  getShotTimeRanges,
+  getStoryboardCueTimes,
+  getStoryboardShots,
+} from "./template-storyboard";
 import { importTemplateVideos, removeCachedFile, SlotImportError } from "./template-video-import";
 import { pickVideo } from "./video-picker";
 import type { VideoPickerSource } from "./video-picker";
@@ -265,8 +272,14 @@ export default function App() {
   const cueTimes = useMemo(() => (template ? getStoryboardCueTimes(template) : {}), [template]);
   const textFields = useMemo(() => (template ? getTemplateTextFields(template) : []), [template]);
   const templateDraft = getEditorDraft(templateDrafts, editor);
-  const shots =
-    editor.kind === "template" ? getStoryboardShots(editor.slots, templateDraft.clips, templateDraft.missingSlots) : [];
+  const shots = useMemo(
+    () =>
+      editor.kind === "template"
+        ? getStoryboardShots(editor.slots, templateDraft.clips, templateDraft.missingSlots)
+        : [],
+    [editor, templateDraft.clips, templateDraft.missingSlots],
+  );
+  const shotRanges = useMemo(() => (template ? getShotTimeRanges(template, shots) : []), [template, shots]);
   const selectedShot = getSelectedShot(shots, selectedSlotId);
   const effectiveSlotId = selectedShot?.slot.id;
   // Keep the initial selection when its footage arrives or its readiness changes.
@@ -798,6 +811,9 @@ export default function App() {
       if (isCurrentOperation(operation)) {
         if (cause instanceof SlotImportError) {
           setSelectedSlotId(cause.slot.id);
+          // Keep a failed ordered pick and its recovery actions in view when the picker closes.
+          const cueUs = storyboardCues[cause.slot.id];
+          if (cueUs !== undefined && selectedSlotId !== cause.slot.id) reelPreviewRef.current?.cueShot(cueUs);
           setFeedback({ kind: "error", slotId: cause.slot.id, message: cause.message });
         } else {
           const summary = relink
@@ -1250,7 +1266,7 @@ export default function App() {
   const roughCut =
     template && !readySource && preview.source
       ? {
-          gaps: getRoughCutGaps(template, shots),
+          gaps: getRoughCutGaps(template, shots, shotRanges),
           ready: shots.filter((shot) => shot.status === "Ready").length,
           total: shots.length,
           durationUs: template.durationUs,
@@ -1266,6 +1282,19 @@ export default function App() {
       if (cue !== undefined) storyboardCues[shot.slot.id] = cue;
     }
   }
+  const storyboard = selectedShot && (
+    <ShotStoryboard
+      compact={!!preview.source}
+      shots={shots}
+      selected={selectedShot}
+      busy={busy}
+      cueTimes={storyboardCues}
+      onSelectSlot={setSelectedSlotId}
+      onCueShot={(timeUs) => {
+        if (!activeOperation.current && isCurrentScreen()) reelPreviewRef.current?.cueShot(timeUs);
+      }}
+    />
+  );
   const editorHeader = (
     <>
       <View style={styles.details}>
@@ -1288,16 +1317,12 @@ export default function App() {
   );
   const editorDetails = (
     <>
+      {!preview.source && storyboard}
       {editor.kind === "template" && selectedShot && (
         <TemplateVideoSlots
           shots={shots}
           selected={selectedShot}
           emptySlots={getEmptyVideoSlots(editor.slots, templateDraft.clips, templateDraft.missingSlots)}
-          onSelectSlot={setSelectedSlotId}
-          cueTimes={storyboardCues}
-          onCueShot={(timeUs) => {
-            if (!activeOperation.current && isCurrentScreen()) reelPreviewRef.current?.cueShot(timeUs);
-          }}
           recoverableName={canRelinkShot ? templateDraft.recoverableSlots[selectedShot.slot.id] : undefined}
           busy={busy}
           importingSlotId={importing ? activity.slotId : undefined}
@@ -1621,7 +1646,24 @@ export default function App() {
         <ClipPreview
           key={preview.source}
           ref={reelPreviewRef}
-          storyboard={!!template}
+          shotTimeline={
+            template && selectedShot
+              ? {
+                  ranges: shotRanges,
+                  durationUs: template.durationUs,
+                  selectedSlotId: selectedShot.slot.id,
+                  controls: storyboard,
+                  onReviewShot: (slotId) => {
+                    if (
+                      !isCurrentScreen() ||
+                      (activeOperation.current && activeOperation.current.kind !== "fullscreen")
+                    )
+                      return;
+                    setSelectedSlotId(slotId);
+                  },
+                }
+              : undefined
+          }
           singleWorkspace={!!clip}
           canvas={canvas}
           source={preview.source}

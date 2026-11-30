@@ -1,4 +1,4 @@
-import { frameToUs, snapToFrame, usToFrame } from "@stackreel/core";
+import { frameToUs, rangeContains, snapToFrame, usToFrame } from "@stackreel/core";
 import type { TimeRange } from "@stackreel/core";
 import type { MobileTemplate, TemplateClip, TemplateVideoSlot } from "./template-editor";
 
@@ -10,55 +10,77 @@ export type StoryboardShot = {
   thumbnailTimeUs: number | undefined;
 };
 
-export type RoughCutGap = {
-  slotId: string;
+export type ShotTimeRange = TimeRange & { slotId: string };
+
+export type RoughCutGap = ShotTimeRange & {
   label: string;
   number: number;
-  startUs: number;
-  endUs: number;
   missing: boolean;
 };
 
-/** Unfilled shot occurrences, excluding frames where another video track has footage. */
-export function getRoughCutGaps(template: MobileTemplate, shots: readonly StoryboardShot[]): RoughCutGap[] {
+/** The editable shot at each cut, including the incoming shot throughout its transition. */
+export function getShotTimeRanges(template: MobileTemplate, shots: readonly StoryboardShot[]): ShotTimeRange[] {
   const bySlot = new Map(shots.map((shot) => [shot.slot.id, shot]));
-  const unfilled: RoughCutGap[] = [];
-  const filled: TimeRange[] = [];
+  const filled: ShotTimeRange[] = [];
+  const unfilled: ShotTimeRange[] = [];
+  const cuts = new Set<number>();
+  const snap = (us: number) => snapToFrame(Math.min(template.durationUs, us), template.canvas.fps);
   for (const track of template.tracks) {
     if (track.type !== "video") continue;
     for (const item of track.items) {
       const shot = bySlot.get(item.slot);
       if (!shot) continue;
-      const startUs = snapToFrame(item.startUs, template.canvas.fps);
-      const endUs = snapToFrame(item.startUs + item.durationUs, template.canvas.fps);
+      const startUs = snap(item.startUs);
+      const endUs = snap(item.startUs + item.durationUs);
       if (endUs <= startUs) continue;
-      if (shot.status === "Ready") filled.push({ startUs, endUs });
-      else {
-        unfilled.push({
-          slotId: shot.slot.id,
-          label: shot.slot.label,
-          number: shot.number,
-          missing: shot.status === "Missing",
-          startUs,
-          endUs,
-        });
-      }
+      const occurrences = shot.status === "Ready" ? filled : unfilled;
+      occurrences.push({ slotId: shot.slot.id, startUs, endUs });
+      cuts.add(startUs);
+      cuts.add(endUs);
     }
   }
 
-  filled.sort((a, b) => a.startUs - b.startUs);
-  const gaps: RoughCutGap[] = [];
-  for (const gap of unfilled) {
-    let startUs = gap.startUs;
-    for (const video of filled) {
-      if (video.startUs >= gap.endUs || startUs >= gap.endUs) break;
-      if (video.endUs <= startUs) continue;
-      if (video.startUs > startUs) gaps.push({ ...gap, startUs, endUs: video.startUs });
-      startUs = video.endUs;
+  // Later tracks and items draw on top. A gap can only show through where no footage covers it.
+  const frontToBack = [...filled.reverse(), ...unfilled.reverse()];
+  const times = [...cuts].sort((a, b) => a - b);
+  const ranges: ShotTimeRange[] = [];
+  let previous: ShotTimeRange | undefined;
+  for (let i = 1; i < times.length; i++) {
+    const startUs = times[i - 1]!;
+    const endUs = times[i]!;
+    const visible = frontToBack.find((item) => rangeContains(item, startUs));
+    if (visible) {
+      if (visible === previous) ranges[ranges.length - 1]!.endUs = endUs;
+      else ranges.push({ slotId: visible.slotId, startUs, endUs });
     }
-    if (startUs < gap.endUs) gaps.push({ ...gap, startUs });
+    previous = visible;
   }
-  return gaps.sort((a, b) => a.startUs - b.startUs || a.number - b.number);
+  return ranges;
+}
+
+export function getShotAtTime(
+  ranges: readonly ShotTimeRange[],
+  timeUs: number,
+  durationUs: number,
+): string | undefined {
+  if (!Number.isFinite(timeUs) || !Number.isFinite(durationUs) || durationUs <= 0) return undefined;
+  // At the end of the reel the preview still displays its last frame.
+  const frameUs = Math.max(0, Math.min(timeUs, durationUs - 1));
+  return ranges.find((range) => rangeContains(range, frameUs))?.slotId;
+}
+
+/** Unfilled shot occurrences, excluding frames where another video track has footage. */
+export function getRoughCutGaps(
+  template: MobileTemplate,
+  shots: readonly StoryboardShot[],
+  ranges: readonly ShotTimeRange[] = getShotTimeRanges(template, shots),
+): RoughCutGap[] {
+  const bySlot = new Map(shots.map((shot) => [shot.slot.id, shot]));
+  return ranges.flatMap((range) => {
+    const shot = bySlot.get(range.slotId);
+    if (!shot || shot.status === "Ready") return [];
+    return [{ ...range, label: shot.slot.label, number: shot.number, missing: shot.status === "Missing" }];
+  });
 }
 
 /** Reel time for previewing each shot, independent of the trim within its source video. */
