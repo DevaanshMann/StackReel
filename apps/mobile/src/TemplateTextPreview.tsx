@@ -1,0 +1,120 @@
+import { US_PER_SECOND } from "@stackreel/core";
+import type { Size } from "@stackreel/core";
+import { StackReelPreviewView } from "@stackreel/engine";
+import type { StackReelPreviewViewRef } from "@stackreel/engine";
+import { darkColors, radius, space } from "@stackreel/ui";
+import { useEffect, useRef, useState } from "react";
+import { ActivityIndicator, Keyboard, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { errorMessage, PreviewFrame, timeLabel } from "./ClipPreview";
+import { textStyles } from "./Screen";
+
+function PausedFrame({ source, cueUs }: { source: string; cueUs: number }) {
+  const player = useRef<StackReelPreviewViewRef>(null);
+  const [loadCount, setLoadCount] = useState(0);
+  const [shownCue, setShownCue] = useState<number | null>(null);
+  const [error, setError] = useState<string>();
+
+  useEffect(() => {
+    if (!loadCount || !player.current) return;
+    let current = true;
+    setError(undefined);
+    player.current.seekTo(cueUs / US_PER_SECOND).then(
+      () => {
+        if (current) setShownCue(cueUs);
+      },
+      (cause: unknown) => {
+        if (current) setError(errorMessage("Couldn’t show this frame.", cause));
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [loadCount, cueUs]);
+
+  return (
+    <>
+      <StackReelPreviewView
+        ref={player}
+        source={source}
+        playing={false}
+        style={StyleSheet.absoluteFill}
+        onReady={() => {
+          setShownCue(null);
+          setLoadCount((count) => count + 1);
+        }}
+        onError={({ nativeEvent }) => setError(errorMessage("Preview unavailable.", nativeEvent.message))}
+      />
+      {(error || shownCue !== cueUs) && (
+        <View style={styles.status}>
+          {error ? (
+            <Text accessibilityRole="alert" style={textStyles.error}>
+              {error}
+            </Text>
+          ) : (
+            <ActivityIndicator accessibilityLabel="Loading preview frame" color={darkColors.textMuted} />
+          )}
+        </View>
+      )}
+    </>
+  );
+}
+
+export function TemplateTextPreview({ canvas, source, cueUs }: { canvas: Size; source: string | null; cueUs: number }) {
+  const { width, height } = useWindowDimensions();
+  const [keyboard, setKeyboard] = useState(() => Keyboard.metrics());
+  useEffect(() => {
+    const change = Keyboard.addListener("keyboardWillChangeFrame", ({ endCoordinates }) => setKeyboard(endCoordinates));
+    const hide = Keyboard.addListener("keyboardWillHide", () => setKeyboard(undefined));
+    return () => {
+      change.remove();
+      hide.remove();
+    };
+  }, []);
+  if (!source) {
+    return (
+      <View style={styles.empty}>
+        <Text style={textStyles.muted}>Add the required videos to preview your text on the reel.</Text>
+      </View>
+    );
+  }
+  const time = timeLabel(cueUs / US_PER_SECOND);
+  // Keep the top and bottom overlays in view alongside the focused field.
+  const frameHeight =
+    keyboard && keyboard.width >= width && keyboard.screenY < height
+      ? Math.min(height * 0.36, keyboard.screenY * 0.3)
+      : height * 0.36;
+  return (
+    <View testID="template-text-preview" style={styles.stage}>
+      <PreviewFrame canvas={canvas} maxWidth={Math.min(225, (frameHeight * canvas.width) / canvas.height)}>
+        <PausedFrame key={source} source={source} cueUs={cueUs} />
+      </PreviewFrame>
+      <Text accessibilityLabel={`Reel frame at ${time}`} style={styles.time}>
+        {time}
+      </Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  stage: {
+    backgroundColor: darkColors.surface,
+    borderColor: darkColors.border,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: radius.xl,
+    paddingVertical: space[2],
+  },
+  empty: { backgroundColor: darkColors.surface, borderRadius: radius.lg, padding: space[3] },
+  time: {
+    ...textStyles.muted,
+    alignSelf: "flex-end",
+    marginHorizontal: space[2],
+    fontVariant: ["tabular-nums"],
+  },
+  status: {
+    ...StyleSheet.absoluteFill,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: darkColors.surface,
+    padding: space[2],
+  },
+});

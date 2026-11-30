@@ -262,7 +262,7 @@ export default function App() {
 
   const template = editor.kind === "template" ? editor.template : null;
   const cueTimes = useMemo(() => (template ? getStoryboardCueTimes(template) : {}), [template]);
-  const textFields = template ? getTemplateTextFields(template) : [];
+  const textFields = useMemo(() => (template ? getTemplateTextFields(template) : []), [template]);
   const templateDraft = getEditorDraft(templateDrafts, editor);
   const shots =
     editor.kind === "template" ? getStoryboardShots(editor.slots, templateDraft.clips, templateDraft.missingSlots) : [];
@@ -715,7 +715,7 @@ export default function App() {
     });
   }
 
-  function applyTextEdit(operation: TextEdit, textOverrides: TemplateTextOverrides) {
+  function applyTextEdit(operation: TextEdit, textOverrides: TemplateTextOverrides, cueUs: number) {
     if (!isCurrentOperation(operation)) return;
     const { editor } = operation;
     const draft = getEditorDraft(currentTemplateDrafts.current, editor);
@@ -723,7 +723,10 @@ export default function App() {
       throw new Error("This template text changed. Close the editor and open it again.");
     }
 
-    if (textOverrides !== draft.textOverrides) commitDraftEdit(editor, { ...draft, textOverrides }, "text edit");
+    if (textOverrides !== draft.textOverrides) {
+      const editedSource = commitDraftEdit(editor, { ...draft, textOverrides }, "text edit");
+      if (editedSource && editedSource !== draft.source) pendingEditCueUs.current = cueUs;
+    }
     finish(operation);
   }
 
@@ -1280,16 +1283,6 @@ export default function App() {
           onCancelSwap={swapping ? () => finish(activity) : undefined}
         />
       )}
-      {editor.kind === "template" && textFields.length > 0 && (
-        <View style={styles.navigation}>
-          <Action
-            label="Edit text"
-            testID="edit-template-text"
-            onPress={() => begin({ kind: "text", editor, textOverrides: templateDraft.textOverrides })}
-            disabled={busy}
-          />
-        </View>
-      )}
       {singleDraft.recovery && (
         <Text accessibilityRole="alert" style={textStyles.body}>
           StackReel can’t read its saved copy of this video. Choose the original from Photos or Files to restore it with
@@ -1413,6 +1406,15 @@ export default function App() {
             }
             busy={busy}
             onEdit={(kind) => openSlotEdit(kind, selectedShot.slot)}
+            onText={
+              editor.kind === "template" && textFields.length > 0
+                ? () => {
+                    if (begin({ kind: "text", editor, textOverrides: templateDraft.textOverrides })) {
+                      reelPreviewRef.current?.pause();
+                    }
+                  }
+                : undefined
+            }
             onPick={(picker) => selectTemplateVideos([selectedShot.slot], picker, canRelinkShot)}
           />
         ) : (
@@ -1654,9 +1656,14 @@ export default function App() {
       )}
       {editingText && (
         <TemplateTextEditor
+          canvas={activity.editor.template.canvas}
+          initialSource={templateDraft.source}
+          createPreview={(overrides) =>
+            createTemplateSource(activity.editor.template, templateDraft.clips, overrides, templateDraft.music)
+          }
           fields={textFields}
           overrides={activity.textOverrides}
-          onApply={(overrides) => applyTextEdit(activity, overrides)}
+          onApply={(overrides, cueUs) => applyTextEdit(activity, overrides, cueUs)}
           onCancel={() => finish(activity)}
         />
       )}

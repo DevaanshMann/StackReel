@@ -1,4 +1,4 @@
-import { checkPlanInvariants } from "@stackreel/core";
+import { checkPlanInvariants, isOnFrame } from "@stackreel/core";
 import type { RenderPlan } from "@stackreel/core";
 import { validate } from "@stackreel/template-schema";
 import { describe, expect, it } from "vitest";
@@ -250,15 +250,15 @@ describe("template clip volume", () => {
 
 describe("template text editing", () => {
   it("exposes the bundled field labels, defaults, and limits at the mobile item keys", () => {
-    expect(getTemplateTextFields(beforeAfter)).toEqual([
+    expect(getTemplateTextFields(beforeAfter)).toMatchObject([
       { id: "labels/0", label: "Before label", defaultText: "BEFORE", maxChars: 12 },
       { id: "labels/1", label: "After label", defaultText: "AFTER", maxChars: 12 },
       { id: "labels/2", label: "Caption", defaultText: "3 months of consistency", maxChars: 40 },
     ]);
-    expect(getTemplateTextFields(hookAndReveal)).toEqual([
+    expect(getTemplateTextFields(hookAndReveal)).toMatchObject([
       { id: "text/0", label: "Hook text", defaultText: "Wait for it…", maxChars: 40 },
     ]);
-    expect(getTemplateTextFields(countdown)).toEqual([
+    expect(getTemplateTextFields(countdown)).toMatchObject([
       { id: "names/0", label: "List title", defaultText: "Top 5 places in Portugal", maxChars: 36 },
       { id: "names/1", label: "Name of number 5", defaultText: "Sintra", maxChars: 24 },
       { id: "names/2", label: "Name of number 4", defaultText: "Porto", maxChars: 24 },
@@ -266,6 +266,53 @@ describe("template text editing", () => {
       { id: "names/4", label: "Name of number 2", defaultText: "Évora", maxChars: 24 },
       { id: "names/5", label: "Name of number 1", defaultText: "Madeira", maxChars: 24 },
     ]);
+  });
+
+  it.each(mobileTemplates)("cues each editable overlay on a settled frame in the resolved $name reel", (template) => {
+    const { plan } = parseSource(createTemplateSource(template, fillSlots(template)));
+    for (const { id, cueUs } of getTemplateTextFields(template)) {
+      const layer = plan.layers.find((layer) => layer.id === id);
+      if (layer?.kind !== "text") throw new Error(`Expected text layer ${id}`);
+      expect(isOnFrame(cueUs, plan.canvas.fps)).toBe(true);
+      expect(cueUs).toBeGreaterThanOrEqual(layer.startUs + layer.animation.inDurationUs);
+      expect(cueUs).toBeLessThan(layer.endUs);
+      expect(cueUs).toBeLessThanOrEqual(layer.endUs - layer.animation.outDurationUs);
+    }
+  });
+
+  it("keeps short animated overlays on their best available frame after snapping", () => {
+    const template: MobileTemplate = {
+      ...beforeAfter,
+      tracks: [
+        ...beforeAfter.tracks,
+        {
+          type: "overlay",
+          id: "short-labels",
+          items: [
+            {
+              kind: "text",
+              startUs: 10_000,
+              durationUs: 96_000,
+              text: { default: "Entering", editable: true },
+              animation: { in: "fade", out: "fade" },
+            },
+            { kind: "text", startUs: 147_000, durationUs: 30_000, text: { default: "One frame", editable: true } },
+            {
+              kind: "text",
+              startUs: 1_000_000,
+              durationUs: 166_667,
+              text: { default: "Leaving", editable: true },
+              animation: { out: "fade" },
+            },
+          ],
+        },
+      ],
+    };
+    expect(
+      getTemplateTextFields(template)
+        .slice(-3)
+        .map((field) => field.cueUs),
+    ).toEqual([66_667, 133_333, 1_000_000]);
   });
 
   it.each(mobileTemplates)("changes only the text of each targeted item in $name", (template) => {
@@ -372,7 +419,7 @@ describe("template text editing", () => {
         },
       ],
     };
-    expect(getTemplateTextFields(template).slice(3)).toEqual([
+    expect(getTemplateTextFields(template).slice(3)).toMatchObject([
       { id: "additional-text/1", label: "Short text", defaultText: "Old", maxChars: 4 },
       { id: "additional-text/2", label: "Short text", defaultText: "Old", maxChars: 3 },
     ]);

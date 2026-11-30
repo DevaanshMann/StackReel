@@ -29,6 +29,7 @@ export function TemplateShotToolDock({
   error,
   importingFrom,
   onEdit,
+  onText,
   onPick,
 }: {
   shot: StoryboardShot;
@@ -37,6 +38,7 @@ export function TemplateShotToolDock({
   error: string | undefined;
   importingFrom?: VideoPickerSource | undefined;
   onEdit: (kind: (typeof editTools)[number]["kind"]) => void;
+  onText: (() => void) | undefined;
   onPick: (source: VideoPickerSource) => void;
 }) {
   const { height, fontScale } = useWindowDimensions();
@@ -47,7 +49,7 @@ export function TemplateShotToolDock({
   const ready = shot.status === "Ready";
   const shotLabel = `shot ${shot.number}, ${shot.slot.label}`;
   const pickAction = shot.status === "Empty" ? "Add video" : recoverable ? "Relink original" : "Replace video";
-  const actions = ready
+  const shotActions = ready
     ? editTools.map(({ kind, label }) => ({
         id: kind,
         label,
@@ -67,13 +69,26 @@ export function TemplateShotToolDock({
           onPress: () => onPick(source),
         };
       });
+  const actions = onText
+    ? [
+        ...shotActions,
+        {
+          id: "text",
+          label: "Text",
+          accessibilityLabel: "Edit template text",
+          icon: <ClipToolIcon kind="caption" />,
+          importing: false,
+          onPress: onText,
+        },
+      ]
+    : shotActions;
 
   // Allow the longest label to grow with Dynamic Type. Short windows keep a single scrollable row.
   const buttonWidth = 56 * fontScale + (compact ? 40 : space[4]);
   const buttons = actions.map(({ id, label, accessibilityLabel, icon, importing, onPress }) => (
     <Pressable
       key={id}
-      testID={`template-shot-${id}-${shot.slot.id}`}
+      testID={id === "text" ? "edit-template-text" : `template-shot-${id}-${shot.slot.id}`}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled: busy, busy: importing }}
@@ -88,7 +103,7 @@ export function TemplateShotToolDock({
       ]}
     >
       {icon}
-      <Text style={[styles.buttonLabel, !ready && styles.sourceLabel]}>{label}</Text>
+      <Text style={[styles.buttonLabel, !ready && id !== "text" && styles.sourceLabel]}>{label}</Text>
     </Pressable>
   ));
 
