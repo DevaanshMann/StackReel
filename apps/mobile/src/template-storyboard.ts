@@ -1,4 +1,5 @@
-import { frameToUs, usToFrame } from "@stackreel/core";
+import { frameToUs, snapToFrame, usToFrame } from "@stackreel/core";
+import type { TimeRange } from "@stackreel/core";
 import type { MobileTemplate, TemplateClip, TemplateVideoSlot } from "./template-editor";
 
 export type StoryboardShot = {
@@ -8,6 +9,57 @@ export type StoryboardShot = {
   status: "Ready" | "Empty" | "Missing";
   thumbnailTimeUs: number | undefined;
 };
+
+export type RoughCutGap = {
+  slotId: string;
+  label: string;
+  number: number;
+  startUs: number;
+  endUs: number;
+  missing: boolean;
+};
+
+/** Unfilled shot occurrences, excluding frames where another video track has footage. */
+export function getRoughCutGaps(template: MobileTemplate, shots: readonly StoryboardShot[]): RoughCutGap[] {
+  const bySlot = new Map(shots.map((shot) => [shot.slot.id, shot]));
+  const unfilled: RoughCutGap[] = [];
+  const filled: TimeRange[] = [];
+  for (const track of template.tracks) {
+    if (track.type !== "video") continue;
+    for (const item of track.items) {
+      const shot = bySlot.get(item.slot);
+      if (!shot) continue;
+      const startUs = snapToFrame(item.startUs, template.canvas.fps);
+      const endUs = snapToFrame(item.startUs + item.durationUs, template.canvas.fps);
+      if (endUs <= startUs) continue;
+      if (shot.status === "Ready") filled.push({ startUs, endUs });
+      else {
+        unfilled.push({
+          slotId: shot.slot.id,
+          label: shot.slot.label,
+          number: shot.number,
+          missing: shot.status === "Missing",
+          startUs,
+          endUs,
+        });
+      }
+    }
+  }
+
+  filled.sort((a, b) => a.startUs - b.startUs);
+  const gaps: RoughCutGap[] = [];
+  for (const gap of unfilled) {
+    let startUs = gap.startUs;
+    for (const video of filled) {
+      if (video.startUs >= gap.endUs || startUs >= gap.endUs) break;
+      if (video.endUs <= startUs) continue;
+      if (video.startUs > startUs) gaps.push({ ...gap, startUs, endUs: video.startUs });
+      startUs = video.endUs;
+    }
+    if (startUs < gap.endUs) gaps.push({ ...gap, startUs });
+  }
+  return gaps.sort((a, b) => a.startUs - b.startUs || a.number - b.number);
+}
 
 /** Reel time for previewing each shot, independent of the trim within its source video. */
 export function getStoryboardCueTimes(template: MobileTemplate): Readonly<Record<string, number>> {

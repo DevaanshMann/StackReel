@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { mobileTemplates } from "../src/template-editor";
-import type { TemplateClip } from "../src/template-editor";
-import { getSelectedShot, getStoryboardCueTimes, getStoryboardShots } from "../src/template-storyboard";
+import { getVideoSlots, mobileTemplates } from "../src/template-editor";
+import type { MobileTemplate, TemplateClip } from "../src/template-editor";
+import {
+  getRoughCutGaps,
+  getSelectedShot,
+  getStoryboardCueTimes,
+  getStoryboardShots,
+} from "../src/template-storyboard";
 
 const slots = ["intro", "detail", "reveal"].map((id) => ({
   id,
@@ -19,6 +24,59 @@ const clip: TemplateClip = {
   width: 1080,
   height: 1920,
 };
+
+describe("rough-cut gaps", () => {
+  it.each([
+    { template: mobileTemplates[0]!, cuts: [0, 3_500_000, 8_000_000] },
+    { template: mobileTemplates[1]!, cuts: [0, 3_000_000, 5_000_000, 9_000_000] },
+    { template: mobileTemplates[2]!, cuts: [0, 5_000_000, 9_500_000, 14_000_000, 18_500_000, 25_000_000] },
+  ])("places each empty or missing $template.name shot at its cut, including reel boundaries", ({ template, cuts }) => {
+    const slots = getVideoSlots(template);
+    const clips = Object.fromEntries(slots.map((slot) => [slot.id, clip]));
+    expect(getRoughCutGaps(template, getStoryboardShots(slots, clips, []))).toEqual([]);
+    for (const [index, slot] of slots.entries()) {
+      const { [slot.id]: _empty, ...others } = clips;
+      for (const missing of [false, true]) {
+        const shots = missing ? getStoryboardShots(slots, clips, [slot.id]) : getStoryboardShots(slots, others, []);
+        expect(getRoughCutGaps(template, shots)).toEqual([
+          {
+            slotId: slot.id,
+            label: slot.label,
+            number: index + 1,
+            missing,
+            startUs: cuts[index],
+            endUs: cuts[index + 1],
+          },
+        ]);
+      }
+    }
+  });
+
+  it("snaps repeated occurrences separately and skips timeline holes and frames covered on another track", () => {
+    const template: MobileTemplate = {
+      ...mobileTemplates[0]!,
+      tracks: [
+        {
+          type: "video",
+          id: "main",
+          items: [
+            { slot: "before", startUs: 3_520_000, durationUs: 480_000 },
+            { slot: "before", startUs: 10_000, durationUs: 2_010_000 },
+            { slot: "before", startUs: 5_000_000, durationUs: 1 },
+          ],
+        },
+        { type: "video", id: "other", items: [{ slot: "after", startUs: 480_000, durationUs: 520_000 }] },
+      ],
+    };
+    const shots = getStoryboardShots(getVideoSlots(template), { after: clip }, ["before"]);
+    const gap = { slotId: "before", label: "Before", number: 1, missing: true };
+    expect(getRoughCutGaps(template, shots)).toEqual([
+      { ...gap, startUs: 0, endUs: 466_667 },
+      { ...gap, startUs: 1_000_000, endUs: 2_033_333 },
+      { ...gap, startUs: 3_533_333, endUs: 4_000_000 },
+    ]);
+  });
+});
 
 describe("template storyboard", () => {
   it("cues the shipped shots on the first frame after their incoming transitions", () => {

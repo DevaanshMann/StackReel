@@ -8,7 +8,7 @@ import { isAvailableAsync, shareAsync } from "expo-sharing";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComponentRef } from "react";
 import { AccessibilityInfo, Alert, Pressable, StyleSheet, Text, View } from "react-native";
-import { ClipPreview, PreviewFrame, errorMessage } from "./ClipPreview";
+import { ClipPreview, PreviewFrame, errorMessage, tryPreviewSource } from "./ClipPreview";
 import type { ClipPreviewRef } from "./ClipPreview";
 import { EditorNavigation } from "./EditorNavigation";
 import { ExportSheet } from "./ExportSheet";
@@ -66,6 +66,7 @@ import {
 } from "./template-drafts";
 import type { TemplateDraftEdits, TemplateDraftSession } from "./template-drafts";
 import {
+  createTemplatePreviewSource,
   createTemplateSource,
   getEmptyVideoSlots,
   getTemplateGainDb,
@@ -89,7 +90,7 @@ import { importTemplateMusic } from "./template-music-import";
 import type { MusicSource } from "./template-music-import";
 import { getTemplateSafeZoneGuide } from "./template-safe-zones";
 import { createBeforeAfterSample } from "./template-sample";
-import { getSelectedShot, getStoryboardCueTimes, getStoryboardShots } from "./template-storyboard";
+import { getRoughCutGaps, getSelectedShot, getStoryboardCueTimes, getStoryboardShots } from "./template-storyboard";
 import { importTemplateVideos, removeCachedFile, SlotImportError } from "./template-video-import";
 import { pickVideo } from "./video-picker";
 import type { VideoPickerSource } from "./video-picker";
@@ -281,13 +282,22 @@ export default function App() {
   );
   const singleProjectLabel =
     editor.kind === "single" ? singleProjects.find((project) => project.draftId === editor.draftId)?.label : undefined;
-  const source = template ? templateDraft.source : (singleDraft.clip?.source ?? null);
-  // A changed cut mounts a new player. Queue its shot cue before the native ready event.
+  const readySource = template ? templateDraft.source : (singleDraft.clip?.source ?? null);
+  // Only a complete source belongs in export history or the saved MP4 record.
+  const preview = useMemo(() => {
+    if (!template || readySource || templateDraft.loadError) return { source: readySource, error: null };
+    return tryPreviewSource(
+      () =>
+        createTemplatePreviewSource(template, templateDraft.clips, templateDraft.textOverrides, templateDraft.music),
+      "Couldn’t preview this rough cut.",
+    );
+  }, [template, readySource, templateDraft]);
+  // Deliver a cue after the edit is committed, including when the new player is still loading.
   useLayoutEffect(() => {
     const cueUs = pendingEditCueUs.current;
     pendingEditCueUs.current = undefined;
     if (cueUs !== undefined) reelPreviewRef.current?.cueShot(cueUs);
-  }, [source]);
+  }, [preview]);
   const outputUri = template ? templateDraft.outputUri : singleDraft.outputUri;
   const canvas = template?.canvas ?? singleClipCanvas;
   const fullScreen = activity?.kind === "fullscreen";
@@ -600,7 +610,6 @@ export default function App() {
     const edits = { ...draft, name: draft.name ?? editor.template.name };
     const saved = session.history.commit(edits, label);
     publishDraftEdit(editor, { ...edits, ...saved }, draft.outputUri, session.history);
-    return saved.source;
   }
 
   function applyDraftHistory(direction: HistoryDirection) {
@@ -614,7 +623,7 @@ export default function App() {
       if (session.kind === "single") {
         publishSingleEdit(session.history[direction]());
       } else if (editor.kind === "template") {
-        const restored = session.history[direction]({ source, outputUri });
+        const restored = session.history[direction]({ source: readySource, outputUri });
         if (!restored) return;
         publishDraftEdit(editor, restored, outputUri, session.history);
       }
@@ -653,6 +662,7 @@ export default function App() {
                 { ...templateDraft, ...clearTemplateVideoSlot(templateDraft, slot.id) },
                 "clear video",
               );
+              pendingEditCueUs.current = cueTimes[slot.id];
             } catch (cause) {
               setFeedback({
                 kind: "error",
@@ -685,8 +695,8 @@ export default function App() {
     const updated = update(clip);
     if (updated !== clip) {
       const clips = { ...draft.clips, [slot.id]: updated };
-      const editedSource = commitDraftEdit(editor, { ...draft, clips }, slotEditLabels[operation.kind]);
-      if (editedSource && editedSource !== draft.source) pendingEditCueUs.current = cueTimes[slot.id];
+      commitDraftEdit(editor, { ...draft, clips }, slotEditLabels[operation.kind]);
+      pendingEditCueUs.current = cueTimes[slot.id];
     }
     finish(operation);
   }
@@ -724,8 +734,8 @@ export default function App() {
     }
 
     if (textOverrides !== draft.textOverrides) {
-      const editedSource = commitDraftEdit(editor, { ...draft, textOverrides }, "text edit");
-      if (editedSource && editedSource !== draft.source) pendingEditCueUs.current = cueUs;
+      commitDraftEdit(editor, { ...draft, textOverrides }, "text edit");
+      pendingEditCueUs.current = cueUs;
     }
     finish(operation);
   }
@@ -767,6 +777,7 @@ export default function App() {
           if (relink && operation.slotId) {
             const restored = session.history.relink(operation.slotId, imported[operation.slotId]!, templateDraft);
             publishDraftEdit(editor, restored, templateDraft.outputUri, session.history);
+            pendingEditCueUs.current = cueTimes[operation.slotId];
             return;
           }
           const clips = { ...templateDraft.clips, ...imported };
@@ -780,6 +791,7 @@ export default function App() {
             Object.entries(templateDraft.recoverableSlots).filter(([id]) => !Object.hasOwn(imported, id)),
           );
           commitDraftEdit(editor, { ...templateDraft, clips, missingSlots, recoverableSlots }, label);
+          if (!templateDraft.source && operation.slotId) pendingEditCueUs.current = cueTimes[operation.slotId];
         },
       });
     } catch (cause) {
@@ -1039,12 +1051,12 @@ export default function App() {
   }
 
   async function startExport() {
-    if (editor.kind === "home" || !source || activity?.kind !== "export-sheet") return;
+    if (editor.kind === "home" || !readySource || activity?.kind !== "export-sheet") return;
     const job: ExportJob = { kind: "export", id: randomUUID(), cancelling: false };
     if (!begin(job, activity)) return;
     try {
       const clip = singleDraft.clip;
-      const exportSource = clip ? singleExportSource(clip) : source;
+      const exportSource = clip ? singleExportSource(clip) : readySource;
       const { uri } = await exportMP4(exportSource, job.id);
       if (isCurrentOperation(job)) {
         const retainedUri = retainDraftExport(editor, exportSource, uri, outputUri);
@@ -1235,6 +1247,25 @@ export default function App() {
   const isExportSheetOpen = activity?.kind === "export-sheet" || exportOperation !== null;
   const exportCanvas = clip ? exportCanvases[clip.exportResolution] : canvas;
   const projectTitle = templateDraft.name ?? template?.name ?? singleProjectLabel ?? "Single-clip editor";
+  const roughCut =
+    template && !readySource && preview.source
+      ? {
+          gaps: getRoughCutGaps(template, shots),
+          ready: shots.filter((shot) => shot.status === "Ready").length,
+          total: shots.length,
+          durationUs: template.durationUs,
+        }
+      : undefined;
+  const storyboardCues: Record<string, number> = {};
+  if (preview.source) {
+    for (const shot of shots) {
+      const cue =
+        shot.status === "Ready"
+          ? cueTimes[shot.slot.id]
+          : roughCut?.gaps.find((gap) => gap.slotId === shot.slot.id)?.startUs;
+      if (cue !== undefined) storyboardCues[shot.slot.id] = cue;
+    }
+  }
   const editorHeader = (
     <>
       <View style={styles.details}>
@@ -1263,7 +1294,7 @@ export default function App() {
           selected={selectedShot}
           emptySlots={getEmptyVideoSlots(editor.slots, templateDraft.clips, templateDraft.missingSlots)}
           onSelectSlot={setSelectedSlotId}
-          cueTimes={source ? cueTimes : {}}
+          cueTimes={storyboardCues}
           onCueShot={(timeUs) => {
             if (!activeOperation.current && isCurrentScreen()) reelPreviewRef.current?.cueShot(timeUs);
           }}
@@ -1339,14 +1370,20 @@ export default function App() {
   );
   const editorActions = (
     <>
-      {editor.kind === "single" && !source && !singleDraft.loadError && (
+      {editor.kind === "single" && !readySource && !singleDraft.loadError && (
         <PreviewFrame canvas={canvas}>
           <Text style={textStyles.muted}>Choose a video to preview.</Text>
         </PreviewFrame>
       )}
-      {editor.kind === "template" && !source && (
-        <Text style={textStyles.muted}>Add all required videos to preview and export.</Text>
-      )}
+      {editor.kind === "template" &&
+        !preview.source &&
+        (preview.error ? (
+          <Text accessibilityRole="alert" style={textStyles.error}>
+            {preview.error}
+          </Text>
+        ) : (
+          <Text style={textStyles.muted}>Add a video to preview your rough cut.</Text>
+        ))}
       {editor.kind === "template" && editor.template.audio?.music && (
         <TemplateMusicControls
           music={templateDraft.music}
@@ -1381,11 +1418,11 @@ export default function App() {
             editorKind={editor.kind}
             history={template || clip ? historyLabels : null}
             busy={busy}
-            canExport={!!source}
+            canExport={!!readySource}
             onBack={() => navigate({ ...editor.home })}
             onHistory={applyDraftHistory}
             onExport={() => {
-              if (!source || !begin({ kind: "export-sheet" })) return;
+              if (!readySource || !begin({ kind: "export-sheet" })) return;
               if (outputUri) hasExportFile(outputUri);
             }}
           />
@@ -1546,7 +1583,7 @@ export default function App() {
           initialVolume={activity.music.volumePercent ?? 100}
           canvas={activity.editor.template.canvas}
           createPreview={(percent) =>
-            createTemplateSource(
+            createTemplatePreviewSource(
               activity.editor.template,
               templateDraft.clips,
               templateDraft.textOverrides,
@@ -1563,7 +1600,7 @@ export default function App() {
           reelDurationUs={activity.editor.template.durationUs}
           canvas={activity.editor.template.canvas}
           createPreview={(startFrame) =>
-            createTemplateSource(
+            createTemplatePreviewSource(
               activity.editor.template,
               templateDraft.clips,
               templateDraft.textOverrides,
@@ -1580,14 +1617,15 @@ export default function App() {
         />
       )}
       {!fullScreen && editorHeader}
-      {source && (
+      {preview.source && (
         <ClipPreview
-          key={source}
+          key={preview.source}
           ref={reelPreviewRef}
           storyboard={!!template}
           singleWorkspace={!!clip}
           canvas={canvas}
-          source={source}
+          source={preview.source}
+          roughCut={roughCut}
           suspended={busy}
           fullScreen={{
             active: fullScreen,
@@ -1657,9 +1695,9 @@ export default function App() {
       {editingText && (
         <TemplateTextEditor
           canvas={activity.editor.template.canvas}
-          initialSource={templateDraft.source}
+          initialSource={preview.source}
           createPreview={(overrides) =>
-            createTemplateSource(activity.editor.template, templateDraft.clips, overrides, templateDraft.music)
+            createTemplatePreviewSource(activity.editor.template, templateDraft.clips, overrides, templateDraft.music)
           }
           fields={textFields}
           overrides={activity.textOverrides}

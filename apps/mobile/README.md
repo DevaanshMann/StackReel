@@ -25,8 +25,12 @@ Apply a change to see the edited shot at its cue. Cancel to stay at the frame yo
 
 Each selected shot shows its minimum clip duration. For an empty shot, tap **Photos** or **Files** in the toolbar to add a
 video. Use **Replace from Photos** or **Replace from Files** to choose a different video. The iOS Photos picker gives StackReel access
-to the videos you select. Once every required slot is filled, you can play, scrub, export, and share the assembled H.264
-MP4. If a clip meets the minimum and ends before its slot does, the reel holds the last frame. The clip’s
+to the videos you select. Adding the first video opens a **Rough cut**. Play or scrub the full timeline to check
+your footage against the template text and soundtrack. The filmstrip marks gaps. Tap an unfilled storyboard card to
+find that shot in the reel, then add or relink its video. Filling the last required shot enables **Export**.
+[See the rough cut on iPhone](../../docs/ios-rough-cut-preview.jpg).
+
+If a clip meets the minimum and ends before its slot does, the reel holds the last frame. The clip’s
 own audio ends with the footage. For example, five four-second clips fill the 25-second **Top 5 Countdown**.
 [See the winner’s source cut and held frame on iPhone](../../docs/ios-template-short-clips.jpg).
 
@@ -37,7 +41,7 @@ edit starts a new sequence from that point. The draft saves the result of each u
 ends the history for that session. Reopening the draft resumes at the saved result.
 [See Undo and Redo in a template draft on iPhone](../../docs/ios-template-undo-redo.png).
 
-In a finished template or an imported single clip, the filmstrip shows footage from across the reel.
+In both editors, the filmstrip shows footage from across the reel.
 Tap to jump, or drag the playhead and watch the picture change under your finger. A playing reel resumes
 when you lift your finger unless you reach the end. A paused reel stays on the frame you chose.
 [See the iOS preview filmstrip](../../docs/ios-live-preview-filmstrip.jpg).
@@ -46,14 +50,14 @@ Tap **Full screen** to inspect the cut at a larger size. Tap **Exit full screen*
 On templates, you can also check the safe-zone guide while watching full screen.
 [See a template in full screen on iPhone](../../docs/ios-fullscreen-reel-preview.png).
 
-Turn on **Safe zones** in a filled template’s preview to see where TikTok, Reels, or Shorts controls may cover the
+Turn on **Safe zones** in a template’s preview to see where TikTok, Reels, or Shorts controls may cover the
 picture. Keep important text and faces inside the outline. You can play and scrub with the guide on, and the exported
 MP4 contains only the reel.
 [See the guide in the Before / After preview](../../docs/ios-template-safe-zones.png).
 
 Tap **Clear video** on a filled slot or a slot with a missing saved video, then confirm using the slot name shown.
-This empties the slot in the saved draft and keeps your original video and other edits. Fill the slot again to
-restore preview and export, then export a new MP4 before sharing.
+This empties the slot in the saved draft and keeps your original video and other edits. You can review the remaining
+footage in the rough cut. Fill the slot again to export a new MP4 for sharing.
 
 When at least two shots are empty, the guide below the storyboard lists them in Photos selection order, with the
 minimum length for each clip. In **Hook & Reveal**, pick at least three seconds for **Your hook shot**, two for
@@ -83,14 +87,14 @@ new MP4 before sharing.
 [See the starter soundtrack in the iPhone editor](../../docs/ios-template-starter-music.jpg).
 
 To start on a chorus or beat, tap **Music start** and move through the song. For an eight-second reel, for
-example, selecting 0:12 plays the section from 0:12 to 0:20. Once the video slots are filled, play the
+example, selecting 0:12 plays the section from 0:12 to 0:20. After adding a video, play the
 preview to hear the section with your clips. Apply the start to save it with the draft. Shorter tracks
 loop from the beginning to fill the reel.
 [See the music start control on iPhone](../../docs/ios-template-music-start.jpg).
 
 If the soundtrack covers up speech, tap **Music volume** under **Background music** and lower the level. At 100%,
 the music plays at the level set by the template. At 0%, the track stays in the draft and plays silently.
-You can set the level before filling every video slot. Once the reel is complete, play it in the volume editor
+You can set the level before filling every video slot. After adding a video, play the rough cut in the volume editor
 to hear the music and clips together. Apply the change to save it with the draft and use it in the next export.
 [See the music volume control on iPhone](../../docs/ios-template-music-volume.png).
 
@@ -241,8 +245,9 @@ offline to verify that all three movies ship with the app.
    Use emoji to reach a field’s limit, then go one character past it and verify that **Apply text** is disabled.
    Enter a new **Before label** and **Caption**, clear the **After label**, and apply.
    Select **Before** and tap **Photos** in the toolbar. Check that the picker offers videos and iOS does not request library
-   access. Open **Trim** and move the slider. Play the selected segment and check its audio, then apply and confirm that
-   the slot shows the new source times. Select **After** and tap **Files** in the toolbar and confirm that **Play**, **Pause**,
+   access. With only **Before** filled, play across the cut and scrub into **After**. Verify that its gap is marked
+   and **Export** stays disabled. Select **Before**, open **Trim** and move the slider. Play the selected segment
+   and check its audio, then apply and confirm the new source times. Select **After** and tap **Files** in the toolbar. Confirm that **Play**, **Pause**,
    and **Video position** preview the edit across the cut.
 3. Open **Export**, tap **Export MP4**, and check the progress indicator. Tap **Save to Photos**, grant add-only access, and play the
    exported video in Photos. Repeat with Photos access denied and confirm **Share MP4** still opens the share sheet.
@@ -301,9 +306,9 @@ offline to verify that all three movies ship with the app.
 13. Export a completed **Before / After** draft with edited text, music, and a trimmed or reframed **Before** clip.
     Tap **Clear video** on **After** and check that the confirmation names **After**. Cancel and verify both clips,
     the preview, and **Share MP4** are still available. Confirm on a second attempt and check that **After** is
-    empty, preview and sharing disappear, and **Export MP4** is disabled. Relaunch and reopen from **Projects**.
+    empty, the rough cut still plays **Before**, and **Export** is disabled. Relaunch and reopen from **Projects**.
     Verify that **After** is still empty, the other edits are present, and the original video is still available
-    in Photos or Files. Fill **After** and check that preview returns and a new export enables sharing.
+    in Photos or Files. Fill **After** and check that the finished reel plays and a new export enables sharing.
 14. In a test installation with **Hook & Reveal**, leave **Your hook shot** empty and fill **B-roll** and
     **The reveal**. Remove B-roll’s imported copy from that draft’s folder and relaunch.
     Confirm that the missing **B-roll** slot offers **Clear video** and that the ordered Photos button is absent.

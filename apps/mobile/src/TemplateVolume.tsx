@@ -3,7 +3,7 @@ import { PLAN_DEFAULTS } from "@stackreel/core";
 import { darkColors, space } from "@stackreel/ui";
 import { useMemo, useRef, useState } from "react";
 import { Modal, StyleSheet, Text, View } from "react-native";
-import { ClipPreview, errorMessage } from "./ClipPreview";
+import { ClipPreview, errorMessage, tryPreviewSource } from "./ClipPreview";
 import { Action, Screen, textStyles } from "./Screen";
 import { createClipSource } from "./clip-source";
 import { getTemplateGainDb } from "./template-editor";
@@ -86,7 +86,10 @@ export function VolumeSheet({
   const visiblePercent = dragPercent ?? volumePercent;
   const muteLabel = visiblePercent === 0 ? "Unmute" : "Mute";
 
-  const previewSource = useMemo(() => createPreview(volumePercent), [createPreview, volumePercent]);
+  const preview = useMemo(
+    () => tryPreviewSource(() => createPreview(volumePercent), "Couldn’t preview the volume."),
+    [createPreview, volumePercent],
+  );
 
   function updateVolume(percent: number) {
     currentVolumePercent.current = percent;
@@ -170,11 +173,15 @@ export function VolumeSheet({
             />
           </View>
         </View>
-        {previewSource ? (
+        {preview.error ? (
+          <Text accessibilityRole="alert" style={textStyles.error}>
+            {preview.error} You can still apply the volume or cancel.
+          </Text>
+        ) : preview.source ? (
           <ClipPreview
-            key={previewSource}
+            key={preview.source}
             canvas={canvas}
-            source={previewSource}
+            source={preview.source}
             suspended={dragPercent !== null}
             viewport={{
               maxWidth: 176,
@@ -183,7 +190,7 @@ export function VolumeSheet({
             }}
           />
         ) : (
-          <Text style={textStyles.muted}>Add all required videos to preview the mix.</Text>
+          <Text style={textStyles.muted}>Add a video to preview the mix.</Text>
         )}
         {error && (
           <Text accessibilityRole="alert" style={textStyles.error}>
