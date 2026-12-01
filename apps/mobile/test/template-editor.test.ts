@@ -17,13 +17,13 @@ import {
   getVideoSlots,
   maxTemplateReframeZoom,
   mobileTemplates,
+  reorderTemplateClips,
   setTemplateClipReframe,
   setTemplateClipTrim,
   setTemplateClipVolume,
   setTemplateMusicStart,
   setTemplateMusicVolume,
   setTemplateText,
-  swapTemplateClips,
 } from "../src/template-editor";
 import type { MobileTemplate, TemplateClip, TemplateTextOverrides } from "../src/template-editor";
 
@@ -171,7 +171,7 @@ describe("rough-cut preview source", () => {
   });
 });
 
-describe("template clip swapping", () => {
+describe("template clip arrangement", () => {
   it("resizes windows on the source frame grid and backs up only the clip that would overrun", () => {
     const [beforeSlot, afterSlot] = getVideoSlots(beforeAfter);
     const landscape = createTemplateClip(beforeSlot!, "file:///first.mov", "first.mov", {
@@ -191,7 +191,7 @@ describe("template clip swapping", () => {
       y: 0.25,
     });
     const after = setTemplateClipVolume(setTemplateClipTrim(afterSlot!, portrait, 31), 25);
-    const swapped = swapTemplateClips({ before, after }, beforeSlot!, afterSlot!);
+    const swapped = reorderTemplateClips({ before, after }, [beforeSlot!, afterSlot!], ["after", "before"]);
 
     expect(swapped).toEqual({
       before: { ...after, trimInUs: after.trimInUs, trimOutUs: 4_833_333 },
@@ -231,7 +231,7 @@ describe("template clip swapping", () => {
         }),
       );
 
-      const swapped = swapTemplateClips(clips, first, second);
+      const swapped = reorderTemplateClips(clips, [first, second], [second.id, first.id]);
       expect(swapped[third.id]).toBe(clips[third.id]);
       expect(swapped[first.id]).toMatchObject({ uri: clips[second.id]!.uri, trimInUs: clips[second.id]!.trimInUs });
       expect(swapped[second.id]).toMatchObject({ uri: clips[first.id]!.uri, trimInUs: clips[first.id]!.trimInUs });
@@ -249,10 +249,65 @@ describe("template clip swapping", () => {
     const clips = Object.freeze({ before: Object.freeze(before), after: Object.freeze(after) });
     const original = createTemplateSource(beforeAfter, clips);
 
-    expect(() => swapTemplateClips(clips, beforeSlot!, afterSlot!)).toThrow('"After" needs at least 4.50 seconds');
-    expect(() => swapTemplateClips(clips, afterSlot!, beforeSlot!)).toThrow('"After" needs at least 4.50 seconds');
+    expect(() => reorderTemplateClips(clips, [beforeSlot!, afterSlot!], ["after", "before"])).toThrow(
+      '"After" needs at least 4.50 seconds',
+    );
+    expect(() => reorderTemplateClips(clips, [afterSlot!, beforeSlot!], ["before", "after"])).toThrow(
+      '"After" needs at least 4.50 seconds',
+    );
     expect(clips).toEqual({ before, after });
     expect(createTemplateSource(beforeAfter, clips)).toBe(original);
+  });
+
+  it("moves a clip across two filled positions while keeping a gap and a missing shot in place", () => {
+    const slots = getVideoSlots(countdown).filter(({ id }) => id !== "item4" && id !== "item2");
+    const third = slots[1]!;
+    const first = slots[2]!;
+    const clips = fillSlots(countdown);
+    delete clips.item4;
+    // The draft can still have a clip record for the unavailable second-place video.
+    const held = createTemplateClip(third, "file:///held.mov", "held.mov", {
+      ...videoSize,
+      startUs: 0,
+      durationUs: 4_000_000,
+    });
+    clips.item3 = setTemplateClipVolume(held, 0);
+    clips.archived = clips.item1!;
+
+    const order = ["item3", "item1", "item5"];
+    const arranged = reorderTemplateClips(clips, slots, order);
+    expect(slots.map(({ id }) => arranged[id]!.uri)).toEqual(order.map((id) => clips[id]!.uri));
+    expect(arranged.item5).toBe(clips.item3); // Held and muted in both slots.
+    expect(getTemplateTrimWindow(third, arranged.item3!)).toMatchObject({ durationFrames: 144 });
+    expect(getTemplateTrimWindow(first, arranged.item1!)).toMatchObject({ durationFrames: 159 });
+    expect(arranged).not.toHaveProperty("item4");
+    expect(arranged.item2).toBe(clips.item2);
+    expect(arranged.archived).toBe(clips.archived);
+  });
+
+  it("keeps the original clips object when the proposed order matches the draft", () => {
+    const clips = fillSlots(beforeAfter);
+    expect(reorderTemplateClips(clips, getVideoSlots(beforeAfter), ["before", "after"])).toBe(clips);
+  });
+
+  it.each([["before"], ["before", "after", "before"], ["before", "before"], ["after", "obsolete"]])(
+    "rejects a partial, duplicated, or unknown source in the proposed order (%s, %s)",
+    (...order) => {
+      expect(() => reorderTemplateClips(fillSlots(beforeAfter), getVideoSlots(beforeAfter), order)).toThrow(
+        "each filled shot exactly once",
+      );
+    },
+  );
+
+  it("rejects a missing clip or repeated destination even when the order looks unchanged", () => {
+    const clips = fillSlots(beforeAfter);
+    const slots = getVideoSlots(beforeAfter);
+    expect(() => reorderTemplateClips({ after: clips.after! }, slots, ["before", "after"])).toThrow(
+      "each filled shot exactly once",
+    );
+    expect(() => reorderTemplateClips(clips, [slots[0]!, slots[0]!], ["before", "before"])).toThrow(
+      "each filled shot exactly once",
+    );
   });
 });
 

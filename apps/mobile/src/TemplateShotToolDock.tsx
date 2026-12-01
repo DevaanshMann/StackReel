@@ -30,6 +30,7 @@ export function TemplateShotToolDock({
   importingFrom,
   onEdit,
   onText,
+  onArrange,
   onPick,
 }: {
   shot: StoryboardShot;
@@ -39,6 +40,7 @@ export function TemplateShotToolDock({
   importingFrom?: VideoPickerSource | undefined;
   onEdit: (kind: (typeof editTools)[number]["kind"]) => void;
   onText: (() => void) | undefined;
+  onArrange: (() => void) | undefined;
   onPick: (source: VideoPickerSource) => void;
 }) {
   const { height, fontScale } = useWindowDimensions();
@@ -117,10 +119,25 @@ export function TemplateShotToolDock({
     >
       <View style={styles.content}>
         <View style={styles.heading}>
-          <Text accessibilityRole="header" style={styles.title}>
-            Shot {shot.number} · {shot.slot.label}
-          </Text>
-          {!ready && <Text style={styles.context}>{pickAction}</Text>}
+          <View style={styles.shotInfo}>
+            <Text accessibilityRole="header" style={styles.title}>
+              Shot {shot.number} · {shot.slot.label}
+            </Text>
+            {!ready && <Text style={styles.context}>{pickAction}</Text>}
+          </View>
+          {onArrange && (
+            <Pressable
+              testID="template-arrange-clips"
+              accessibilityRole="button"
+              accessibilityLabel="Arrange clips"
+              accessibilityState={{ disabled: busy }}
+              disabled={busy}
+              onPress={onArrange}
+              style={({ pressed }) => [styles.arrange, (pressed || busy) && styles.disabled]}
+            >
+              <Text style={styles.arrangeLabel}>Arrange clips</Text>
+            </Pressable>
+          )}
         </View>
         {error && (
           <ScrollView style={[styles.scroll, { maxHeight: height * 0.18 }]} keyboardShouldPersistTaps="handled">
@@ -159,10 +176,13 @@ const styles = StyleSheet.create({
   heading: {
     flexDirection: "row",
     flexWrap: "wrap",
-    alignItems: "baseline",
+    alignItems: "center",
     justifyContent: "space-between",
     columnGap: space[2],
   },
+  shotInfo: { flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: space[2], flexShrink: 1 },
+  arrange: { minHeight: MIN_HIT_TARGET, justifyContent: "center", paddingHorizontal: space[2] },
+  arrangeLabel: { color: darkColors.accent, fontSize: fontSize.sm, fontWeight: "600" },
   title: { color: darkColors.text, fontSize: fontSize.sm, fontWeight: "600", flexShrink: 1 },
   context: { color: darkColors.textMuted, fontSize: fontSize.sm, flexShrink: 1 },
   row: { flexDirection: "row", flexWrap: "wrap", gap: space[1] },

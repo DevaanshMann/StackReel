@@ -329,20 +329,31 @@ function fitClipToSlot(clip: TemplateClip, from: TemplateVideoSlot, to: Template
   return { ...clip, trimInUs, trimOutUs };
 }
 
-export function swapTemplateClips(
+/** Assign the original clips to their final destinations, fitting each trim window only once. */
+export function reorderTemplateClips(
   clips: Readonly<Record<string, TemplateClip>>,
-  first: TemplateVideoSlot,
-  second: TemplateVideoSlot,
+  slots: readonly TemplateVideoSlot[],
+  order: readonly string[],
 ): Readonly<Record<string, TemplateClip>> {
-  const firstClip = Object.hasOwn(clips, first.id) ? clips[first.id] : undefined;
-  const secondClip = Object.hasOwn(clips, second.id) ? clips[second.id] : undefined;
-  if (first.id === second.id || !firstClip || !secondClip) {
-    throw new Error("Choose two filled video slots to swap.");
+  const sources = new Map(slots.map((slot) => [slot.id, slot]));
+  const orderedIds = new Set(order);
+  if (
+    sources.size !== slots.length ||
+    order.length !== slots.length ||
+    !slots.every(({ id }) => orderedIds.has(id) && Object.hasOwn(clips, id) && clips[id])
+  ) {
+    throw new Error("The clip order must include each filled shot exactly once.");
   }
+  if (slots.every((slot, index) => slot.id === order[index])) return clips;
 
-  const firstDestination = fitClipToSlot(secondClip, second, first);
-  const secondDestination = fitClipToSlot(firstClip, first, second);
-  return { ...clips, [first.id]: firstDestination, [second.id]: secondDestination };
+  const arranged = { ...clips };
+  for (const [index, destination] of slots.entries()) {
+    const source = sources.get(order[index]!)!;
+    if (source.id !== destination.id) {
+      arranged[destination.id] = fitClipToSlot(clips[source.id]!, source, destination);
+    }
+  }
+  return arranged;
 }
 
 export function createTemplateClip(

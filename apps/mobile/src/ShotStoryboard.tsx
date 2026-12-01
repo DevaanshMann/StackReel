@@ -16,7 +16,7 @@ import {
 import { timeLabel } from "./ClipPreview";
 import type { StoryboardShot } from "./template-storyboard";
 
-function ShotThumbnail({ uri, timeUs }: { uri: string; timeUs: number }) {
+export function ShotThumbnail({ uri, timeUs }: { uri: string; timeUs: number }) {
   const [image, setImage] = useState<string | null>();
   useEffect(() => {
     let active = true;

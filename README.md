@@ -472,7 +472,8 @@ _Runs in parallel with Phase 3._
    - [ ] Select Android videos in order and assign them to template slots
    - [x] Select an iOS storyboard shot and trim, reframe, adjust volume, or add missing footage from its bottom toolbar
    - [ ] Select shots in the Android slot strip
-   - [ ] Long-press to reorder clips in the slot strip
+   - [x] Arrange iOS template footage by thumbnail, drag it into shot order, and undo the arrangement in one step
+   - [ ] Reorder clips in the Android slot strip
    - [x] iOS trim sheet with a source filmstrip and a draggable window for longer clips. Clips that meet the template minimum can hold their last frame through the rest of the slot.
    - [x] Trim either end of a single video on iOS before preview and export
    - [x] See the first or last retained video frame while dragging a trim boundary in both iOS editors

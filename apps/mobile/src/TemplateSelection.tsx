@@ -304,13 +304,9 @@ export function TemplateVideoSlots({
   importingSlotId,
   importingFrom,
   recovery,
-  swapError,
   onSelect,
   onSelectOrdered,
   onClear,
-  onChooseSwap,
-  onSwap,
-  onCancelSwap,
 }: {
   shots: readonly StoryboardShot[];
   selected: StoryboardShot;
@@ -320,22 +316,12 @@ export function TemplateVideoSlots({
   importingSlotId: string | undefined;
   importingFrom: VideoPickerSource | undefined;
   recovery: ImportRecovery | undefined;
-  swapError: string | undefined;
   onSelect: (slot: TemplateVideoSlot, source: VideoPickerSource) => void;
   onSelectOrdered: (slots: readonly TemplateVideoSlot[]) => void;
   onClear: (slot: TemplateVideoSlot) => void;
-  onChooseSwap: () => void;
-  onSwap: (first: TemplateVideoSlot, second: TemplateVideoSlot) => void;
-  onCancelSwap: (() => void) | undefined;
 }) {
   const { slot, clip } = selected;
   const missing = selected.status === "Missing";
-  const filledSlots = shots.filter(({ status }) => status === "Ready").map(({ slot }) => slot);
-  const swapPairs = filledSlots.flatMap((first, index) =>
-    filledSlots.slice(index + 1).map((second) => ({ first, second })),
-  );
-  const choosingSwap = onCancelSwap !== undefined;
-  const visibleSwapPairs = choosingSwap || swapPairs.length === 1 ? swapPairs : [];
   return (
     <View style={styles.list}>
       {emptySlots.length >= 2 && (
@@ -446,24 +432,6 @@ export function TemplateVideoSlots({
           </View>
         )}
       </View>
-      {swapPairs.length > 1 && !choosingSwap && (
-        <Action label="Swap clips" testID="swap-video-slots" onPress={onChooseSwap} disabled={busy} />
-      )}
-      {visibleSwapPairs.map(({ first, second }) => (
-        <Action
-          key={`${first.id}-${second.id}`}
-          label={`Swap ${first.label} and ${second.label}`}
-          testID={`swap-${first.id}-${second.id}`}
-          onPress={() => onSwap(first, second)}
-          disabled={busy && !choosingSwap}
-        />
-      ))}
-      {choosingSwap && <Action label="Cancel" testID="cancel-swap" onPress={onCancelSwap} />}
-      {swapError && (
-        <Text accessibilityRole="alert" style={textStyles.error}>
-          {swapError}
-        </Text>
-      )}
     </View>
   );
 }

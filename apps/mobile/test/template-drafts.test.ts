@@ -31,7 +31,7 @@ import {
   setTemplateMusicStart,
   setTemplateMusicVolume,
   setTemplateText,
-  swapTemplateClips,
+  reorderTemplateClips,
 } from "../src/template-editor";
 
 import type { TemplateClip } from "../src/template-editor";
@@ -271,7 +271,7 @@ describe("template draft storage", () => {
     );
     const first = slots[0]!;
     const last = slots.at(-1)!;
-    const swapped = swapTemplateClips(clips, first, last);
+    const swapped = reorderTemplateClips(clips, [first, last], [last.id, first.id]);
     saveTemplateDraft(template, { clips: swapped, textOverrides: {}, music: null });
     const reopened = loadTemplateDraft(template)!;
     expect(reopened.missingSlots).toEqual([]);
@@ -677,7 +677,10 @@ describe("template draft storage", () => {
     musicFile.delete();
     const draft = loadTemplateDraft(hook)!;
     expect(draft).toMatchObject({ missingSlots: [bRoll!.id], missingMusic: true });
-    const swapped = { ...draft, clips: swapTemplateClips(draft.clips, hookShot!, reveal!) };
+    const swapped = {
+      ...draft,
+      clips: reorderTemplateClips(draft.clips, [hookShot!, reveal!], [reveal!.id, hookShot!.id]),
+    };
     expect(createTemplateSource(hook, swapped.clips)).toBeNull();
     saveTemplateDraft(hook, swapped);
 
@@ -1298,7 +1301,7 @@ describe("in-session template draft history", () => {
       states.push(draft);
       labels.push(label);
     };
-    apply({ clips: swapTemplateClips(draft.clips, before, after) }, "Swap clips");
+    apply({ clips: reorderTemplateClips(draft.clips, [before, after], [after.id, before.id]) }, "Swap clips");
     apply({ clips: { ...draft.clips, [before.id]: setTemplateClipTrim(before, draft.clips[before.id]!, 3) } }, "Trim");
     apply(
       {
