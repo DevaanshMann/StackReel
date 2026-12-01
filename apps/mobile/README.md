@@ -120,7 +120,7 @@ Tap **Apply trim** to save the window, or **Cancel** to keep the current selecti
 the template again before sharing. [See live trim in both iOS editors](../../docs/ios-live-trim.jpg).
 
 Tap **Reframe** on a filled shot to see the source frame at the reel playhead. Drag the video or
-pinch to zoom up to 3×. The **Zoom**, **Horizontal position**, and **Vertical position** sliders make the same adjustments.
+pinch to zoom up to 3×. The **Zoom**, **Horizontal**, and **Vertical** sliders make the same adjustments.
 **Reset** restores the centered framing. Tap **Apply** to save the framing for that slot, or **Cancel** to discard your
 changes. If you apply a different framing, export the template again before sharing.
 [See the Reframe workspace on iPhone](../../docs/ios-playhead-reframe.jpg).
@@ -157,7 +157,7 @@ Fill starts with a centered crop. Export again after changing the framing to sav
 
 To keep an off-center subject in view, scrub to the frame you want to fix, then open **Frame**, **Fill**, and **Reframe**.
 The crop opens on that moment of the trimmed clip. Drag the picture and pinch to zoom up to 3×,
-or use the **Zoom**, **Horizontal position**, and **Vertical position** sliders. Tap **Apply** to use the crop
+or use the **Zoom**, **Horizontal**, and **Vertical** sliders. Tap **Apply** to use the crop
 in the reel, or **Cancel** to keep the previous framing. Both take you back to the moment you picked. **Reset** followed by **Apply** restores the centered
 crop. Switching to Fit and back to Fill brings back your last applied crop.
 

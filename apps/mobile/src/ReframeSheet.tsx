@@ -161,7 +161,9 @@ export function ReframeSheet({
         scrollEnabled={!gesturing}
         footer={
           <View style={styles.actions}>
-            <Action label="Reset" testID={`reframe-reset-${id}`} onPress={() => update(defaultClipReframe)} />
+            <View style={styles.reset}>
+              <Action label="Reset" testID={`reframe-reset-${id}`} onPress={() => update(defaultClipReframe)} />
+            </View>
             <Action label="Cancel" testID={`reframe-cancel-${id}`} onPress={onCancel} />
             <Action label="Apply" testID={`reframe-apply-${id}`} onPress={apply} disabled={gesturing} primary />
           </View>
@@ -173,7 +175,7 @@ export function ReframeSheet({
           initialPositionUs={initialPositionUs}
           suspended={false}
           viewport={{
-            maxWidth: Math.min(440, (height * 0.52 * canvas.width) / canvas.height),
+            maxWidth: Math.min(440, (height * 0.47 * canvas.width) / canvas.height),
             overlay: gesturing && (
               <View pointerEvents="none" accessibilityElementsHidden style={StyleSheet.absoluteFill}>
                 <View style={[styles.verticalGuide, { left: "33.333%" }]} />
@@ -222,31 +224,35 @@ export function ReframeSheet({
         />
         <View style={styles.panel}>
           <Text style={textStyles.muted}>Drag to move the video. Pinch to zoom.</Text>
-          <FramingSlider
-            testID={`reframe-zoom-${id}`}
-            label="Zoom"
-            value={(reframe.zoom - defaultClipReframe.zoom) / zoomRange}
-            valueLabel={`${reframe.zoom.toFixed(2)}×`}
-            onChange={(value) =>
-              update({ ...currentReframe.current, zoom: defaultClipReframe.zoom + value * zoomRange })
-            }
-          />
-          <FramingSlider
-            testID={`reframe-horizontal-${id}`}
-            label="Horizontal position"
-            value={reframe.x}
-            valueLabel={percent(reframe.x)}
-            disabled={crop.width === 1}
-            onChange={(x) => update({ ...currentReframe.current, x })}
-          />
-          <FramingSlider
-            testID={`reframe-vertical-${id}`}
-            label="Vertical position"
-            value={reframe.y}
-            valueLabel={percent(reframe.y)}
-            disabled={crop.height === 1}
-            onChange={(y) => update({ ...currentReframe.current, y })}
-          />
+          <View style={styles.adjustments}>
+            <FramingSlider
+              testID={`reframe-zoom-${id}`}
+              label="Zoom"
+              value={(reframe.zoom - defaultClipReframe.zoom) / zoomRange}
+              valueLabel={`${reframe.zoom.toFixed(2)}×`}
+              onChange={(value) =>
+                update({ ...currentReframe.current, zoom: defaultClipReframe.zoom + value * zoomRange })
+              }
+            />
+            <FramingSlider
+              testID={`reframe-horizontal-${id}`}
+              label="Horizontal"
+              accessibilityLabel="Horizontal position"
+              value={reframe.x}
+              valueLabel={percent(reframe.x)}
+              disabled={crop.width === 1}
+              onChange={(x) => update({ ...currentReframe.current, x })}
+            />
+            <FramingSlider
+              testID={`reframe-vertical-${id}`}
+              label="Vertical"
+              accessibilityLabel="Vertical position"
+              value={reframe.y}
+              valueLabel={percent(reframe.y)}
+              disabled={crop.height === 1}
+              onChange={(y) => update({ ...currentReframe.current, y })}
+            />
+          </View>
         </View>
         {error && (
           <Text accessibilityRole="alert" style={textStyles.error}>
@@ -261,6 +267,7 @@ export function ReframeSheet({
 function FramingSlider({
   testID,
   label,
+  accessibilityLabel = label,
   value,
   valueLabel,
   disabled = false,
@@ -268,23 +275,24 @@ function FramingSlider({
 }: {
   testID: string;
   label: string;
+  accessibilityLabel?: string;
   value: number;
   valueLabel: string;
   disabled?: boolean;
   onChange: (value: number) => void;
 }) {
+  const { fontScale } = useWindowDimensions();
   return (
-    <View style={styles.control}>
-      <View style={styles.controlLabel} accessibilityElementsHidden>
-        <Text style={textStyles.body}>{label}</Text>
-        <Text style={styles.value}>{valueLabel}</Text>
+    <View style={[styles.control, { flexBasis: 90 * fontScale }]}>
+      <View accessibilityElementsHidden>
+        <Text style={styles.controlLabel}>{label}</Text>
+        <Text style={[styles.value, disabled && styles.disabledValue]}>{valueLabel}</Text>
       </View>
       <View
         accessible
-        style={styles.sliderControl}
         testID={testID}
         accessibilityRole="adjustable"
-        accessibilityLabel={label}
+        accessibilityLabel={accessibilityLabel}
         accessibilityState={{ disabled }}
         accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
         accessibilityValue={{ text: disabled ? "No room to move at this zoom" : valueLabel }}
@@ -324,11 +332,13 @@ const styles = StyleSheet.create({
     borderColor: darkColors.border,
     borderWidth: StyleSheet.hairlineWidth,
   },
-  control: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space[2] },
-  controlLabel: { flexBasis: 132, flexShrink: 1 },
-  value: { ...textStyles.muted, color: darkColors.accent, fontVariant: ["tabular-nums"] },
-  sliderControl: { flex: 1, minWidth: 90 },
+  adjustments: { flexDirection: "row", flexWrap: "wrap", gap: space[3] },
+  control: { flexGrow: 1, flexShrink: 1 },
+  controlLabel: { ...textStyles.muted, fontWeight: "600" },
+  value: { ...textStyles.body, fontWeight: "700", color: darkColors.accent, fontVariant: ["tabular-nums"] },
+  disabledValue: { color: darkColors.textMuted },
   slider: { height: 44 },
+  reset: { marginRight: "auto" },
   actions: {
     paddingHorizontal: space[4],
     paddingVertical: space[2],
