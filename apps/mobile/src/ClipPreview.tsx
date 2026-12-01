@@ -18,7 +18,7 @@ import { getShotAtTime } from "./template-storyboard";
 import type { RoughCutGap, ShotTimeRange } from "./template-storyboard";
 
 type PreviewCanvas = { width: number; height: number };
-export type ClipPreviewRef = { cueShot: (timeUs: number) => void; pause: () => void };
+export type ClipPreviewRef = { cueShot: (timeUs: number) => void; pause: () => void; positionUs: () => number };
 const previewMaxWidth = 224;
 const exportRequirement = "Fill all required shots to export.";
 
@@ -155,6 +155,9 @@ export function ClipPreview({
   }, [reviewedSlotId, suspended]);
 
   useImperativeHandle(ref, () => ({
+    positionUs() {
+      return Math.round((cueBeforeReady.current ?? seeker.targetSeconds ?? visiblePosition) * US_PER_SECOND);
+    },
     pause() {
       setPlaying(false);
     },

@@ -14,7 +14,7 @@ import {
 import { CaptionField } from "./CaptionField";
 import { errorMessage } from "./ClipPreview";
 import { Action, Screen, textStyles } from "./Screen";
-import { TemplateTextPreview } from "./TemplateTextPreview";
+import { ReelTextPreview } from "./TemplateTextPreview";
 import { applyTemplateTextEdits } from "./template-editor";
 import type { TemplateTextField, TemplateTextOverrides } from "./template-editor";
 
@@ -124,7 +124,12 @@ export function TemplateTextEditor({
         )}
       </View>
     ) : (
-      <TemplateTextPreview canvas={canvas} source={preview.source} cueUs={selected.field.cueUs} />
+      <ReelTextPreview
+        canvas={canvas}
+        source={preview.source}
+        cueUs={selected.field.cueUs}
+        testID="template-text-preview"
+      />
     ));
   // The keyboard scrolls the field into view. Keep the picture outside that scroll
   // area when there's room, and make the whole sheet scrollable on short windows.

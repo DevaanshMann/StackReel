@@ -2,7 +2,8 @@ import { RENDER_PLAN_VERSION, cropRect, fitMatrix, frameToUs, usToFrame } from "
 import type { AudioEntry, Crop, PlanCanvas, RenderPlan, SourceTiming, VideoLayer } from "@stackreel/core";
 import { getClipCrop, sameCrop } from "./clip-reframe";
 import type { ClipReframe } from "./clip-reframe";
-import { singleClipCaptionLayer } from "./single-clip-caption";
+import { readCaptionPosition, singleClipCaptionLayer } from "./single-clip-caption";
+import type { CaptionPosition } from "./single-clip-caption";
 
 export const canvas = { width: 720, height: 1280, fps: 30, background: "#000000" } satisfies PlanCanvas;
 
@@ -71,6 +72,7 @@ export function createTrimmedClipSource(
   gainDb = 0,
   caption?: string,
   resolution: SingleClipResolution = 720,
+  captionPosition?: CaptionPosition,
 ): string {
   if (!isSingleClipFit(fit)) throw new RangeError("Invalid single-clip fit.");
   if (!isSingleClipResolution(resolution)) throw new RangeError("Invalid single-clip resolution.");
@@ -88,7 +90,11 @@ export function createTrimmedClipSource(
   const crop = reframe === undefined ? undefined : getClipCrop(media, canvas, reframe);
   // Centered cover already has its historical full-source rectangle and transform.
   const customCrop = fit === "cover" && crop && !sameCrop(crop, getClipCrop(media, canvas)) ? crop : undefined;
-  return buildClipSource(uri, media, selection, exportCanvases[resolution], fit, gainDb, customCrop, caption);
+  return buildClipSource(uri, media, selection, exportCanvases[resolution], fit, gainDb, {
+    crop: customCrop,
+    caption,
+    captionPosition: readCaptionPosition(captionPosition),
+  });
 }
 
 function buildClipSource(
@@ -98,8 +104,15 @@ function buildClipSource(
   targetCanvas: PlanCanvas,
   fit: VideoLayer["fit"],
   gainDb: number,
-  crop?: Crop,
-  caption?: string,
+  {
+    crop,
+    caption,
+    captionPosition,
+  }: {
+    crop?: Crop | undefined;
+    caption?: string | undefined;
+    captionPosition?: CaptionPosition;
+  } = {},
 ): string {
   if (!Number.isFinite(gainDb) || gainDb < -60 || gainDb > 12) {
     throw new RangeError("Clip gain must be between -60 and 12 dB.");
@@ -147,7 +160,7 @@ function buildClipSource(
     templateId: "single-clip",
     canvas: targetCanvas,
     durationUs: timelineEndUs,
-    layers: caption ? [layer, singleClipCaptionLayer(caption, targetCanvas, timelineEndUs)] : [layer],
+    layers: caption ? [layer, singleClipCaptionLayer(caption, targetCanvas, timelineEndUs, captionPosition)] : [layer],
     transitions: [],
     audio: [clip],
     warnings: [],

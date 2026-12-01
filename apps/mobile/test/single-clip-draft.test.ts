@@ -5,8 +5,10 @@ import { randomUUID } from "expo-crypto";
 import { defaultClipReframe } from "../src/clip-reframe";
 import { createTrimmedClipSource } from "../src/clip-source";
 import type { SingleClipFit } from "../src/clip-source";
+import { restoreDraftExport, retainDraftExport } from "../src/draft-export";
 import { discardPickerCopy } from "../src/draft-files";
 import { captionLimit } from "../src/single-clip-caption";
+import type { CaptionPosition } from "../src/single-clip-caption";
 import {
   createSingleClipDraftId,
   createSingleClipDraftSession,
@@ -140,7 +142,7 @@ describe("single-clip draft storage", () => {
     }
   });
 
-  it("preserves the export for equivalent captions and changes the source only when wording changes", async () => {
+  it("preserves the export for equivalent captions and changes the source when wording changes", async () => {
     const id = createSingleClipDraftId();
     const untouchedId = createSingleClipDraftId();
     const original = (await importVideo(external, () => true, id))!;
@@ -160,6 +162,64 @@ describe("single-clip draft storage", () => {
     expect(loadSingleClipDraft(id)).toEqual(original);
     expect(setSingleClipCaption(cleared, "")).toBe(cleared);
     expect(loadSingleClipDraft(untouchedId)).toEqual(untouched);
+  });
+
+  it("previews all placements without saving and scales the same placement for export", async () => {
+    const clip = (await importVideo())!;
+    const before = new Map(storage.files);
+    for (const [position, height] of [
+      ["top", 0.25],
+      ["center", 0.5],
+      ["bottom", 0.75],
+    ] as const) {
+      const proposed = { ...clip, caption: "Still on beat", captionPosition: position };
+      for (const resolution of [720, 1080] as const) {
+        const { plan } = JSON.parse(createSingleClipSource(proposed, resolution));
+        expect(plan.layers[1]).toMatchObject({
+          text: proposed.caption,
+          placement: { anchor: position, xPx: plan.canvas.width / 2, yPx: plan.canvas.height * height, rotationDeg: 0 },
+        });
+      }
+    }
+    expect(storage.files).toEqual(before);
+    expect(loadSingleClipDraft()).toEqual(clip);
+  });
+
+  it("moves a legacy caption with a single undo step and reuses its export only in its original place", async () => {
+    const clip = (await importVideo())!;
+    const legacy = setSingleClipCaption(clip, "Same words");
+    expect(JSON.parse(manifest(legacy).textSync())).not.toHaveProperty("captionPosition");
+    const session = createSingleClipDraftSession(clip.draftId);
+    const native = new File(Paths.cache, "render.mp4");
+    native.writeSync("export with the bottom caption");
+    const key = { kind: "single", draftId: clip.draftId } as const;
+    const retained = retainDraftExport(key, legacy.source, native.uri);
+    const before = new Map(storage.files);
+    expect(setSingleClipCaption(legacy, "Same  words", "bottom")).toBe(legacy);
+    expect(() => setSingleClipCaption(legacy, "Same words", "left" as CaptionPosition)).toThrow(RangeError);
+    expect(storage.files).toEqual(before);
+
+    const preview = createSingleClipSource({ ...legacy, captionPosition: "top" });
+    const moved = setSingleClipCaption(legacy, "Same words", "top");
+    expect(moved.source).toBe(preview);
+    expect(moved.source).not.toBe(legacy.source);
+    expect(JSON.parse(manifest(moved).textSync()).captionPosition).toBe("top");
+    expect(loadSingleClipDraft()).toEqual(moved);
+    expect(restoreDraftExport(key, moved.source)).toBeNull();
+    expect(() => setSingleClipCaption(legacy, "Stale words", "center")).toThrow(/changed/);
+    expect(session.undoLabel).toBe("caption");
+    expect(session.undo()).toEqual(legacy);
+    expect(session.undoLabel).toBeNull();
+    expect(restoreDraftExport(key, legacy.source)).toBe(retained);
+    expect(session.redo()).toEqual(moved);
+
+    const renamed = setSingleClipCaption(moved, "New words");
+    expect(renamed.captionPosition).toBe("top");
+    const cleared = setSingleClipCaption(renamed, "", "center");
+    expect(cleared).toEqual(clip);
+    expect(JSON.parse(manifest(cleared).textSync())).not.toHaveProperty("captionPosition");
+    expect(setSingleClipCaption(cleared, "", "top")).toBe(cleared);
+    session.close();
   });
 
   it("wraps pasted captions as one paragraph and counts astral emoji without splitting them", async () => {
@@ -381,11 +441,12 @@ describe("single-clip draft storage", () => {
       x: 1,
       y: 0,
     });
-    setSingleClipCaption(setSingleClipVolume(previous, 0), "Concert opener");
+    setSingleClipCaption(setSingleClipVolume(previous, 0), "Concert opener", "top");
     const next = (await importVideo())!;
     expect(next).toMatchObject({ fit: "contain", selection: clip.selection, volumePercent: 100 });
     expect(next).not.toHaveProperty("reframe");
     expect(next).not.toHaveProperty("caption");
+    expect(next).not.toHaveProperty("captionPosition");
     expect(loadSingleClipDraft()).toEqual(next);
     expect(new File(previous.uri).exists).toBe(false);
   });
@@ -826,7 +887,7 @@ describe("single-clip video relinking", () => {
     const original = (await importVideo(external, () => true, id))!;
     const cut = trimSingleClipDraft(original, trimmed);
     const cropped = setSingleClipReframe(setSingleClipFit(cut, "cover"), { zoom: 2, x: 0, y: 1 });
-    const captioned = setSingleClipCaption(setSingleClipVolume(cropped, 35), "Hometown show");
+    const captioned = setSingleClipCaption(setSingleClipVolume(cropped, 35), "Hometown show", "center");
     const edited = setSingleClipExportResolution(captioned, 1080);
     setSingleClipCaption(edited, "Other caption");
     session.undo();
@@ -895,6 +956,7 @@ describe("single-clip video relinking", () => {
     { media: { ...media, durationUs: 0 } },
     { volumePercent: -1 },
     { caption: 42 },
+    { captionPosition: "left" },
     { reframe: { zoom: 2, x: 4, y: 0 } },
     { exportResolution: null },
     { fit: null },
@@ -1028,7 +1090,7 @@ describe("single-clip edit history", () => {
     const filled = setSingleClipFit(cut, "cover");
     const crop = setSingleClipReframe(filled, { zoom: 2, x: 1, y: 0 });
     const muted = setSingleClipVolume(crop, 0);
-    const captioned = setSingleClipCaption(muted, "Doors open");
+    const captioned = setSingleClipCaption(muted, "Doors open", "top");
     const hd = setSingleClipExportResolution(captioned, 1080);
     const replaced = (await importVideo(external, () => true, id))!;
     const edits = [

@@ -99,6 +99,7 @@ import {
   getStoryboardShots,
 } from "./template-storyboard";
 import { importTemplateVideos, removeCachedFile, SlotImportError } from "./template-video-import";
+import { trimOutPreviewUs } from "./trim-filmstrip";
 import { pickVideo } from "./video-picker";
 import type { VideoPickerSource } from "./video-picker";
 import { getVolumeGainDb } from "./volume";
@@ -151,7 +152,8 @@ type Operation =
   | ExportSheetSession
   | SlotEdit
   | SingleTrimEdit
-  | { kind: "single-reframe" | "single-volume" | "single-caption"; clip: SingleClip }
+  | { kind: "single-reframe" | "single-volume"; clip: SingleClip }
+  | { kind: "single-caption"; clip: SingleClip; cueUs: number }
   | MusicEdit
   | SlotSwap
   | TextEdit
@@ -305,12 +307,13 @@ export default function App() {
       "Couldn’t preview this rough cut.",
     );
   }, [template, readySource, templateDraft]);
-  // Deliver a cue after the edit is committed, including when the new player is still loading.
+  const captionOpen = activity?.kind === "single-caption";
+  // Restore the cue on a new source or when dismissing the caption sheet with the original source.
   useLayoutEffect(() => {
     const cueUs = pendingEditCueUs.current;
     pendingEditCueUs.current = undefined;
     if (cueUs !== undefined) reelPreviewRef.current?.cueShot(cueUs);
-  }, [preview]);
+  }, [preview, captionOpen]);
   const outputUri = template ? templateDraft.outputUri : singleDraft.outputUri;
   const canvas = template?.canvas ?? singleClipCanvas;
   const fullScreen = activity?.kind === "fullscreen";
@@ -1516,7 +1519,10 @@ export default function App() {
                   if (!activeOperation.current && isCurrentScreen()) setFrameOpen((open) => !open);
                 }}
                 onVolume={() => begin({ kind: "single-volume", clip })}
-                onCaption={() => begin({ kind: "single-caption", clip })}
+                onCaption={() => {
+                  const cueUs = reelPreviewRef.current?.positionUs() ?? 0;
+                  if (begin({ kind: "single-caption", clip, cueUs })) reelPreviewRef.current?.pause();
+                }}
               />
             </View>
           )
@@ -1733,13 +1739,19 @@ export default function App() {
       )}
       {activity?.kind === "single-caption" && (
         <SingleClipCaptionEditor
-          caption={activity.clip.caption}
-          onApply={(value) => {
+          clip={activity.clip}
+          cueUs={Math.min(activity.cueUs, trimOutPreviewUs(activity.clip.selection, singleClipCanvas.fps))}
+          onApply={(value, position) => {
             if (!isCurrentOperation(activity)) return;
-            publishSingleEdit(setSingleClipCaption(activity.clip, value));
+            publishSingleEdit(setSingleClipCaption(activity.clip, value, position));
+            pendingEditCueUs.current = activity.cueUs;
             finish(activity);
           }}
-          onCancel={() => finish(activity)}
+          onCancel={() => {
+            if (!isCurrentOperation(activity)) return;
+            pendingEditCueUs.current = activity.cueUs;
+            finish(activity);
+          }}
         />
       )}
       {editingText && (
