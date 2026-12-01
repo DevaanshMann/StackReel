@@ -170,9 +170,9 @@ choose a video. The new draft appears in **Projects** after import. Tap either f
 its saved trim, framing, volume, and caption. A single-clip draft saved by an earlier version also appears in **Projects**.
 Use **Replace from Photos** or **Replace from Files** inside a draft to replace its video and start its cut in
 **Fit** at full volume with an empty caption. To remove one reel, open it, tap **Delete draft**, and confirm.
-[See two single-clip reels in Projects on iPhone](../../docs/ios-single-clip-projects.png).
+[See single-clip and template reels in Projects on iPhone](../../docs/ios-visual-projects.jpg).
 
-If **Projects** says a single-clip draft’s saved video is unavailable, open it and tap **Relink from Photos** or
+If **Projects** shows **Missing media** on a single-clip draft, open it and tap **Relink from Photos** or
 **Relink from Files**. Pick the original video. StackReel checks its dimensions and frame range so it can restore
 your trim, framing, volume, caption, and export resolution. You can cancel or try another file without losing the
 saved edit. After relinking, tap **Export MP4** to make a fresh copy.
@@ -195,14 +195,13 @@ completed MP4. If you change the reel or its export resolution, or iOS clears th
 You can make several reels from the same template. Open a template and make an edit to save your first draft.
 To start another, go back to **Templates** and tap **New draft** on that template’s card. When a template has
 several drafts, tapping its card lets you choose which reel to open.
-Open **Projects** to see each reel by name and how many video slots it has filled. Tap a reel to resume with
-its own videos, trims, framing, edited text, and music, even after relaunching the app.
-Tap **Rename** to give a saved draft a name you can recognize in Projects. The template name is shown below it.
-Tap **Duplicate** to try a different cut. Projects adds a named copy with its own videos and music, the same
-trim, framing, and text edits, and any missing-media warnings. You can edit or delete either version independently.
-[See an original reel and two copies in Projects](../../docs/ios-duplicate-template-draft.png).
-Tap **Delete** beside a draft and confirm to remove its edits and imported media copies. Your other drafts and the
-original files stay in place. [See two Before / After reels in Projects](../../docs/ios-multiple-template-drafts.png).
+Open **Projects** to find a reel by its footage. Each cover comes from inside a saved trim. A template shows how many
+shots are filled, and a single clip shows the length of its cut. A **Missing media** status marks drafts that need attention.
+Tap a project to resume with its saved edits. [See the Projects library on iPhone](../../docs/ios-visual-projects.jpg).
+
+Open the **More actions** (•••) menu on a template draft to **Rename**, **Duplicate**, or **Delete** it.
+A duplicate has its own videos and music and keeps the original’s trims, framing, text edits, and missing-media warnings.
+Confirming **Delete** removes that draft’s edits and imported copies.
 When drafts share a name, the delete confirmation also shows the selected draft’s template.
 [See the confirmation for a Before / After draft](../../docs/ios-same-name-delete-confirmation.png).
 If a template slot’s saved video is missing, select the shot and use **Photos** or **Files** under **Relink original** to choose the
@@ -291,7 +290,7 @@ offline to verify that all three movies ship with the app.
     returns to the list. Preview and export a restored template. In a test installation, remove one imported copy
     from that draft’s folder in the app’s Documents directory. Relaunch, check that **Projects** marks the draft as missing
     media, and confirm the editor prompts for a replacement while the other edits remain available.
-11. In **Projects**, tap **Delete** beside a draft. Cancel and check that the draft still opens. Confirm deletion,
+11. In **Projects**, open a template draft’s **More actions** menu and tap **Delete**. Cancel and check that the draft still opens. Confirm deletion,
     relaunch, and verify that the draft is gone and the other draft still opens. Check that the original files are
     still available in Files.
 12. Fill **Before / After** with two distinguishable videos long enough for both slots. Trim **Before** near the end
@@ -322,7 +321,7 @@ offline to verify that all three movies ship with the app.
     Give the two drafts different names, clips, and captions. Quit and relaunch StackReel.
     Open each reel from **Projects** and check its name, caption, and clips in preview. Delete one reel, relaunch,
     and export the surviving reel. Check that the deleted draft is gone and the exported MP4 contains the survivor’s edits.
-17. In **Projects**, tap **Duplicate** twice on a reel with two videos and music. Open the first copy and change its
+17. In **Projects**, duplicate a reel with two videos and music twice from its **More actions** menu. Open the first copy and change its
     caption. Reopen the original and second copy to check their captions. Delete the original, relaunch, and export
     the first copy. Check that its edited caption, clips, and soundtrack appear in the export.
 18. Export the editable **Before / After** sample. Quit StackReel, relaunch it, and reopen the sample from
