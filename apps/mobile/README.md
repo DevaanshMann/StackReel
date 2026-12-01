@@ -145,8 +145,8 @@ Both sizes use the same framing, caption, and sound at 30 fps. Drafts start at 7
 when you reopen them or replace the video. After changing resolution, export again to save or share that size.
 
 Scrub to a frame and tap **Caption**. Type up to 80 characters and choose **Top**, **Center**, or **Bottom**
-to see how the caption wraps against your footage. **Apply** saves the wording and position together
-for the whole cut. To remove it, tap **Clear**, then **Apply**. You can undo either edit.
+to see how the caption wraps against your footage. **Apply caption** saves the wording and position together
+for the whole cut. To remove it, tap **Clear caption**, then **Apply caption**. You can undo either edit.
 Canceling or keeping the same wording and position preserves the previous MP4. After a change, export again
 to share the updated reel. [See the caption editor on iPhone](../../docs/ios-live-caption-placement.jpg).
 
