@@ -2,10 +2,11 @@ import { frameToUs } from "@stackreel/core";
 import { darkColors, fontSize, MIN_HIT_TARGET, radius, space } from "@stackreel/ui";
 import { useMemo, useRef, useState } from "react";
 import { Modal, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
-import { ClipPreview, errorMessage } from "./ClipPreview";
+import { errorMessage } from "./ClipPreview";
 import { Action, Screen, textStyles } from "./Screen";
 import { SingleClipFilmstrip } from "./SingleClipFilmstrip";
 import { trimTimeLabel } from "./TemplateTrim";
+import { TrimPreview } from "./TrimPreview";
 import { canvas, getClipFrameRange } from "./clip-source";
 import type { ClipFrameRange } from "./clip-source";
 import { createSingleClipSource } from "./single-clip-draft";
@@ -34,10 +35,15 @@ export function SingleClipTrim({
   const [drag, setDrag] = useState<{ boundary: Boundary; frame: number } | null>(null);
   const sliding = useRef(false);
   const [previewEnd, setPreviewEnd] = useState(false);
+  const [playbackRevision, setPlaybackRevision] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const { fontScale } = useWindowDimensions();
   const shown = drag ? { ...selection, [drag.boundary]: drag.frame } : selection;
   const previewSource = useMemo(() => createSingleClipSource({ ...clip, selection }), [clip, selection]);
+  const monitorSource = useMemo(
+    () => (bounds.endFrame - bounds.startFrame > 1 ? createSingleClipSource({ ...clip, selection: bounds }) : null),
+    [clip, bounds],
+  );
 
   function select(next: ClipFrameRange, boundary?: Boundary) {
     setPreviewEnd(boundary === "endFrame");
@@ -90,13 +96,15 @@ export function SingleClipTrim({
             {clip.name}
           </Text>
         </View>
-        <ClipPreview
-          key={previewSource}
+        <TrimPreview
           canvas={canvas}
           source={previewSource}
-          trimEndStillUs={previewEnd ? trimOutPreviewUs(selection, canvas.fps) : undefined}
-          suspended={drag !== null}
-          viewport={{ maxWidth: 152, props: { testID: "single-trim-preview" }, videoStyle: StyleSheet.absoluteFill }}
+          playbackRevision={playbackRevision}
+          monitorSource={monitorSource}
+          sourceStartFrame={bounds.startFrame}
+          drag={drag}
+          endStillUs={previewEnd ? trimOutPreviewUs(selection, canvas.fps) : undefined}
+          testID="single-trim-preview"
         />
         <View style={styles.editor}>
           <View style={styles.summary}>
@@ -125,7 +133,13 @@ export function SingleClipTrim({
               setDrag({ boundary, frame });
             }}
             onRelease={(boundary, frame) => {
-              if (frame !== null) setBoundary(boundary, frame);
+              if (frame !== null) {
+                if (frame === current.current[boundary]) {
+                  // Returning to the original cut should still park on the handle the editor released.
+                  setPreviewEnd(boundary === "endFrame");
+                  setPlaybackRevision((revision) => revision + 1);
+                } else setBoundary(boundary, frame);
+              }
               sliding.current = false;
               setDrag(null);
             }}
@@ -141,7 +155,14 @@ export function SingleClipTrim({
                 if (!sliding.current) setBoundary(boundary, current.current[boundary] + delta);
               }
               return (
-                <View key={boundary} style={[styles.endpoint, { flexBasis: 130 * Math.max(1, fontScale) }]}>
+                <View
+                  key={boundary}
+                  style={[
+                    styles.endpoint,
+                    { flexBasis: 130 * Math.max(1, fontScale) },
+                    drag?.boundary === boundary && styles.activeEndpoint,
+                  ]}
+                >
                   <View
                     accessible
                     testID={`single-trim-${id}-adjustable`}
@@ -236,6 +257,7 @@ const styles = StyleSheet.create({
     columnGap: space[1],
     paddingHorizontal: space[2],
   },
+  activeEndpoint: { borderColor: darkColors.accent },
   boundary: textStyles.muted,
   time: { ...textStyles.body, fontWeight: "600", fontVariant: ["tabular-nums"] },
   stepper: { flexDirection: "row", gap: StyleSheet.hairlineWidth, backgroundColor: darkColors.border },
