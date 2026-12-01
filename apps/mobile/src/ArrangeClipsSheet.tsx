@@ -189,7 +189,6 @@ export function ArrangeClipsSheet({
             testID="arrange-list"
             contentContainerStyle={styles.list}
             scrollEnabled={!dragging}
-            canCancelContentTouches={false}
             removeClippedSubviews={false}
             bounces={false}
             scrollEventThrottle={16}
