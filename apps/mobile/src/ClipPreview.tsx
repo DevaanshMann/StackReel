@@ -66,6 +66,7 @@ export function ClipPreview({
   shotTimeline,
   singleWorkspace = false,
   trimEndStillUs,
+  initialPositionUs,
   roughCut,
   safeZoneGuide,
   fullScreen,
@@ -84,15 +85,18 @@ export function ClipPreview({
       }
     | undefined;
   singleWorkspace?: boolean;
+  /** Cue the paused preview relative to this source and play from that position. */
+  initialPositionUs?: number;
   /** Show the last retained frame after an Out edit, then play the cut from its beginning. */
   trimEndStillUs?: number | undefined;
   roughCut?: { gaps: readonly RoughCutGap[]; ready: number; total: number; durationUs: number } | undefined;
-  viewport?: { maxWidth: number; props: ViewProps; videoStyle: ViewStyle };
+  viewport?: { maxWidth: number; props: ViewProps; videoStyle: ViewStyle; overlay?: ReactNode };
   safeZoneGuide?: SafeZoneGuide | null;
   fullScreen?: { active: boolean; disabled: boolean; onChange: (expanded: boolean) => void };
 }) {
   const preview = useRef<StackReelPreviewViewRef>(null);
-  const cueBeforeReady = useRef<number | null>(trimEndStillUs === undefined ? null : trimEndStillUs / US_PER_SECOND);
+  const initialCueUs = trimEndStillUs ?? initialPositionUs;
+  const cueBeforeReady = useRef<number | null>(initialCueUs === undefined ? null : initialCueUs / US_PER_SECOND);
   const replayFromStart = useRef(trimEndStillUs !== undefined);
   const [duration, setDuration] = useState(0);
   const [position, setPosition] = useState(0);
@@ -436,6 +440,7 @@ export function ClipPreview({
               setError(errorMessage("Couldn’t load the preview.", nativeEvent.message));
             }}
           />
+          {viewport?.overlay}
           {showSafeZones && safeZoneGuide && <SafeZoneOverlay canvas={canvas} guide={safeZoneGuide} />}
           {duration === 0 && !error && <Text style={textStyles.muted}>Preparing preview…</Text>}
         </View>
