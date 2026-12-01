@@ -21,7 +21,8 @@ import {
   snapshotName,
   readableSize,
 } from "./draft-files";
-import { readSingleClipCaption } from "./single-clip-caption";
+import { readCaptionPosition, readSingleClipCaption } from "./single-clip-caption";
+import type { CaptionPosition } from "./single-clip-caption";
 import type { PickedVideo } from "./video-picker";
 import { getVolumeGainDb } from "./volume";
 
@@ -35,6 +36,7 @@ export type SingleClip = {
   reframe?: ClipReframe | undefined;
   volumePercent: number;
   caption?: string | undefined;
+  captionPosition?: CaptionPosition | undefined;
   exportResolution: SingleClipResolution;
   source: string;
 };
@@ -49,7 +51,7 @@ export class MissingSingleClipVideoError extends Error {
 
 type SingleClipEdits = Pick<
   SingleClip,
-  "selection" | "fit" | "reframe" | "volumePercent" | "caption" | "exportResolution"
+  "selection" | "fit" | "reframe" | "volumePercent" | "caption" | "captionPosition" | "exportResolution"
 >;
 type Manifest = SingleClipEdits & Pick<SingleClip, "name" | "media"> & { version: 1; file: string; bytes: number };
 type ReadableManifest = Omit<Manifest, "fit" | "volumePercent" | "exportResolution"> & {
@@ -76,6 +78,7 @@ export function createSingleClipSource(
     reframe,
     volumePercent,
     caption,
+    captionPosition,
   }: Omit<SingleClip, "draftId" | "source" | "name" | "exportResolution">,
   resolution: SingleClipResolution = 720,
 ) {
@@ -88,6 +91,7 @@ export function createSingleClipSource(
     getVolumeGainDb(volumePercent),
     caption,
     resolution,
+    captionPosition,
   );
 }
 
@@ -170,6 +174,7 @@ function clipFromManifest(directory: Directory, draftId: string, saved: Readable
   const file = new File(directory, saved.file);
   const { name, media, selection, fit = "contain", volumePercent = 100, exportResolution = 720 } = saved;
   const caption = readSingleClipCaption(saved.caption);
+  const position = readCaptionPosition(saved.captionPosition);
   const reframe = saved.reframe === undefined ? undefined : normalizeClipReframe(media, canvas, saved.reframe);
   const edits = {
     name,
@@ -178,6 +183,7 @@ function clipFromManifest(directory: Directory, draftId: string, saved: Readable
     fit,
     ...(reframe && { reframe }),
     ...(caption && { caption }),
+    ...(caption && position !== "bottom" && { captionPosition: position }),
     volumePercent,
     exportResolution,
     uri: file.uri,
@@ -453,8 +459,14 @@ export function setSingleClipVolume(clip: SingleClip, volumePercent: number): Si
   return saveSingleClipEdits(clip, { volumePercent }, "volume");
 }
 
-export function setSingleClipCaption(clip: SingleClip, value: string): SingleClip {
-  return saveSingleClipEdits(clip, { caption: readSingleClipCaption(value) }, "caption");
+export function setSingleClipCaption(clip: SingleClip, value: string, position = clip.captionPosition): SingleClip {
+  const caption = readSingleClipCaption(value);
+  const placement = readCaptionPosition(position);
+  return saveSingleClipEdits(
+    clip,
+    { caption, captionPosition: caption && placement !== "bottom" ? placement : undefined },
+    "caption",
+  );
 }
 
 export function setSingleClipExportResolution(clip: SingleClip, exportResolution: SingleClipResolution): SingleClip {
@@ -480,7 +492,7 @@ function saveSingleClipEdits(clip: SingleClip, changes: Partial<SingleClipEdits>
   )
     throw new Error("The saved draft changed. Reopen it before editing.");
   const updated = { ...current.clip, ...changes };
-  const { selection, fit, reframe, volumePercent, caption, exportResolution } = updated;
+  const { selection, fit, reframe, volumePercent, caption, captionPosition, exportResolution } = updated;
   const source = createSingleClipSource(updated);
   if (
     source === clip.source &&
@@ -497,9 +509,10 @@ function saveSingleClipEdits(clip: SingleClip, changes: Partial<SingleClipEdits>
     exportResolution,
     ...(reframe && { reframe }),
     ...(caption && { caption }),
+    ...(captionPosition && { captionPosition }),
   };
-  const { reframe: _oldReframe, caption: _oldCaption, ...previous } = current.clip;
-  const { reframe: _savedReframe, caption: _savedCaption, ...saved } = current.saved;
+  const { reframe: _oldReframe, caption: _oldCaption, captionPosition: _oldPosition, ...previous } = current.clip;
+  const { reframe: _savedReframe, caption: _savedCaption, captionPosition: _savedPosition, ...saved } = current.saved;
   publishEdit(directory, current, { ...saved, ...edits }, label);
   return { ...previous, ...edits, source };
 }

@@ -59,7 +59,17 @@ function PausedFrame({ source, cueUs }: { source: string; cueUs: number }) {
   );
 }
 
-export function TemplateTextPreview({ canvas, source, cueUs }: { canvas: Size; source: string | null; cueUs: number }) {
+export function ReelTextPreview({
+  canvas,
+  source,
+  cueUs,
+  testID,
+}: {
+  canvas: Size;
+  source: string | null;
+  cueUs: number;
+  testID: string;
+}) {
   const { width, height } = useWindowDimensions();
   const [keyboard, setKeyboard] = useState(() => Keyboard.metrics());
   useEffect(() => {
@@ -84,7 +94,7 @@ export function TemplateTextPreview({ canvas, source, cueUs }: { canvas: Size; s
       ? Math.min(height * 0.36, keyboard.screenY * 0.3)
       : height * 0.36;
   return (
-    <View testID="template-text-preview" style={styles.stage}>
+    <View testID={testID} style={styles.stage}>
       <PreviewFrame canvas={canvas} maxWidth={Math.min(225, (frameHeight * canvas.width) / canvas.height)}>
         <PausedFrame key={source} source={source} cueUs={cueUs} />
       </PreviewFrame>

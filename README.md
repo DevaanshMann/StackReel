@@ -488,6 +488,7 @@ _Runs in parallel with Phase 3._
    - [x] iOS template preview safe-zone toggle for TikTok, Reels, and Shorts
    - [ ] Android template preview safe-zone toggle
    - [x] Preview unsaved iOS template captions and labels on their reel frames from the storyboard toolbar
+   - [x] Write and position a single-clip caption on the paused iOS reel before applying it
    - [ ] Edit text: tap text on the preview to edit it inline. Pick a style preset, color, and font.
    - [x] Import background music from Files on iOS, choose where the song starts, and adjust its volume
    - [x] Add the bundled CC0 instrumental **Daybreak** to an iOS template and export it offline
