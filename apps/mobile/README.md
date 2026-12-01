@@ -71,7 +71,8 @@ removes the whole import.
 [See how to replace a short B-roll clip on iPhone](../../docs/ios-ordered-import-recovery.png).
 
 When at least two shots have footage, tap **Arrange clips** in the bottom toolbar. Find a clip by its thumbnail
-or filename, then drag its handle to the shot where you want it. The other clips shift in order. Shot labels and
+or filename, then drag its handle to the shot where you want it. You can also use the up and down arrows to move
+one filled position at a time. The other clips shift in order. Shot labels and
 captions keep their places, including the ranks in **Top 5 Countdown**. Empty shots and shots with missing media
 also keep their places. Tap **Apply** to review the new order at the same playhead position. **Cancel** discards
 the arrangement. Each clip keeps its framing, volume, and as much of its original trim as the destination allows.

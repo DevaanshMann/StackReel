@@ -174,7 +174,7 @@ export function ArrangeClipsSheet({
   }
 
   return (
-    <Modal animationType="slide" presentationStyle="pageSheet" onRequestClose={onCancel}>
+    <Modal animationType="slide" presentationStyle="fullScreen" onRequestClose={onCancel}>
       <ScreenShell>
         <View
           style={styles.sheet}
@@ -239,7 +239,7 @@ export function ArrangeClipsSheet({
                   }}
                 >
                   <Text accessibilityRole="header" style={[styles.destination, target && styles.highlight]}>
-                    <Text style={styles.number}>{destination.number} </Text>
+                    <Text style={styles.number}>Shot {destination.number} · </Text>
                     {destination.slot.label}
                   </Text>
                   {target && (
