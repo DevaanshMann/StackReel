@@ -4,6 +4,7 @@ import { StackReelPreviewView } from "@stackreel/engine";
 import type { StackReelPreviewViewRef } from "@stackreel/engine";
 import { darkColors, fontSize, space } from "@stackreel/ui";
 import { useLayoutEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { ClipPreview, errorMessage, PreviewFrame } from "./ClipPreview";
 import { textStyles } from "./Screen";
@@ -11,7 +12,19 @@ import type { ClipFrameRange } from "./clip-source";
 import { createPreviewSeeker } from "./preview-seek";
 import { trimBoundaryPreviewUs, trimTimecode } from "./trim-filmstrip";
 
-function SourceMonitor({ source, timeUs }: { source: string; timeUs: number | null }) {
+function SourceMonitor({
+  source,
+  timeUs,
+  canvas,
+  maxWidth,
+  children,
+}: {
+  source: string;
+  timeUs: number | null;
+  canvas: Size;
+  maxWidth: number;
+  children: ReactNode;
+}) {
   const player = useRef<StackReelPreviewViewRef>(null);
   const [ready, setReady] = useState<{ durationSeconds: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -35,28 +48,37 @@ function SourceMonitor({ source, timeUs }: { source: string; timeUs: number | nu
 
   return (
     <>
-      <StackReelPreviewView
-        ref={player}
-        source={source}
-        playing={false}
-        style={StyleSheet.absoluteFill}
-        onReady={({ nativeEvent }) => {
-          setError(null);
-          setReady(nativeEvent);
-        }}
-        onError={({ nativeEvent }) => {
-          seeker.cancel();
-          setReady(null);
-          setError(errorMessage("Couldn’t load the trim preview.", nativeEvent.message));
-        }}
-      />
-      {error ? (
-        <Text accessibilityRole="alert" style={textStyles.error}>
-          {error}
-        </Text>
-      ) : !ready ? (
-        <Text style={textStyles.muted}>Preparing preview…</Text>
-      ) : null}
+      {/* Keep the native player attached while revealing it over the previously prepared cut. */}
+      <View collapsable={false} style={(!ready || !!error) && styles.hidden}>
+        <PreviewFrame canvas={canvas} maxWidth={maxWidth}>
+          <StackReelPreviewView
+            ref={player}
+            source={source}
+            playing={false}
+            style={StyleSheet.absoluteFill}
+            onReady={({ nativeEvent }) => {
+              setError(null);
+              setReady(nativeEvent);
+            }}
+            onError={({ nativeEvent }) => {
+              seeker.cancel();
+              setReady(null);
+              setError(errorMessage("Couldn’t load the trim preview.", nativeEvent.message));
+            }}
+          />
+        </PreviewFrame>
+      </View>
+      <View style={styles.readout}>
+        {error ? (
+          <Text accessibilityRole="alert" style={textStyles.error}>
+            {error}
+          </Text>
+        ) : !ready ? (
+          <Text style={textStyles.muted}>Loading source frame…</Text>
+        ) : (
+          children
+        )}
+      </View>
     </>
   );
 }
@@ -89,6 +111,7 @@ export function TrimPreview({
   return (
     <View>
       <View
+        collapsable={false}
         accessibilityElementsHidden={monitoring}
         importantForAccessibility={monitoring ? "no-hide-descendants" : "auto"}
       >
@@ -104,20 +127,26 @@ export function TrimPreview({
       {/* Keep the paused full-source player ready across gestures and cut changes. Both frames share the same bounds. */}
       {monitorSource !== null && (
         <View
+          collapsable={false}
           pointerEvents="none"
           accessibilityElementsHidden={!monitoring}
           importantForAccessibility={monitoring ? "auto" : "no-hide-descendants"}
           style={[styles.monitor, !monitoring && styles.hidden]}
         >
-          <PreviewFrame canvas={canvas} maxWidth={maxWidth}>
-            <SourceMonitor key={monitorSource} source={monitorSource} timeUs={monitorTimeUs} />
-          </PreviewFrame>
-          {drag && (
-            <View style={styles.readout}>
-              <Text style={styles.label}>{isOut ? "Last frame" : "First frame"}</Text>
-              <Text style={styles.timecode}>{trimTimecode(drag.frame - (isOut ? 1 : 0), canvas.fps)}</Text>
-            </View>
-          )}
+          <SourceMonitor
+            key={monitorSource}
+            source={monitorSource}
+            timeUs={monitorTimeUs}
+            canvas={canvas}
+            maxWidth={maxWidth}
+          >
+            {drag && (
+              <>
+                <Text style={styles.label}>{isOut ? "Last frame" : "First frame"}</Text>
+                <Text style={styles.timecode}>{trimTimecode(drag.frame - (isOut ? 1 : 0), canvas.fps)}</Text>
+              </>
+            )}
+          </SourceMonitor>
         </View>
       )}
     </View>
@@ -125,8 +154,9 @@ export function TrimPreview({
 }
 
 const styles = StyleSheet.create({
-  monitor: { ...StyleSheet.absoluteFill, backgroundColor: darkColors.bg },
+  monitor: { ...StyleSheet.absoluteFill },
   readout: {
+    backgroundColor: darkColors.bg,
     flex: 1,
     flexDirection: "row",
     flexWrap: "wrap",

@@ -113,11 +113,11 @@ clips. After applying a change, the preview opens on the selected layer’s fram
 
 Each filled slot shows its current start and end times within the source video. Tap **Trim** to see frames from the
 source in order. Drag the highlighted window and watch the first frame change in the preview above it.
-Tap a scene outside the window to center the selection there. Use **−1f** or **+1f** to move the cut by one frame, then play the selection to check the cut
-and its audio. The window covers the source footage used by the slot. If the whole clip fits inside the slot,
+Tap a scene outside the window to center the selection there. Use **−1f** or **+1f** to move the cut by one frame,
+then play the selection to check the cut and its audio. The window covers the source footage used by the slot. If the whole clip fits inside the slot,
 the window covers the whole clip. You can trim as soon as a slot has a video.
 Tap **Apply trim** to save the window, or **Cancel** to keep the current selection. If you change the window, export
-the template again before sharing. [See the trim filmstrip on iPhone](../../docs/ios-template-trim-filmstrip.png).
+the template again before sharing. [See live trim in both iOS editors](../../docs/ios-live-trim.jpg).
 
 Tap **Reframe** on any filled slot to see its selected segment in the template’s vertical canvas. Drag the video or
 pinch to zoom up to 3×. The **Zoom**, **Horizontal position**, and **Vertical position** sliders make the same adjustments.
@@ -135,10 +135,10 @@ volume, or add a caption. The same tools are available when you reopen the draft
 [See the single-clip workspace on iPhone](../../docs/ios-single-clip-workspace.jpg).
 
 Tap **Trim** and drag **In** to see the first frame you’ll keep, or **Out** to see the last. The picture follows
-your finger. Use **−1f** or **+1f** to move either boundary by one frame. Press **Play** to review the cut from
+your finger, with the source timecode below it. Use **−1f** or **+1f** to move either boundary by one frame. Press **Play** to review the cut from
 **In**. **Apply trim** saves it for preview and export.
 Reopen **Trim** to extend either end, or tap **Reset trim** to select the full video.
-[See the single-clip filmstrip on iPhone](../../docs/ios-single-clip-filmstrip.jpg).
+[See the first and last frame monitors on iPhone](../../docs/ios-live-trim.jpg).
 
 Open **Export** at the top of the editor. Choose **720p** (720 × 1280) or **1080p** (1080 × 1920), then tap **Export MP4**.
 Both sizes use the same framing, caption, and sound at 30 fps. Drafts start at 720p and remember your choice
