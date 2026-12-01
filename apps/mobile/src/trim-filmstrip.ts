@@ -68,8 +68,12 @@ export function draggedTrimFrame(
     : Math.max(selection.startFrame + 1, Math.min(bounds.endFrame, frame));
 }
 
-/** Seek inside the last frame so rounding its boundary to microseconds can't show the frame before it. */
+/** Target the middle of the retained frame in a preview whose first frame is originFrame. */
+export function trimBoundaryPreviewUs(originFrame: number, boundary: keyof ClipFrameRange, frame: number, fps: number) {
+  const target = frame - originFrame - (boundary === "endFrame" ? 1 : 0);
+  return Math.floor((frameToUs(target, fps) + frameToUs(target + 1, fps)) / 2);
+}
+
 export function trimOutPreviewUs(selection: ClipFrameRange, fps: number) {
-  const frames = selection.endFrame - selection.startFrame;
-  return Math.floor((frameToUs(frames - 1, fps) + frameToUs(frames, fps)) / 2);
+  return trimBoundaryPreviewUs(selection.startFrame, "endFrame", selection.endFrame, fps);
 }

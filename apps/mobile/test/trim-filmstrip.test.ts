@@ -6,6 +6,7 @@ import {
   filmstripSamples,
   filmstripStartFrame,
   filmstripWindow,
+  trimBoundaryPreviewUs,
   trimHandleAt,
   trimOutPreviewUs,
 } from "../src/trim-filmstrip";
@@ -121,4 +122,11 @@ describe("single-clip filmstrip handles", () => {
 it("cues inside the last retained preview frame, relative to In even for a one-frame cut", () => {
   expect(trimOutPreviewUs({ startFrame: 79, endFrame: 81 }, 30)).toBe(50_000);
   expect(trimOutPreviewUs({ startFrame: 79, endFrame: 80 }, 30)).toBe(16_666);
+});
+
+it("shows the retained side of each handle in the full source monitor with a nonzero first frame", () => {
+  expect(trimBoundaryPreviewUs(300, "startFrame", 300, 30)).toBe(16_666);
+  expect(trimBoundaryPreviewUs(300, "endFrame", 301, 30)).toBe(16_666);
+  expect(trimBoundaryPreviewUs(300, "startFrame", 330, 30)).toBe(1_016_666);
+  expect(trimBoundaryPreviewUs(300, "endFrame", 330, 30)).toBe(983_333);
 });
