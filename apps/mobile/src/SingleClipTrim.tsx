@@ -11,7 +11,7 @@ import { canvas, getClipFrameRange } from "./clip-source";
 import type { ClipFrameRange } from "./clip-source";
 import { createSingleClipSource } from "./single-clip-draft";
 import type { SingleClip } from "./single-clip-draft";
-import { trimBoundaryPreviewUs, trimOutPreviewUs } from "./trim-filmstrip";
+import { trimOutPreviewUs } from "./trim-filmstrip";
 
 const boundaries = ["startFrame", "endFrame"] as const;
 type Boundary = (typeof boundaries)[number];
@@ -101,7 +101,8 @@ export function SingleClipTrim({
           source={previewSource}
           playbackRevision={playbackRevision}
           monitorSource={monitorSource}
-          monitorTimeUs={drag ? trimBoundaryPreviewUs(bounds.startFrame, drag.boundary, drag.frame, canvas.fps) : null}
+          sourceStartFrame={bounds.startFrame}
+          drag={drag}
           endStillUs={previewEnd ? trimOutPreviewUs(selection, canvas.fps) : undefined}
           testID="single-trim-preview"
         />

@@ -74,6 +74,14 @@ export function trimBoundaryPreviewUs(originFrame: number, boundary: keyof ClipF
   return Math.floor((frameToUs(target, fps) + frameToUs(target + 1, fps)) / 2);
 }
 
+/** Display the source frame at the editor's integer frame rate as hours, minutes, seconds and frames. */
+export function trimTimecode(frame: number, fps: number) {
+  const seconds = Math.floor(frame / fps);
+  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60, frame % fps]
+    .map((part) => String(part).padStart(2, "0"))
+    .join(":");
+}
+
 export function trimOutPreviewUs(selection: ClipFrameRange, fps: number) {
   return trimBoundaryPreviewUs(selection.startFrame, "endFrame", selection.endFrame, fps);
 }

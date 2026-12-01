@@ -9,6 +9,7 @@ import {
   trimBoundaryPreviewUs,
   trimHandleAt,
   trimOutPreviewUs,
+  trimTimecode,
 } from "../src/trim-filmstrip";
 
 const bounds = { firstFrame: 12, sourceEndFrame: 112, durationFrames: 20 };
@@ -129,4 +130,11 @@ it("shows the retained side of each handle in the full source monitor with a non
   expect(trimBoundaryPreviewUs(300, "endFrame", 301, 30)).toBe(16_666);
   expect(trimBoundaryPreviewUs(300, "startFrame", 330, 30)).toBe(1_016_666);
   expect(trimBoundaryPreviewUs(300, "endFrame", 330, 30)).toBe(983_333);
+});
+
+it("formats source frame timecode across second, minute and hour boundaries", () => {
+  expect(trimTimecode(29, 30)).toBe("00:00:00:29");
+  expect(trimTimecode(30, 30)).toBe("00:00:01:00");
+  expect(trimTimecode(3600 * 30 - 1, 30)).toBe("00:59:59:29");
+  expect(trimTimecode(3600 * 30, 30)).toBe("01:00:00:00");
 });

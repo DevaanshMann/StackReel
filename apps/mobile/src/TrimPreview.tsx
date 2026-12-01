@@ -2,11 +2,14 @@ import { US_PER_SECOND } from "@stackreel/core";
 import type { Size } from "@stackreel/core";
 import { StackReelPreviewView } from "@stackreel/engine";
 import type { StackReelPreviewViewRef } from "@stackreel/engine";
+import { darkColors, fontSize, space } from "@stackreel/ui";
 import { useLayoutEffect, useRef, useState } from "react";
 import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { ClipPreview, errorMessage, PreviewFrame } from "./ClipPreview";
 import { textStyles } from "./Screen";
+import type { ClipFrameRange } from "./clip-source";
 import { createPreviewSeeker } from "./preview-seek";
+import { trimBoundaryPreviewUs, trimTimecode } from "./trim-filmstrip";
 
 function SourceMonitor({ source, timeUs }: { source: string; timeUs: number | null }) {
   const player = useRef<StackReelPreviewViewRef>(null);
@@ -63,32 +66,41 @@ export function TrimPreview({
   source,
   playbackRevision,
   monitorSource,
-  monitorTimeUs,
+  sourceStartFrame,
+  drag,
   endStillUs,
   testID,
 }: {
-  canvas: Size;
+  canvas: Size & { fps: number };
   source: string;
   /** Replay a deliberate release at the same boundary even when the cut source is unchanged. */
   playbackRevision: number;
   monitorSource: string | null;
-  monitorTimeUs: number | null;
+  sourceStartFrame: number;
+  drag: { boundary: keyof ClipFrameRange; frame: number } | null;
   endStillUs?: number | undefined;
   testID: string;
 }) {
   const { height } = useWindowDimensions();
   const maxWidth = Math.min(180, (height * 0.41 * canvas.width) / canvas.height);
-  const monitoring = monitorSource !== null && monitorTimeUs !== null;
+  const monitoring = monitorSource !== null && drag !== null;
+  const monitorTimeUs = drag ? trimBoundaryPreviewUs(sourceStartFrame, drag.boundary, drag.frame, canvas.fps) : null;
+  const isOut = drag?.boundary === "endFrame";
   return (
     <View>
-      <ClipPreview
-        key={`${playbackRevision}/${source}`}
-        canvas={canvas}
-        source={source}
-        suspended={monitoring}
-        trimEndStillUs={endStillUs}
-        viewport={{ maxWidth, props: { testID }, videoStyle: StyleSheet.absoluteFill }}
-      />
+      <View
+        accessibilityElementsHidden={monitoring}
+        importantForAccessibility={monitoring ? "no-hide-descendants" : "auto"}
+      >
+        <ClipPreview
+          key={`${playbackRevision}/${source}`}
+          canvas={canvas}
+          source={source}
+          suspended={monitoring}
+          trimEndStillUs={endStillUs}
+          viewport={{ maxWidth, props: { testID }, videoStyle: StyleSheet.absoluteFill }}
+        />
+      </View>
       {/* Keep the paused full-source player ready across gestures and cut changes. Both frames share the same bounds. */}
       {monitorSource !== null && (
         <View
@@ -100,6 +112,12 @@ export function TrimPreview({
           <PreviewFrame canvas={canvas} maxWidth={maxWidth}>
             <SourceMonitor key={monitorSource} source={monitorSource} timeUs={monitorTimeUs} />
           </PreviewFrame>
+          {drag && (
+            <View style={styles.readout}>
+              <Text style={styles.label}>{isOut ? "Last frame" : "First frame"}</Text>
+              <Text style={styles.timecode}>{trimTimecode(drag.frame - (isOut ? 1 : 0), canvas.fps)}</Text>
+            </View>
+          )}
         </View>
       )}
     </View>
@@ -107,6 +125,17 @@ export function TrimPreview({
 }
 
 const styles = StyleSheet.create({
-  monitor: { position: "absolute", top: 0, left: 0, right: 0 },
+  monitor: { ...StyleSheet.absoluteFill, backgroundColor: darkColors.bg },
+  readout: {
+    flex: 1,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignContent: "center",
+    alignItems: "center",
+    justifyContent: "space-between",
+    columnGap: space[2],
+  },
+  label: { color: darkColors.textMuted, fontSize: fontSize.sm, fontWeight: "600" },
+  timecode: { color: darkColors.text, fontSize: fontSize.lg, fontWeight: "600", fontVariant: ["tabular-nums"] },
   hidden: { opacity: 0 },
 });

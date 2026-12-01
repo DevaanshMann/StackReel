@@ -10,7 +10,6 @@ import { TrimPreview } from "./TrimPreview";
 import { canvas, createClipSource, createTrimmedClipSource } from "./clip-source";
 import { getTemplateTrimWindow } from "./template-editor";
 import type { TemplateClip, TemplateVideoSlot } from "./template-editor";
-import { trimBoundaryPreviewUs } from "./trim-filmstrip";
 
 export function trimTimeLabel(microseconds: number) {
   return `${(microseconds / US_PER_SECOND).toFixed(2)} s`;
@@ -68,8 +67,6 @@ export function TemplateTrim({
     () => (canAdjust ? createClipSource(clip.uri, media, canvas, "contain", previewGainDb) : null),
     [canAdjust, clip.uri, media, previewGainDb],
   );
-  const monitorTimeUs =
-    dragFrame === null ? null : trimBoundaryPreviewUs(window.firstFrame, "startFrame", dragFrame, canvas.fps);
 
   function frameForOffset(offset: number) {
     return window.firstFrame + Math.min(lastOffset, Math.max(0, Math.round(offset)));
@@ -123,7 +120,8 @@ export function TemplateTrim({
           source={previewSource}
           playbackRevision={playbackRevision}
           monitorSource={monitorSource}
-          monitorTimeUs={monitorTimeUs}
+          sourceStartFrame={window.firstFrame}
+          drag={dragFrame === null ? null : { boundary: "startFrame", frame: dragFrame }}
           testID={`trim-preview-${slot.id}`}
         />
         <View style={styles.adjustment}>
