@@ -1520,10 +1520,7 @@ export default function App() {
                 }}
                 onVolume={() => begin({ kind: "single-volume", clip })}
                 onCaption={() => {
-                  const cueUs = Math.min(
-                    reelPreviewRef.current?.positionUs() ?? 0,
-                    trimOutPreviewUs(clip.selection, singleClipCanvas.fps),
-                  );
+                  const cueUs = reelPreviewRef.current?.positionUs() ?? 0;
                   if (begin({ kind: "single-caption", clip, cueUs })) reelPreviewRef.current?.pause();
                 }}
               />
@@ -1743,7 +1740,7 @@ export default function App() {
       {activity?.kind === "single-caption" && (
         <SingleClipCaptionEditor
           clip={activity.clip}
-          cueUs={activity.cueUs}
+          cueUs={Math.min(activity.cueUs, trimOutPreviewUs(activity.clip.selection, singleClipCanvas.fps))}
           onApply={(value, position) => {
             if (!isCurrentOperation(activity)) return;
             publishSingleEdit(setSingleClipCaption(activity.clip, value, position));
