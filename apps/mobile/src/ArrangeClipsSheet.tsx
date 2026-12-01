@@ -12,6 +12,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import type { GestureResponderEvent } from "react-native";
 import { errorMessage } from "./ClipPreview";
 import { Action, ScreenShell, textStyles } from "./Screen";
 import { ShotThumbnail } from "./ShotStoryboard";
@@ -19,11 +20,13 @@ import type { StoryboardShot } from "./template-storyboard";
 
 type Drag = {
   id: string;
+  identifier: GestureResponderEvent["nativeEvent"]["identifier"];
   startY: number;
   pointerY: number;
+  fingerInViewport: number;
   startOffset: number;
-  center: number;
   destination: number;
+  moved: boolean;
 };
 
 export function ArrangeClipsSheet({
@@ -44,7 +47,9 @@ export function ArrangeClipsSheet({
   const [dropIndex, setDropIndex] = useState<number>();
   const drag = useRef<Drag | null>(null);
   const translation = useRef(new Animated.Value(0)).current;
-  const centers = useRef(new Map<string, number>());
+  const rows = useRef(new Map<string, { y: number; height: number }>());
+  const handles = useRef(new Map<string, ComponentRef<typeof View>>());
+  const reveal = useRef<string | undefined>(undefined);
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const offset = useRef(0);
   const viewportHeight = useRef(0);
@@ -52,15 +57,22 @@ export function ArrangeClipsSheet({
   const autoScroll = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
   const { fontScale } = useWindowDimensions();
 
-  useEffect(() => () => clearInterval(autoScroll.current), []);
+  useEffect(
+    () => () => {
+      drag.current = null;
+      clearInterval(autoScroll.current);
+    },
+    [],
+  );
 
   function move(id: string, to: number) {
     const from = order.indexOf(id);
     const dest = ready[to];
-    if (from < 0 || from === to || !dest) return;
+    if (drag.current || from < 0 || from === to || !dest) return;
     const next = [...order];
     next.splice(from, 1);
     next.splice(to, 0, id);
+    reveal.current = id;
     setOrder(next);
     setError(undefined);
     const name = ready.find((shot) => shot.slot.id === id)?.clip?.name ?? "Clip";
@@ -70,15 +82,15 @@ export function ArrangeClipsSheet({
   }
 
   function updateDrag(session: Drag) {
-    const distance = session.pointerY - session.startY + offset.current - session.startOffset;
-    translation.setValue(distance);
-    const pointer = session.center + distance;
+    const delta = session.pointerY - session.startY;
+    translation.setValue(delta + offset.current - session.startOffset);
+    const pointer = session.fingerInViewport + delta + offset.current;
     let nearest = session.destination;
     let nearestDistance = Infinity;
     for (const [index, id] of order.entries()) {
-      const center = centers.current.get(id);
-      if (center === undefined) continue;
-      const gap = Math.abs(pointer - center);
+      const row = rows.current.get(id);
+      if (!row) continue;
+      const gap = Math.max(0, row.y - pointer, pointer - (row.y + row.height));
       if (gap < nearestDistance) {
         nearestDistance = gap;
         nearest = index;
@@ -90,17 +102,30 @@ export function ArrangeClipsSheet({
     }
   }
 
-  function startDrag(id: string, index: number, pageY: number) {
-    const center = centers.current.get(id);
-    if (center === undefined || drag.current) return;
-    const session = { id, startY: pageY, pointerY: pageY, startOffset: offset.current, center, destination: index };
+  function startDrag(id: string, index: number, { nativeEvent }: GestureResponderEvent) {
+    if (nativeEvent.touches.length !== 1 || drag.current) return;
+    const handle = handles.current.get(id)?.getBoundingClientRect();
+    const viewport = scroll.current?.getNativeScrollRef()?.getBoundingClientRect();
+    if (!handle || !viewport || viewport.height <= 0) return;
+    // Both rectangles belong to the modal. Only deltas use pageY, so a page sheet's screen inset cancels out.
+    const session: Drag = {
+      id,
+      identifier: nativeEvent.identifier,
+      startY: nativeEvent.pageY,
+      pointerY: nativeEvent.pageY,
+      fingerInViewport: handle.top - viewport.top + nativeEvent.locationY,
+      startOffset: offset.current,
+      destination: index,
+      moved: false,
+    };
     drag.current = session;
     setDragging(id);
     setDropIndex(index);
     translation.setValue(0);
     // A held handle keeps scrolling at the edge, even when the finger stops moving.
     autoScroll.current = setInterval(() => {
-      const finger = center - session.startOffset + session.pointerY - session.startY;
+      if (drag.current !== session || !session.moved) return;
+      const finger = session.fingerInViewport + session.pointerY - session.startY;
       const edge = Math.min(48, viewportHeight.current / 4);
       const pastEdge = finger < edge ? finger - edge : Math.max(0, finger - (viewportHeight.current - edge));
       if (!pastEdge) return;
@@ -114,11 +139,17 @@ export function ArrangeClipsSheet({
     }, 32);
   }
 
-  function trackDrag(pageY: number) {
+  function trackDrag({ nativeEvent }: GestureResponderEvent, released: boolean) {
     const session = drag.current;
     if (!session) return;
-    session.pointerY = pageY;
-    updateDrag(session);
+    if (nativeEvent.identifier !== session.identifier || nativeEvent.touches.length > 1) {
+      finishDrag(false);
+      return;
+    }
+    session.pointerY = nativeEvent.pageY;
+    if (Math.abs(session.pointerY - session.startY) >= 3) session.moved = true;
+    if (session.moved) updateDrag(session);
+    if (released) finishDrag(session.moved);
   }
 
   function finishDrag(apply: boolean) {
@@ -145,12 +176,20 @@ export function ArrangeClipsSheet({
   return (
     <Modal animationType="slide" presentationStyle="pageSheet" onRequestClose={onCancel}>
       <ScreenShell>
-        <View style={styles.sheet} onAccessibilityEscape={onCancel} accessibilityViewIsModal>
+        <View
+          style={styles.sheet}
+          onAccessibilityEscape={onCancel}
+          accessibilityViewIsModal
+          onTouchStart={({ nativeEvent }) => {
+            if (drag.current && nativeEvent.touches.length > 1) finishDrag(false);
+          }}
+        >
           <ScrollView
             ref={scroll}
             testID="arrange-list"
             contentContainerStyle={styles.list}
             scrollEnabled={!dragging}
+            canCancelContentTouches={false}
             removeClippedSubviews={false}
             bounces={false}
             scrollEventThrottle={16}
@@ -190,7 +229,14 @@ export function ArrangeClipsSheet({
                   key={id}
                   testID={`arrange-shot-${destination.slot.id}`}
                   style={[styles.shot, lifted && styles.front]}
-                  onLayout={({ nativeEvent: { layout } }) => centers.current.set(id, layout.y + layout.height / 2)}
+                  onLayout={({ nativeEvent: { layout } }) => {
+                    rows.current.set(id, layout);
+                    if (reveal.current !== id) return;
+                    reveal.current = undefined;
+                    const bottom = layout.y + layout.height - viewportHeight.current;
+                    const y = Math.min(layout.y, Math.max(bottom, offset.current));
+                    if (y !== offset.current) scroll.current?.scrollTo({ y, animated: false });
+                  }}
                 >
                   <Text accessibilityRole="header" style={[styles.destination, target && styles.highlight]}>
                     <Text style={styles.number}>{destination.number} </Text>
@@ -246,17 +292,30 @@ export function ArrangeClipsSheet({
                           </View>
                         </View>
                         <View
-                          testID={`arrange-handle-${id}`}
-                          accessible={false}
-                          style={styles.handle}
-                          onStartShouldSetResponder={() => true}
-                          onResponderGrant={(event) => startDrag(id, index, event.nativeEvent.pageY)}
-                          onResponderMove={(event) => trackDrag(event.nativeEvent.pageY)}
-                          onResponderRelease={(event) => {
-                            trackDrag(event.nativeEvent.pageY);
-                            finishDrag(true);
+                          ref={(node) => {
+                            if (node) handles.current.set(id, node);
+                            else handles.current.delete(id);
                           }}
-                          onResponderTerminationRequest={() => false}
+                          testID={`arrange-handle-${id}`}
+                          pointerEvents="box-only"
+                          accessible
+                          accessibilityRole="adjustable"
+                          accessibilityLabel={`Position of ${clip.name}`}
+                          accessibilityValue={{ text: `Shot ${destination.number}, ${destination.slot.label}` }}
+                          accessibilityActions={[
+                            { name: "increment", label: "Move later" },
+                            { name: "decrement", label: "Move earlier" },
+                          ]}
+                          onAccessibilityAction={({ nativeEvent: { actionName } }) => {
+                            if (actionName === "increment") move(id, index + 1);
+                            if (actionName === "decrement") move(id, index - 1);
+                          }}
+                          style={styles.handle}
+                          onStartShouldSetResponder={({ nativeEvent }) => nativeEvent.touches.length === 1}
+                          onResponderGrant={(event) => startDrag(id, index, event)}
+                          onResponderMove={(event) => trackDrag(event, false)}
+                          onResponderRelease={(event) => trackDrag(event, true)}
+                          onResponderTerminationRequest={() => !drag.current}
                           onResponderTerminate={() => finishDrag(false)}
                         >
                           <View style={styles.grip} />
@@ -266,7 +325,11 @@ export function ArrangeClipsSheet({
                       </>
                     ) : (
                       <Text style={[styles.status, source.status === "Missing" && styles.missing]}>
-                        {source.status === "Missing" ? "Video missing" : "Empty shot"}
+                        {source.status === "Missing"
+                          ? clip
+                            ? `Video missing · ${clip.name}`
+                            : "Video missing"
+                          : "Empty shot"}
                       </Text>
                     )}
                   </Animated.View>
