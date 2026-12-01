@@ -8,6 +8,7 @@ import { isAvailableAsync, shareAsync } from "expo-sharing";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComponentRef } from "react";
 import { AccessibilityInfo, Alert, Pressable, StyleSheet, Text, View } from "react-native";
+import { ArrangeClipsSheet } from "./ArrangeClipsSheet";
 import { ClipPreview, PreviewFrame, errorMessage, tryPreviewSource } from "./ClipPreview";
 import type { ClipPreviewRef } from "./ClipPreview";
 import { EditorNavigation } from "./EditorNavigation";
@@ -74,12 +75,12 @@ import {
   getTemplateGainDb,
   getTemplateTextFields,
   mobileTemplates,
+  reorderTemplateClips,
   setTemplateClipReframe,
   setTemplateClipTrim,
   setTemplateClipVolume,
   setTemplateMusicStart,
   setTemplateMusicVolume,
-  swapTemplateClips,
 } from "./template-editor";
 import type {
   MobileTemplate,
@@ -140,7 +141,6 @@ type SlotEdit = {
 } & ({ kind: "trim" | "volume" } | { kind: "reframe"; cueUs: number; previewCueUs: number });
 type SingleTrimEdit = { kind: "single-trim"; clip: SingleClip };
 type MusicEdit = { kind: "music-volume" | "music-start"; editor: TemplateEditor; music: TemplateMusic };
-type SlotSwap = { kind: "swap"; editor: TemplateEditor; draft: TemplateDraft };
 type TextEdit = { kind: "text"; editor: TemplateEditor; textOverrides: TemplateTextOverrides };
 type ExportJob = { kind: "export"; id: string; cancelling: boolean };
 type ExportSheetSession = { kind: "export-sheet" };
@@ -155,7 +155,7 @@ type Operation =
   | { kind: "single-volume"; clip: SingleClip }
   | { kind: "single-caption" | "single-reframe"; clip: SingleClip; cueUs: number }
   | MusicEdit
-  | SlotSwap
+  | { kind: "arrange"; cueUs: number }
   | TextEdit
   | { kind: HistoryDirection }
   | { kind: "duplicate"; templateId: string; draftId: string }
@@ -170,7 +170,7 @@ type Feedback = {
   kind: "error" | "status";
   message: string;
   slotId?: string;
-  scope?: "music" | "swap" | "history" | "framing" | "relink";
+  scope?: "music" | "history" | "framing" | "relink";
 };
 
 const homeTabs = [
@@ -281,6 +281,7 @@ export default function App() {
         : [],
     [editor, templateDraft.clips, templateDraft.missingSlots],
   );
+  const readySlots = shots.filter((shot) => shot.status === "Ready").map((shot) => shot.slot);
   const shotRanges = useMemo(() => (template ? getShotTimeRanges(template, shots) : []), [template, shots]);
   const selectedShot = getSelectedShot(shots, selectedSlotId);
   const effectiveSlotId = selectedShot?.slot.id;
@@ -308,7 +309,10 @@ export default function App() {
     );
   }, [template, readySource, templateDraft]);
   const editingAtPlayhead =
-    activity?.kind === "single-caption" || activity?.kind === "single-reframe" || activity?.kind === "reframe";
+    activity?.kind === "single-caption" ||
+    activity?.kind === "single-reframe" ||
+    activity?.kind === "reframe" ||
+    activity?.kind === "arrange";
   // Cancel and unchanged edits also return to the captured frame on the existing player.
   useLayoutEffect(() => {
     const cueUs = pendingEditCueUs.current;
@@ -742,28 +746,9 @@ export default function App() {
     finish(operation);
   }
 
-  function startSlotSwap(pair?: readonly [TemplateVideoSlot, TemplateVideoSlot]) {
-    if (editor.kind !== "template") return;
-    const operation: SlotSwap = { kind: "swap", editor, draft: templateDraft };
-    if (!begin(operation)) return;
-    if (pair) applySlotSwap(operation, ...pair);
-  }
-
-  function applySlotSwap(operation: SlotSwap, first: TemplateVideoSlot, second: TemplateVideoSlot) {
-    if (!isCurrentOperation(operation)) return;
-    const { editor, draft } = operation;
-    try {
-      const clips = swapTemplateClips(draft.clips, first, second);
-      commitDraftEdit(editor, { ...draft, clips }, "swap clips");
-    } catch (cause) {
-      setFeedback({ kind: "error", scope: "swap", message: errorMessage("Couldn’t swap the clips.", cause) });
-      return;
-    } finally {
-      finish(operation);
-    }
-    AccessibilityInfo.announceForAccessibilityWithOptions(`Swapped ${first.label} and ${second.label}.`, {
-      queue: true,
-    });
+  function openArranger() {
+    const cueUs = reelPreviewRef.current?.positionUs() ?? 0;
+    if (begin({ kind: "arrange", cueUs })) reelPreviewRef.current?.pause();
   }
 
   function applyTextEdit(operation: TextEdit, textOverrides: TemplateTextOverrides, cueUs: number) {
@@ -1290,7 +1275,6 @@ export default function App() {
     trimming || reframing || adjustingVolume
       ? getSlotPreviewTemplateGainDb(activity.editor.template, activity.slot.id)
       : undefined;
-  const swapping = activity?.kind === "swap";
   const editingText = activity?.kind === "text";
   const clip = singleDraft.clip;
   const exportOperation = exporting
@@ -1366,15 +1350,9 @@ export default function App() {
           importingSlotId={importing ? activity.slotId : undefined}
           importingFrom={importing && !activity.relink ? activity.source : undefined}
           recovery={importing ? activity.recovery : undefined}
-          swapError={feedback?.scope === "swap" ? feedback.message : undefined}
           onSelectOrdered={(slots) => selectTemplateVideos(slots, "Photos")}
           onSelect={(slot, source) => selectTemplateVideos([slot], source)}
           onClear={confirmClearVideo}
-          onChooseSwap={() => startSlotSwap()}
-          onSwap={(first, second) =>
-            swapping ? applySlotSwap(activity, first, second) : startSlotSwap([first, second])
-          }
-          onCancelSwap={swapping ? () => finish(activity) : undefined}
         />
       )}
       {singleDraft.recovery && (
@@ -1496,6 +1474,7 @@ export default function App() {
           <TemplateShotToolDock
             shot={selectedShot}
             recoverable={canRelinkShot}
+            onArrange={readySlots.length >= 2 ? openArranger : undefined}
             error={
               feedback?.kind === "error" && feedback.slotId === selectedShot.slot.id ? feedback.message : undefined
             }
@@ -1771,6 +1750,21 @@ export default function App() {
           onApply={(value, position) => {
             if (!isCurrentOperation(activity)) return;
             publishSingleEdit(setSingleClipCaption(activity.clip, value, position));
+            pendingEditCueUs.current = activity.cueUs;
+            finish(activity);
+          }}
+          onCancel={() => cancelPlayheadEdit(activity)}
+        />
+      )}
+      {activity?.kind === "arrange" && editor.kind === "template" && (
+        <ArrangeClipsSheet
+          shots={shots}
+          onApply={(order) => {
+            if (!isCurrentOperation(activity)) return;
+            const clips = reorderTemplateClips(templateDraft.clips, readySlots, order);
+            if (clips !== templateDraft.clips) {
+              commitDraftEdit(editor, { ...templateDraft, clips }, "clip order");
+            }
             pendingEditCueUs.current = activity.cueUs;
             finish(activity);
           }}

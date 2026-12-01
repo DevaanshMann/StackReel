@@ -70,11 +70,14 @@ cancel the replacement picker. StackReel saves the videos together when every pi
 removes the whole import.
 [See how to replace a short B-roll clip on iPhone](../../docs/ios-ordered-import-recovery.png).
 
-Below the selected shot’s controls, tap **Swap Before and After** to exchange those two clips. In **Hook & Reveal**, the swap
-button names the two filled slots. If all three are filled, tap **Swap clips**, then choose a named pair or tap **Cancel**.
-Each clip keeps its framing and as much of its original trim position as the new slot allows. If a clip is too short
-for its destination, the error names that slot and the draft and prior export stay as they were. A successful swap
-saves to the draft. If all required slots are filled, export a new MP4 before sharing.
+When at least two shots have footage, tap **Arrange clips** in the bottom toolbar. Find a clip by its thumbnail
+or filename, then drag its handle to the shot where you want it. You can also use the up and down arrows to move
+one filled position at a time. The other clips shift in order. Shot labels and
+captions keep their places, including the ranks in **Top 5 Countdown**. Empty shots and shots with missing media
+also keep their places. Tap **Apply** to review the new order at the same playhead position. **Cancel** discards
+the arrangement. Each clip keeps its framing, volume, and as much of its original trim as the destination allows.
+If a source is too short, the editor names the shot that needs more footage. One **Undo** restores the previous
+order. [See the clip arranger on iPhone](../../docs/ios-arrange-clips.jpg).
 
 Under **Background music**, tap **Use Daybreak** for an instrumental track included with the app, or tap
 **Choose music from Files** to use your own audio. You can add either before choosing videos. To hear Daybreak
@@ -295,13 +298,12 @@ offline to verify that all three movies ship with the app.
     relaunch, and verify that the draft is gone and the other draft still opens. Check that the original files are
     still available in Files.
 12. Fill **Before / After** with two distinguishable videos long enough for both slots. Trim **Before** near the end
-    of its source, reframe it, and export. Tap **Swap Before and After**. Check that the names and framing switch,
-    each trim fits its new slot, and the preview restarts. Confirm that sharing requires a new export. Repeat with
-    a **Before** clip that is too short for **After**, and check that the error names **After** and the clips and prior
-    export stay available. In **Hook & Reveal**, fill **Your hook shot** and **The reveal** with videos long enough
-    for both slots and use **Swap Your hook shot and The reveal** while **B-roll** is empty. Fill **B-roll**, open
-    **Swap clips**, and check that **Cancel** keeps the slot order. Reopen the chooser, select a named pair, and
-    relaunch and reopen the draft from **Projects** to verify the saved order.
+    of its source, reframe it, and export. Open **Arrange clips**, move **Before** to **After**, and apply.
+    Check both names, crops, trims, and the paused preview. Undo, redo, then reopen the draft from **Projects**
+    and export. Repeat with a **Before** clip too short for **After**. Verify that the error names **After**
+    and cancelling preserves the earlier export. In **Hook & Reveal**, exchange the first and third clips
+    while **B-roll** is empty. Fill **B-roll**, move the last clip to the first shot, and check that the other
+    two shift down. Cancel and verify the draft keeps its saved order.
 13. Export a completed **Before / After** draft with edited text, music, and a trimmed or reframed **Before** clip.
     Tap **Clear video** on **After** and check that the confirmation names **After**. Cancel and verify both clips,
     the preview, and **Share MP4** are still available. Confirm on a second attempt and check that **After** is
