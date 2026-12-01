@@ -1,28 +1,23 @@
 import { darkColors, fontSize, radius, space } from "@stackreel/ui";
 import type { ReactNode } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { ActionSheetIOS, FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import { getDraftProjects } from "./draft-names";
+import { ProjectCard } from "./ProjectCard";
+import { getSingleProjectSummary, getTemplateProjectSummary } from "./project-library";
+import type { SingleProjectDraft, TemplateProjectDraft } from "./project-library";
 import { Action, textStyles } from "./Screen";
 import type { StoryboardShot } from "./template-storyboard";
 import { trimTimeLabel } from "./TemplateTrim";
 import { VideoImportActions } from "./VideoImportActions";
 import { getVideoSlots, mobileTemplates } from "./template-editor";
-import type { MobileTemplate, TemplateClip, TemplateVideoSlot } from "./template-editor";
+import type { MobileTemplate, TemplateVideoSlot } from "./template-editor";
 import { templatePreviews } from "./template-previews";
 import type { SlotImportError } from "./template-video-import";
 import type { VideoPickerSource } from "./video-picker";
 
 const choices = mobileTemplates.map((template) => ({ template, slots: getVideoSlots(template) }));
 type SelectTemplate = (template: MobileTemplate, slots: TemplateVideoSlot[]) => void;
-type ProjectDraft = {
-  name?: string | null;
-  clips: Readonly<Record<string, TemplateClip>>;
-  missingSlots: readonly string[];
-  missingMusic: boolean;
-  loadError?: string;
-};
-
-type ProjectDrafts = Readonly<Record<string, Readonly<Record<string, ProjectDraft>>>>;
+type ProjectDrafts = Readonly<Record<string, Readonly<Record<string, TemplateProjectDraft>>>>;
 
 export function TemplateGallery({
   drafts,
@@ -133,6 +128,8 @@ export function TemplateProjects({
   singleProjects,
   onSelectSingleClip,
   duplicating,
+  busy,
+  notice,
   onShowAll,
   onOpenDraft,
   onDuplicateDraft,
@@ -142,9 +139,11 @@ export function TemplateProjects({
 }: {
   drafts: ProjectDrafts;
   filter: MobileTemplate | "single" | undefined;
-  singleProjects: readonly { draftId: string; label: string; draft: { loadError?: string } }[];
+  singleProjects: readonly { draftId: string; label: string; draft: SingleProjectDraft }[];
   onSelectSingleClip: (draftId: string) => void;
   duplicating: { templateId: string; draftId: string } | null;
+  busy: boolean;
+  notice: ReactNode;
   onShowAll: () => void;
   onOpenDraft: (template: MobileTemplate, slots: TemplateVideoSlot[], draftId: string) => void;
   onDuplicateDraft: (template: MobileTemplate, draftId: string) => void;
@@ -152,18 +151,59 @@ export function TemplateProjects({
   onDeleteDraft: (template: MobileTemplate, draftId: string, deleteTarget: string) => void;
   onBrowseTemplates: () => void;
 }) {
-  const busy = duplicating !== null;
   const projects = filter === "single" ? [] : getDraftProjects(choices, drafts, filter?.id);
   const singles = !filter || filter === "single" ? singleProjects : [];
-  const filteredTitle = filter === "single" ? "Single-clip drafts" : filter && `${filter.name} drafts`;
+  const rows = [...singles, ...projects];
+  const title = filter === "single" ? "Single-clip drafts" : filter ? `${filter.name} drafts` : "Projects";
+
+  function showActions({ template, draftId, draft, label, deleteTarget }: (typeof projects)[number]) {
+    const actions = [
+      ...(!draft.loadError
+        ? [
+            { label: "Duplicate", run: () => onDuplicateDraft(template, draftId) },
+            { label: "Rename", run: () => onRenameDraft(template, draftId) },
+          ]
+        : []),
+      { label: "Delete", run: () => onDeleteDraft(template, draftId, deleteTarget) },
+    ];
+    ActionSheetIOS.showActionSheetWithOptions(
+      {
+        title: label,
+        options: [...actions.map((action) => action.label), "Cancel"],
+        cancelButtonIndex: actions.length,
+        destructiveButtonIndex: actions.length - 1,
+        userInterfaceStyle: "dark",
+      },
+      (index) => actions[index]?.run(),
+    );
+  }
 
   return (
-    <>
-      <Text accessibilityRole="header" style={textStyles.heading}>
-        {filteredTitle ?? "Projects"}
-      </Text>
-      {filter && <Action label="Show all projects" onPress={onShowAll} disabled={busy} />}
-      {projects.length === 0 && singles.length === 0 ? (
+    <FlatList
+      style={styles.projectList}
+      contentContainerStyle={styles.projectContent}
+      data={rows}
+      initialNumToRender={5}
+      maxToRenderPerBatch={4}
+      windowSize={3}
+      keyExtractor={(item) => `${"template" in item ? item.template.id : "single"}/${item.draftId}`}
+      ListHeaderComponent={
+        <View style={styles.projectHeader}>
+          {notice}
+          <View style={styles.projectHeading}>
+            <Text accessibilityRole="header" style={styles.projectTitle}>
+              {title}
+            </Text>
+            {rows.length > 0 && (
+              <Text style={textStyles.muted}>
+                {rows.length} {rows.length === 1 ? "draft" : "drafts"}
+              </Text>
+            )}
+          </View>
+          {filter && <Action label="Show all projects" onPress={onShowAll} disabled={busy} />}
+        </View>
+      }
+      ListEmptyComponent={
         <View style={[styles.panel, styles.emptyProjects]}>
           <Text style={styles.cardTitle}>
             {filter === "single"
@@ -181,64 +221,35 @@ export function TemplateProjects({
           </Text>
           <Action label="Browse templates" onPress={onBrowseTemplates} />
         </View>
-      ) : (
-        <View style={styles.list}>
-          {singles.map(({ draftId, label, draft }) => (
-            <GalleryCard
-              key={draftId}
-              label={label}
-              details={draft.loadError ?? "Single-clip draft"}
+      }
+      renderItem={({ item }) => {
+        if (!("template" in item)) {
+          return (
+            <ProjectCard
+              id={`single-${item.draftId}`}
+              label={item.label}
+              kindLabel="Single clip"
+              summary={getSingleProjectSummary(item.draft)}
               disabled={busy}
-              onPress={() => onSelectSingleClip(draftId)}
+              onOpen={() => onSelectSingleClip(item.draftId)}
             />
-          ))}
-          {projects.map(({ template, slots, draftId, draft, label, deleteTarget }) => {
-            const name = draft.name ?? template.name;
-            const filled = slots.filter(({ id }) => draft.clips[id]).length;
-            const missingMedia = draft.missingSlots.length > 0 || draft.missingMusic;
-            const progress = `${filled} of ${slots.length} videos`;
-            const details = name === template.name ? progress : `${template.name} · ${progress}`;
-            const copying = duplicating?.templateId === template.id && duplicating.draftId === draftId;
-            return (
-              <GalleryCard
-                key={`${template.id}/${draftId}`}
-                label={label}
-                details={draft.loadError ? "Couldn’t load draft" : details}
-                description={missingMedia ? "Missing media" : undefined}
-                disabled={busy}
-                onPress={() => onOpenDraft(template, slots, draftId)}
-                actions={
-                  <>
-                    {!draft.loadError && (
-                      <>
-                        <Action
-                          label={copying ? "Duplicating…" : "Duplicate"}
-                          accessibilityLabel={`${copying ? "Duplicating" : "Duplicate"} ${label} draft`}
-                          disabled={busy}
-                          onPress={() => onDuplicateDraft(template, draftId)}
-                        />
-                        <Action
-                          label="Rename"
-                          accessibilityLabel={`Rename ${label} draft`}
-                          disabled={busy}
-                          onPress={() => onRenameDraft(template, draftId)}
-                        />
-                      </>
-                    )}
-                    <Action
-                      label="Delete"
-                      accessibilityLabel={`Delete ${deleteTarget}`}
-                      disabled={busy}
-                      onPress={() => onDeleteDraft(template, draftId, deleteTarget)}
-                    />
-                  </>
-                }
-              />
-            );
-          })}
-        </View>
-      )}
-    </>
+          );
+        }
+        const { template, slots, draftId, draft, label } = item;
+        return (
+          <ProjectCard
+            id={`${template.id}-${draftId}`}
+            label={label}
+            kindLabel={label === template.name ? "Template" : template.name}
+            summary={getTemplateProjectSummary(slots, draft)}
+            disabled={busy}
+            copying={duplicating?.templateId === template.id && duplicating.draftId === draftId}
+            onOpen={() => onOpenDraft(template, slots, draftId)}
+            onShowActions={() => showActions(item)}
+          />
+        );
+      }}
+    />
   );
 }
 
@@ -488,6 +499,17 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     padding: space[2],
   },
+  projectList: { alignSelf: "center", width: "100%", maxWidth: 520 },
+  projectContent: { padding: space[4], gap: space[2] },
+  projectHeader: { gap: space[3], marginBottom: space[2] },
+  projectHeading: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "baseline",
+    justifyContent: "space-between",
+    gap: space[2],
+  },
+  projectTitle: { color: darkColors.text, fontSize: fontSize["3xl"], fontWeight: "700", flexShrink: 1 },
   emptyProjects: { padding: space[4], gap: space[3] },
   cardTitle: { color: darkColors.text, fontSize: fontSize.lg, fontWeight: "700" },
   cardDetails: { color: darkColors.accent, fontSize: fontSize.sm, fontWeight: "600" },

@@ -13,7 +13,7 @@ import type { ClipPreviewRef } from "./ClipPreview";
 import { EditorNavigation } from "./EditorNavigation";
 import { ExportSheet } from "./ExportSheet";
 import { ReframeSheet } from "./ReframeSheet";
-import { Action, Screen, textStyles } from "./Screen";
+import { Action, Screen, ScreenShell, textStyles } from "./Screen";
 import type { ScreenRef } from "./Screen";
 import { ShotStoryboard } from "./ShotStoryboard";
 import { SingleClipCaptionEditor } from "./SingleClipCaptionEditor";
@@ -1174,25 +1174,24 @@ export default function App() {
 
   if (editor.kind === "home") {
     const homeTab = editor.tab;
-    return (
-      <Screen
-        page={editor.filter === "single" ? "single-projects" : (editor.filter?.id ?? homeTab)}
-        footer={templateDrafts && <HomeTabBar activeTab={homeTab} disabled={busy} onSelect={selectHomeTab} />}
-      >
-        {discoveryErrors.length > 0 && (
-          <Text accessibilityRole="alert" style={textStyles.error}>
-            Couldn’t list all saved drafts for {discoveryErrors.join(", ")}. Reopen StackReel to try again.
-          </Text>
-        )}
-        {!templateDrafts ? (
-          <Text style={textStyles.muted}>Opening saved drafts…</Text>
-        ) : homeTab === "projects" ? (
+    const footer = templateDrafts && <HomeTabBar activeTab={homeTab} disabled={busy} onSelect={selectHomeTab} />;
+    const notice = discoveryErrors.length > 0 && (
+      <Text accessibilityRole="alert" style={textStyles.error}>
+        Couldn’t list all saved drafts for {discoveryErrors.join(", ")}. Reopen StackReel to try again.
+      </Text>
+    );
+    if (templateDrafts && homeTab === "projects") {
+      return (
+        <ScreenShell>
           <TemplateProjects
+            key={editor.filter === "single" ? "single" : (editor.filter?.id ?? "all")}
             drafts={templateDrafts}
             filter={editor.filter}
             singleProjects={singleProjects}
             onSelectSingleClip={openSingleDraft}
             duplicating={activity?.kind === "duplicate" ? activity : null}
+            busy={busy}
+            notice={notice}
             onShowAll={() => selectHomeTab("projects")}
             onOpenDraft={openDraft}
             onDuplicateDraft={duplicateDraft}
@@ -1200,6 +1199,15 @@ export default function App() {
             onDeleteDraft={confirmDeleteDraft}
             onBrowseTemplates={() => selectHomeTab("templates")}
           />
+          {footer}
+        </ScreenShell>
+      );
+    }
+    return (
+      <Screen page={homeTab} footer={footer}>
+        {notice}
+        {!templateDrafts ? (
+          <Text style={textStyles.muted}>Opening saved drafts…</Text>
         ) : (
           <TemplateGallery
             drafts={templateDrafts}

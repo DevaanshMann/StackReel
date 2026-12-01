@@ -7,6 +7,17 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
 export type ScreenRef = { saveScrollPosition: () => void };
 
+export function ScreenShell({ children, fullScreen }: { children: ReactNode; fullScreen?: boolean | undefined }) {
+  return (
+    <SafeAreaProvider>
+      <SafeAreaView style={styles.safeArea}>
+        <StatusBar barStyle="light-content" hidden={fullScreen} />
+        {children}
+      </SafeAreaView>
+    </SafeAreaProvider>
+  );
+}
+
 export function Screen({
   ref,
   children,
@@ -78,32 +89,29 @@ export function Screen({
         };
 
   return (
-    <SafeAreaProvider>
-      <SafeAreaView style={styles.safeArea}>
-        <StatusBar barStyle="light-content" hidden={fullScreen} />
-        {header}
-        <ScrollView
-          ref={scroll}
-          key={page}
-          {...previewScrollProps}
-          contentContainerStyle={fullScreen ? undefined : styles.scroll}
-          scrollEnabled={scrollEnabled && !fullScreen}
-          automaticallyAdjustKeyboardInsets={adjustForKeyboard}
-          keyboardDismissMode={adjustForKeyboard ? "interactive" : "none"}
-          keyboardShouldPersistTaps={adjustForKeyboard ? "always" : "never"}
-        >
-          <View style={fullScreen ? undefined : styles.content}>
-            {!fullScreen && title !== null && (
-              <Text accessibilityRole="header" style={styles.title}>
-                {title}
-              </Text>
-            )}
-            {children}
-          </View>
-        </ScrollView>
-        {footer}
-      </SafeAreaView>
-    </SafeAreaProvider>
+    <ScreenShell fullScreen={fullScreen}>
+      {header}
+      <ScrollView
+        ref={scroll}
+        key={page}
+        {...previewScrollProps}
+        contentContainerStyle={fullScreen ? undefined : styles.scroll}
+        scrollEnabled={scrollEnabled && !fullScreen}
+        automaticallyAdjustKeyboardInsets={adjustForKeyboard}
+        keyboardDismissMode={adjustForKeyboard ? "interactive" : "none"}
+        keyboardShouldPersistTaps={adjustForKeyboard ? "always" : "never"}
+      >
+        <View style={fullScreen ? undefined : styles.content}>
+          {!fullScreen && title !== null && (
+            <Text accessibilityRole="header" style={styles.title}>
+              {title}
+            </Text>
+          )}
+          {children}
+        </View>
+      </ScrollView>
+      {footer}
+    </ScreenShell>
   );
 }
 

@@ -497,7 +497,8 @@ _Runs in parallel with Phase 3._
 5. **Projects**
    - [x] Keep multiple iOS single-clip drafts and reopen each reel with its saved trim, framing, and volume
    - [ ] Auto-save every edit (debounced) to SQLite and the app sandbox
-   - [ ] Project list with thumbnails. Duplicate, rename, delete.
+   - [x] Find iOS drafts by footage, shot progress, and missing-media status in Projects. Duplicate, rename, or delete template drafts from their menu.
+   - [ ] Android project list with thumbnails and draft management.
    - [x] Relink unavailable footage from Photos or Files in iOS template and single-clip drafts and keep the saved edits
    - [x] Restore missing iOS template soundtracks with their saved start point and volume
    - [ ] Relink missing project media on Android
