@@ -1,4 +1,4 @@
-import { darkColors } from "@stackreel/ui";
+import { darkColors, radius, space } from "@stackreel/ui";
 import { useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import type { GestureResponderEvent } from "react-native";
@@ -13,6 +13,7 @@ export function TrimFilmstrip({
   uri,
   bounds,
   selectedFrame,
+  disabled,
   onDrag,
   onRelease,
 }: {
@@ -20,6 +21,7 @@ export function TrimFilmstrip({
   uri: string;
   bounds: ReturnType<typeof getTemplateTrimWindow>;
   selectedFrame: number;
+  disabled: boolean;
   onDrag: (frame: number) => void;
   onRelease: (frame: number | null) => void;
 }) {
@@ -27,9 +29,11 @@ export function TrimFilmstrip({
   const [width, setWidth] = useState(0);
   const [thumbnailsUnavailable, setThumbnailsUnavailable] = useState(false);
   const gesture = useRef<{
+    identifier: GestureResponderEvent["nativeEvent"]["identifier"];
     pageX: number;
     pageY: number;
     locationX: number;
+    trackWidth: number;
     grabOffset: number;
     intent: FilmstripIntent;
   } | null>(null);
@@ -37,16 +41,26 @@ export function TrimFilmstrip({
   // A short window on a long recording can be narrower than one display point.
   const outlineWidth = Math.max(1, right - left);
 
+  function cancelGesture() {
+    const touch = gesture.current;
+    gesture.current = null;
+    if (touch?.intent === "drag") onRelease(null);
+  }
+
   function updateGesture({ nativeEvent }: GestureResponderEvent, release: boolean) {
     const touch = gesture.current;
     if (!touch) return;
+    if (nativeEvent.identifier !== touch.identifier || nativeEvent.touches.length > 1) {
+      cancelGesture();
+      return;
+    }
     if (release) gesture.current = null;
     const dx = nativeEvent.pageX - touch.pageX;
     touch.intent = filmstripIntent(touch.intent, dx, nativeEvent.pageY - touch.pageY);
-    if (width <= 0 || touch.intent === "scroll" || (touch.intent === "pending" && !release)) return;
+    if (touch.intent === "scroll" || (touch.intent === "pending" && !release)) return;
     // Ignore finger jitter on a tap. A drag uses the original grab point even outside the strip.
     const x = touch.intent === "drag" ? touch.locationX + dx : touch.locationX;
-    const frame = filmstripStartFrame(bounds, x, width, touch.grabOffset);
+    const frame = filmstripStartFrame(bounds, x, touch.trackWidth, touch.grabOffset);
     if (release) onRelease(frame);
     else onDrag(frame);
   }
@@ -58,24 +72,31 @@ export function TrimFilmstrip({
         style={styles.strip}
         pointerEvents="box-only"
         accessible={false}
-        onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}
-        onStartShouldSetResponder={() => width > 0 && bounds.lastStartFrame > firstFrame}
-        onResponderGrant={({ nativeEvent: { locationX, pageX, pageY } }) => {
+        onLayout={({ nativeEvent }) => {
+          if (gesture.current && gesture.current.trackWidth !== nativeEvent.layout.width) cancelGesture();
+          setWidth(nativeEvent.layout.width);
+        }}
+        onStartShouldSetResponder={({ nativeEvent }) =>
+          !disabled && width > 0 && bounds.lastStartFrame > firstFrame && nativeEvent.touches.length === 1
+        }
+        onResponderGrant={({ nativeEvent: { identifier, locationX, pageX, pageY } }) => {
           gesture.current = {
+            identifier,
             locationX,
             pageX,
             pageY,
+            trackWidth: width,
             grabOffset: filmstripGrabOffset(bounds, selectedFrame, locationX, width),
             intent: "pending",
           };
         }}
+        onTouchStart={({ nativeEvent }) => {
+          if (nativeEvent.touches.length > 1) cancelGesture();
+        }}
         onResponderMove={(event) => updateGesture(event, false)}
         onResponderRelease={(event) => updateGesture(event, true)}
         onResponderTerminationRequest={() => gesture.current?.intent !== "drag"}
-        onResponderTerminate={() => {
-          if (gesture.current?.intent === "drag") onRelease(null);
-          gesture.current = null;
-        }}
+        onResponderTerminate={cancelGesture}
       >
         <FilmstripThumbnails
           uri={uri}
@@ -94,7 +115,15 @@ export function TrimFilmstrip({
                 { left: Math.min(left, width - outlineWidth), width: outlineWidth },
                 outlineWidth < 4 && styles.marker,
               ]}
-            />
+            >
+              {bounds.lastStartFrame > firstFrame && outlineWidth >= 36 && (
+                <View style={styles.grip}>
+                  <View style={styles.ridge} />
+                  <View style={styles.ridge} />
+                  <View style={styles.ridge} />
+                </View>
+              )}
+            </View>
           </>
         )}
       </View>
@@ -107,11 +136,31 @@ const styles = StyleSheet.create({
   strip: {
     flexDirection: "row",
     direction: "ltr",
-    height: 52,
+    height: 60,
     overflow: "hidden",
+    borderRadius: radius.md,
     backgroundColor: darkColors.elevated,
   },
   dim: { position: "absolute", top: 0, bottom: 0, backgroundColor: "rgba(0,0,0,0.6)" },
-  outline: { position: "absolute", top: 0, bottom: 0, borderWidth: 2, borderColor: darkColors.accent },
+  outline: {
+    position: "absolute",
+    top: 0,
+    bottom: 0,
+    borderWidth: 3,
+    borderRadius: radius.sm,
+    borderColor: darkColors.accent,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   marker: { borderWidth: 0, backgroundColor: darkColors.accent },
+  grip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 2,
+    backgroundColor: darkColors.accent,
+    paddingHorizontal: space[1],
+    paddingVertical: space[1],
+    borderRadius: radius.sm,
+  },
+  ridge: { width: 2, height: space[2], borderRadius: radius.full, backgroundColor: darkColors.onAccent },
 });

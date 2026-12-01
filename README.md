@@ -475,6 +475,7 @@ _Runs in parallel with Phase 3._
    - [ ] Long-press to reorder clips in the slot strip
    - [x] iOS trim sheet with a source filmstrip and a draggable window for longer clips. Clips that meet the template minimum can hold their last frame through the rest of the slot.
    - [x] Trim either end of a single video on iOS before preview and export
+   - [x] See the first or last retained video frame while dragging a trim boundary in both iOS editors
    - [x] Fit a single clip inside the iOS reel or fill the vertical frame and adjust the crop with drag and zoom
    - [ ] Android trim sheet with a source filmstrip and a fixed-duration window
    - [ ] Crop and reframe: pinch and drag inside the 9:16 frame, with face-centered auto-reframe as a stretch goal

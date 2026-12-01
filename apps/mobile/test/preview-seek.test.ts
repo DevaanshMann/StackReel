@@ -109,6 +109,20 @@ describe("preview seeking", () => {
     expect(onReached).toHaveBeenLastCalledWith({ seconds: 5.5, held: false });
   });
 
+  it("reaches frame zero on a new trim drag while the previous monitor seek is still settling", async () => {
+    const { seeker, seek, onReached, onError, finish } = setup();
+    seeker.jump(3, 10);
+    seeker.jump(7, 10);
+    seeker.cancel();
+    seeker.jump(1, 10);
+    seeker.jump(0, 10);
+    await finish(new Error("previous drag interrupted"));
+    await finish();
+    expect(seek.mock.calls).toEqual([[3], [0]]);
+    expect(onReached).toHaveBeenCalledExactlyOnceWith({ seconds: 0, held: false });
+    expect(onError).not.toHaveBeenCalled();
+  });
+
   it.each([undefined, new Error("unloaded")])("discards outstanding work on cancellation", async (cause) => {
     const { seeker, seek, onError, onReached, finish } = setup();
     seeker.scrub("start", 0.2, 10);

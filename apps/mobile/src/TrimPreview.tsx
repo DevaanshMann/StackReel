@@ -1,0 +1,112 @@
+import { US_PER_SECOND } from "@stackreel/core";
+import type { Size } from "@stackreel/core";
+import { StackReelPreviewView } from "@stackreel/engine";
+import type { StackReelPreviewViewRef } from "@stackreel/engine";
+import { useLayoutEffect, useRef, useState } from "react";
+import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { ClipPreview, errorMessage, PreviewFrame } from "./ClipPreview";
+import { textStyles } from "./Screen";
+import { createPreviewSeeker } from "./preview-seek";
+
+function SourceMonitor({ source, timeUs }: { source: string; timeUs: number | null }) {
+  const player = useRef<StackReelPreviewViewRef>(null);
+  const [ready, setReady] = useState<{ durationSeconds: number } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [seeker] = useState(() =>
+    createPreviewSeeker({
+      seek(seconds) {
+        if (!player.current) throw new Error("The trim preview is unavailable.");
+        return player.current.seekTo(seconds);
+      },
+      onTarget: () => setError(null),
+      onReached: () => {},
+      onError: (cause) => setError(errorMessage("Couldn’t show this trim frame.", cause)),
+    }),
+  );
+
+  useLayoutEffect(() => () => seeker.cancel(), [seeker]);
+  useLayoutEffect(() => {
+    if (timeUs === null) seeker.cancel();
+    else if (ready) seeker.jump(timeUs / US_PER_SECOND, ready.durationSeconds);
+  }, [ready, seeker, timeUs]);
+
+  return (
+    <>
+      <StackReelPreviewView
+        ref={player}
+        source={source}
+        playing={false}
+        style={StyleSheet.absoluteFill}
+        onReady={({ nativeEvent }) => {
+          setError(null);
+          setReady(nativeEvent);
+        }}
+        onError={({ nativeEvent }) => {
+          seeker.cancel();
+          setReady(null);
+          setError(errorMessage("Couldn’t load the trim preview.", nativeEvent.message));
+        }}
+      />
+      {error ? (
+        <Text accessibilityRole="alert" style={textStyles.error}>
+          {error}
+        </Text>
+      ) : !ready ? (
+        <Text style={textStyles.muted}>Preparing preview…</Text>
+      ) : null}
+    </>
+  );
+}
+
+export function TrimPreview({
+  canvas,
+  source,
+  playbackRevision,
+  monitorSource,
+  monitorTimeUs,
+  endStillUs,
+  testID,
+}: {
+  canvas: Size;
+  source: string;
+  /** Replay a deliberate release at the same boundary even when the cut source is unchanged. */
+  playbackRevision: number;
+  monitorSource: string | null;
+  monitorTimeUs: number | null;
+  endStillUs?: number | undefined;
+  testID: string;
+}) {
+  const { height } = useWindowDimensions();
+  const maxWidth = Math.min(180, (height * 0.41 * canvas.width) / canvas.height);
+  const monitoring = monitorSource !== null && monitorTimeUs !== null;
+  return (
+    <View>
+      <ClipPreview
+        key={`${playbackRevision}/${source}`}
+        canvas={canvas}
+        source={source}
+        suspended={monitoring}
+        trimEndStillUs={endStillUs}
+        viewport={{ maxWidth, props: { testID }, videoStyle: StyleSheet.absoluteFill }}
+      />
+      {/* Keep the paused full-source player ready across gestures and cut changes. Both frames share the same bounds. */}
+      {monitorSource !== null && (
+        <View
+          pointerEvents="none"
+          accessibilityElementsHidden={!monitoring}
+          importantForAccessibility={monitoring ? "auto" : "no-hide-descendants"}
+          style={[styles.monitor, !monitoring && styles.hidden]}
+        >
+          <PreviewFrame canvas={canvas} maxWidth={maxWidth}>
+            <SourceMonitor key={monitorSource} source={monitorSource} timeUs={monitorTimeUs} />
+          </PreviewFrame>
+        </View>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  monitor: { position: "absolute", top: 0, left: 0, right: 0 },
+  hidden: { opacity: 0 },
+});

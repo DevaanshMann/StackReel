@@ -112,8 +112,8 @@ clips. After applying a change, the preview opens on the selected layer’s fram
 [See the text editor on iPhone](../../docs/ios-live-template-text.jpg).
 
 Each filled slot shows its current start and end times within the source video. Tap **Trim** to see frames from the
-source in order. Drag the highlighted window onto the scene you want, or tap a scene outside the window to center
-the selection there. Use **−1f** or **+1f** to move the cut by one frame, then play the selection to check the cut
+source in order. Drag the highlighted window and watch the first frame change in the preview above it.
+Tap a scene outside the window to center the selection there. Use **−1f** or **+1f** to move the cut by one frame, then play the selection to check the cut
 and its audio. The window covers the source footage used by the slot. If the whole clip fits inside the slot,
 the window covers the whole clip. You can trim as soon as a slot has a video.
 Tap **Apply trim** to save the window, or **Cancel** to keep the current selection. If you change the window, export
@@ -134,9 +134,9 @@ footage. Play or scrub the preview, or use the bottom toolbar to trim the clip, 
 volume, or add a caption. The same tools are available when you reopen the draft from **Projects**.
 [See the single-clip workspace on iPhone](../../docs/ios-single-clip-workspace.jpg).
 
-Tap **Trim** and drag the two handles on the filmstrip. The highlighted footage stays in your reel.
-Use **−1f** or **+1f** under **In** or **Out** to move a cut by one frame. Adjusting **Out** shows the last
-frame you’ll keep. Press **Play** to review the cut from **In**. **Apply trim** saves it for preview and export.
+Tap **Trim** and drag **In** to see the first frame you’ll keep, or **Out** to see the last. The picture follows
+your finger. Use **−1f** or **+1f** to move either boundary by one frame. Press **Play** to review the cut from
+**In**. **Apply trim** saves it for preview and export.
 Reopen **Trim** to extend either end, or tap **Reset trim** to select the full video.
 [See the single-clip filmstrip on iPhone](../../docs/ios-single-clip-filmstrip.jpg).
 
