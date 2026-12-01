@@ -1,9 +1,9 @@
 import Slider from "@react-native-community/slider";
 import { PLAN_DEFAULTS, cropRect, fitMatrix } from "@stackreel/core";
 import type { Crop, Size } from "@stackreel/core";
-import { darkColors, space } from "@stackreel/ui";
+import { darkColors, radius, space } from "@stackreel/ui";
 import { useMemo, useRef, useState } from "react";
-import { Modal, StyleSheet, Text, View } from "react-native";
+import { Modal, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import type { GestureResponderEvent, NativeTouchEvent } from "react-native";
 import { ClipPreview, errorMessage } from "./ClipPreview";
 import { Action, Screen, textStyles } from "./Screen";
@@ -51,6 +51,7 @@ export function ReframeSheet({
   title,
   clip,
   canvas,
+  initialPositionUs,
   previewGainDb = 0,
   onApply,
   onCancel,
@@ -59,10 +60,12 @@ export function ReframeSheet({
   title: string;
   clip: Size & { uri: string; trimInUs: number; trimOutUs: number; reframe?: ClipReframe | undefined };
   canvas: MobileTemplate["canvas"];
+  initialPositionUs: number;
   previewGainDb?: number;
   onApply: (reframe: ClipReframe) => void;
   onCancel: () => void;
 }) {
+  const { height } = useWindowDimensions();
   const [reframe, setReframe] = useState(clip.reframe ?? defaultClipReframe);
   const currentReframe = useRef(reframe);
   const [viewportSize, setViewportSize] = useState<Size | null>(null);
@@ -151,14 +154,34 @@ export function ReframeSheet({
   }
 
   return (
-    <Modal animationType="slide" presentationStyle="fullScreen" onRequestClose={onCancel}>
-      <Screen title={title} scrollEnabled={!gesturing}>
+    // Keep the paused reel attached to its window so an unchanged crop can seek immediately on return.
+    <Modal animationType="slide" presentationStyle="overFullScreen" onRequestClose={onCancel}>
+      <Screen
+        title={title}
+        scrollEnabled={!gesturing}
+        footer={
+          <View style={styles.actions}>
+            <Action label="Reset" testID={`reframe-reset-${id}`} onPress={() => update(defaultClipReframe)} />
+            <Action label="Cancel" testID={`reframe-cancel-${id}`} onPress={onCancel} />
+            <Action label="Apply" testID={`reframe-apply-${id}`} onPress={apply} disabled={gesturing} primary />
+          </View>
+        }
+      >
         <ClipPreview
           canvas={canvas}
           source={preview.source}
+          initialPositionUs={initialPositionUs}
           suspended={false}
           viewport={{
-            maxWidth: 180,
+            maxWidth: Math.min(440, (height * 0.52 * canvas.width) / canvas.height),
+            overlay: gesturing && (
+              <View pointerEvents="none" accessibilityElementsHidden style={StyleSheet.absoluteFill}>
+                <View style={[styles.verticalGuide, { left: "33.333%" }]} />
+                <View style={[styles.verticalGuide, { right: "33.333%" }]} />
+                <View style={[styles.horizontalGuide, { top: "33.333%" }]} />
+                <View style={[styles.horizontalGuide, { bottom: "33.333%" }]} />
+              </View>
+            ),
             props: {
               testID: `reframe-preview-${id}`,
               pointerEvents: "box-only",
@@ -197,7 +220,7 @@ export function ReframeSheet({
             },
           }}
         />
-        <View>
+        <View style={styles.panel}>
           <Text style={textStyles.muted}>Drag to move the video. Pinch to zoom.</Text>
           <FramingSlider
             testID={`reframe-zoom-${id}`}
@@ -230,11 +253,6 @@ export function ReframeSheet({
             {error}
           </Text>
         )}
-        <View style={styles.actions}>
-          <Action label="Reset" testID={`reframe-reset-${id}`} onPress={() => update(defaultClipReframe)} />
-          <Action label="Cancel" testID={`reframe-cancel-${id}`} onPress={onCancel} />
-          <Action label="Apply" testID={`reframe-apply-${id}`} onPress={apply} disabled={gesturing} primary />
-        </View>
       </Screen>
     </Modal>
   );
@@ -296,10 +314,29 @@ function FramingSlider({
 }
 
 const styles = StyleSheet.create({
+  verticalGuide: { position: "absolute", top: 0, bottom: 0, width: 1, backgroundColor: "rgba(255,255,255,0.65)" },
+  horizontalGuide: { position: "absolute", left: 0, right: 0, height: 1, backgroundColor: "rgba(255,255,255,0.65)" },
+  panel: {
+    padding: space[3],
+    gap: space[2],
+    backgroundColor: darkColors.surface,
+    borderRadius: radius.xl,
+    borderColor: darkColors.border,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
   control: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space[2] },
   controlLabel: { flexBasis: 132, flexShrink: 1 },
-  value: { ...textStyles.muted, fontVariant: ["tabular-nums"] },
+  value: { ...textStyles.muted, color: darkColors.accent, fontVariant: ["tabular-nums"] },
   sliderControl: { flex: 1, minWidth: 90 },
   slider: { height: 44 },
-  actions: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: space[2] },
+  actions: {
+    paddingHorizontal: space[4],
+    paddingVertical: space[2],
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderColor: darkColors.border,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "flex-end",
+    gap: space[2],
+  },
 });

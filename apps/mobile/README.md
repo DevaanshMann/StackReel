@@ -17,8 +17,8 @@ Reopen it from **Projects** to continue editing. Tapping **Edit sample reel** ag
 
 Before you add footage, the **Storyboard** shows the shots in order. Adding the first video opens the reel timeline.
 Cut markers divide the filmstrip into shots. Scrub to a frame and the highlighted shot and bottom toolbar follow the
-playhead. In **Balcony in bloom**, scrub to 0:05 and tap **Reframe** to edit **After**. Cancel to return to the frame
-you picked. To jump directly to a shot, tap its name below the filmstrip. Tapping **After** pauses at 0:03.8,
+playhead. In **Balcony in bloom**, scrub to 0:05 and tap **Reframe** to adjust **After** on that frame. **Apply** returns
+to 0:05 with the new crop. **Cancel** returns there with the original crop. To jump directly to a shot, tap its name below the filmstrip. Tapping **After** pauses at 0:03.8,
 just past the crossfade. Use **Trim**, **Reframe**, or **Volume** in the toolbar to edit the selected shot.
 [See the shot timeline on iPhone](../../docs/ios-shot-timeline.jpg).
 
@@ -119,10 +119,11 @@ the window covers the whole clip. You can trim as soon as a slot has a video.
 Tap **Apply trim** to save the window, or **Cancel** to keep the current selection. If you change the window, export
 the template again before sharing. [See live trim in both iOS editors](../../docs/ios-live-trim.jpg).
 
-Tap **Reframe** on any filled slot to see its selected segment in the template’s vertical canvas. Drag the video or
+Tap **Reframe** on a filled shot to see the source frame at the reel playhead. Drag the video or
 pinch to zoom up to 3×. The **Zoom**, **Horizontal position**, and **Vertical position** sliders make the same adjustments.
 **Reset** restores the centered framing. Tap **Apply** to save the framing for that slot, or **Cancel** to discard your
 changes. If you apply a different framing, export the template again before sharing.
+[See the Reframe workspace on iPhone](../../docs/ios-playhead-reframe.jpg).
 
 Tap **Volume** on a filled slot to hear its selected segment and adjust its original audio. Leave it at 100% for
 the template’s mix, lower it to soften the clip, or tap **Mute** to silence it. Tap **Apply volume** to use the level
@@ -154,11 +155,11 @@ Tap **Frame** and choose **Fit** to show the whole picture or **Fill** to fill t
 Fill starts with a centered crop. Export again after changing the framing to save or share the result.
 [See Fill applied to a single clip on iPhone](../../docs/ios-single-clip-framing.png).
 
-To keep an off-center subject in view, tap **Reframe** in Fill. Drag the picture and pinch to zoom up to 3×,
+To keep an off-center subject in view, scrub to the frame you want to fix, then open **Frame**, **Fill**, and **Reframe**.
+The crop opens on that moment of the trimmed clip. Drag the picture and pinch to zoom up to 3×,
 or use the **Zoom**, **Horizontal position**, and **Vertical position** sliders. Tap **Apply** to use the crop
-in the reel, or **Cancel** to keep the previous framing. **Reset** followed by **Apply** restores the centered
+in the reel, or **Cancel** to keep the previous framing. Both take you back to the moment you picked. **Reset** followed by **Apply** restores the centered
 crop. Switching to Fit and back to Fill brings back your last applied crop.
-[See the single-clip framing controls on iPhone](../../docs/ios-single-clip-reframe.png).
 
 To lower the clip’s original audio, open **Volume**, adjust the level, and play the selected cut to hear it.
 Choose **Mute** for a silent reel. Tap **Apply volume** to save the level for preview and export.

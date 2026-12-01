@@ -35,6 +35,7 @@ import type { ClipFrameRange, SingleClipFit, SingleClipResolution } from "./clip
 import { clearDraftExport, restoreDraftExport, retainDraftExport } from "./draft-export";
 import { discardPickerCopy } from "./draft-files";
 import { getNamedDrafts, nextDraftName } from "./draft-names";
+import { getReframePreviewCueUs } from "./reframe-preview";
 import {
   createSingleClipDraftId,
   createSingleClipDraftSession,
@@ -133,11 +134,10 @@ type TemplateEditor = {
 type Editor = Home | { kind: "single"; draftId: string; home: Home } | TemplateEditor;
 type ImportOperation = { kind: "import"; source: VideoPickerSource; slotId?: string; relink?: boolean };
 type SlotEdit = {
-  kind: "trim" | "reframe" | "volume";
   editor: TemplateEditor;
   slot: TemplateVideoSlot;
   clip: TemplateClip;
-};
+} & ({ kind: "trim" | "volume" } | { kind: "reframe"; cueUs: number; previewCueUs: number });
 type SingleTrimEdit = { kind: "single-trim"; clip: SingleClip };
 type MusicEdit = { kind: "music-volume" | "music-start"; editor: TemplateEditor; music: TemplateMusic };
 type SlotSwap = { kind: "swap"; editor: TemplateEditor; draft: TemplateDraft };
@@ -152,8 +152,8 @@ type Operation =
   | ExportSheetSession
   | SlotEdit
   | SingleTrimEdit
-  | { kind: "single-reframe" | "single-volume"; clip: SingleClip }
-  | { kind: "single-caption"; clip: SingleClip; cueUs: number }
+  | { kind: "single-volume"; clip: SingleClip }
+  | { kind: "single-caption" | "single-reframe"; clip: SingleClip; cueUs: number }
   | MusicEdit
   | SlotSwap
   | TextEdit
@@ -307,13 +307,14 @@ export default function App() {
       "Couldn’t preview this rough cut.",
     );
   }, [template, readySource, templateDraft]);
-  const captionOpen = activity?.kind === "single-caption";
-  // Restore the cue on a new source or when dismissing the caption sheet with the original source.
+  const editingAtPlayhead =
+    activity?.kind === "single-caption" || activity?.kind === "single-reframe" || activity?.kind === "reframe";
+  // Cancel and unchanged edits also return to the captured frame on the existing player.
   useLayoutEffect(() => {
     const cueUs = pendingEditCueUs.current;
     pendingEditCueUs.current = undefined;
     if (cueUs !== undefined) reelPreviewRef.current?.cueShot(cueUs);
-  }, [preview, captionOpen]);
+  }, [preview, editingAtPlayhead]);
   const outputUri = template ? templateDraft.outputUri : singleDraft.outputUri;
   const canvas = template?.canvas ?? singleClipCanvas;
   const fullScreen = activity?.kind === "fullscreen";
@@ -697,7 +698,30 @@ export default function App() {
   function openSlotEdit(kind: SlotEdit["kind"], slot: TemplateVideoSlot) {
     const clip = templateDraft.clips[slot.id];
     if (!clip || editor.kind !== "template" || templateDraft.missingSlots.includes(slot.id)) return;
-    if (begin({ kind, editor, slot, clip })) reelPreviewRef.current?.pause();
+    const cueUs = reelPreviewRef.current?.positionUs() ?? cueTimes[slot.id] ?? 0;
+    const operation: SlotEdit =
+      kind === "reframe"
+        ? {
+            kind,
+            editor,
+            slot,
+            clip,
+            cueUs,
+            previewCueUs: getReframePreviewCueUs(preview.source, slot.id, cueUs, clip.trimInUs),
+          }
+        : { kind, editor, slot, clip };
+    if (begin(operation)) reelPreviewRef.current?.pause();
+  }
+
+  function openSingleFrameEdit(kind: "single-caption" | "single-reframe", clip: SingleClip) {
+    const cueUs = reelPreviewRef.current?.positionUs() ?? 0;
+    if (begin({ kind, clip, cueUs })) reelPreviewRef.current?.pause();
+  }
+
+  function cancelPlayheadEdit(operation: Operation & { cueUs: number }) {
+    if (!isCurrentOperation(operation)) return;
+    pendingEditCueUs.current = operation.cueUs;
+    finish(operation);
   }
 
   function applySlotEdit(operation: SlotEdit, update: (clip: TemplateClip) => TemplateClip) {
@@ -712,8 +736,9 @@ export default function App() {
     if (updated !== clip) {
       const clips = { ...draft.clips, [slot.id]: updated };
       commitDraftEdit(editor, { ...draft, clips }, slotEditLabels[operation.kind]);
-      pendingEditCueUs.current = cueTimes[slot.id];
+      if (operation.kind !== "reframe") pendingEditCueUs.current = cueTimes[slot.id];
     }
+    if (operation.kind === "reframe") pendingEditCueUs.current = operation.cueUs;
     finish(operation);
   }
 
@@ -937,7 +962,9 @@ export default function App() {
     const clip = singleDraft.clip;
     if (!clip || clip.fit === fit || activeOperation.current || !isCurrentScreen()) return;
     try {
+      const cueUs = reelPreviewRef.current?.positionUs();
       publishSingleEdit(setSingleClipFit(clip, fit));
+      pendingEditCueUs.current = cueUs;
       setFeedback(null);
     } catch (cause) {
       setFeedback({ kind: "error", scope: "framing", message: errorMessage("Couldn’t save the framing.", cause) });
@@ -1498,7 +1525,7 @@ export default function App() {
                 <SingleClipFramePanel
                   fit={clip.fit}
                   onChangeFit={changeSingleFraming}
-                  onReframe={() => begin({ kind: "single-reframe", clip })}
+                  onReframe={() => openSingleFrameEdit("single-reframe", clip)}
                   onClose={() => {
                     setFrameOpen(false);
                     requestAnimationFrame(() => {
@@ -1519,10 +1546,7 @@ export default function App() {
                   if (!activeOperation.current && isCurrentScreen()) setFrameOpen((open) => !open);
                 }}
                 onVolume={() => begin({ kind: "single-volume", clip })}
-                onCaption={() => {
-                  const cueUs = reelPreviewRef.current?.positionUs() ?? 0;
-                  if (begin({ kind: "single-caption", clip, cueUs })) reelPreviewRef.current?.pause();
-                }}
+                onCaption={() => openSingleFrameEdit("single-caption", clip)}
               />
             </View>
           )
@@ -1534,6 +1558,7 @@ export default function App() {
           id="single"
           title="Reframe clip"
           canvas={singleClipCanvas}
+          initialPositionUs={Math.min(activity.cueUs, trimOutPreviewUs(activity.clip.selection, singleClipCanvas.fps))}
           previewGainDb={getVolumeGainDb(activity.clip.volumePercent)}
           clip={{
             uri: activity.clip.uri,
@@ -1546,9 +1571,10 @@ export default function App() {
           onApply={(reframe) => {
             if (!isCurrentOperation(activity)) return;
             publishSingleEdit(setSingleClipReframe(activity.clip, reframe));
+            pendingEditCueUs.current = activity.cueUs;
             finish(activity);
           }}
-          onCancel={() => finish(activity)}
+          onCancel={() => cancelPlayheadEdit(activity)}
         />
       )}
       {activity?.kind === "single-volume" && (
@@ -1593,12 +1619,13 @@ export default function App() {
           id={activity.slot.id}
           title={`Reframe ${activity.slot.label}`}
           clip={activity.clip}
+          initialPositionUs={activity.previewCueUs}
           canvas={activity.editor.template.canvas}
           previewGainDb={getTemplateGainDb(activity.clip.volumePercent, previewTemplateGainDb)}
           onApply={(reframe) =>
             applySlotEdit(activity, (clip) => setTemplateClipReframe(clip, activity.editor.template.canvas, reframe))
           }
-          onCancel={() => finish(activity)}
+          onCancel={() => cancelPlayheadEdit(activity)}
         />
       )}
       {adjustingVolume && (
@@ -1747,11 +1774,7 @@ export default function App() {
             pendingEditCueUs.current = activity.cueUs;
             finish(activity);
           }}
-          onCancel={() => {
-            if (!isCurrentOperation(activity)) return;
-            pendingEditCueUs.current = activity.cueUs;
-            finish(activity);
-          }}
+          onCancel={() => cancelPlayheadEdit(activity)}
         />
       )}
       {editingText && (

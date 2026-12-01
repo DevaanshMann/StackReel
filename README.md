@@ -477,6 +477,7 @@ _Runs in parallel with Phase 3._
    - [x] Trim either end of a single video on iOS before preview and export
    - [x] See the first or last retained video frame while dragging a trim boundary in both iOS editors
    - [x] Fit a single clip inside the iOS reel or fill the vertical frame and adjust the crop with drag and zoom
+   - [x] Reframe a single clip or template shot at the paused iOS playhead and review the crop at that same moment
    - [ ] Android trim sheet with a source filmstrip and a fixed-duration window
    - [ ] Crop and reframe: pinch and drag inside the 9:16 frame, with face-centered auto-reframe as a stretch goal
 4. **Preview & tweak**
