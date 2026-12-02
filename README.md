@@ -9,7 +9,7 @@ Pick a template, drop in your clips, and export. StackReel edits and renders you
 
 **StackReel runs as a native development build on iOS and Android.** Open **Balcony in bloom** in Studio to edit an eight-second reel with footage included. At 0:05, tap the bottom caption or open **Text** to change its words. Choose **Trim** to adjust the second shot. Export a vertical H.264 MP4 and share it or save it to your library.
 
-Studio shows your recent reel and example frames for all three templates. **New reel** starts from your footage. **Projects** opens saved drafts. Android device acceptance is in progress.
+Studio shows your recent reel and example frames for all three templates. **New reel** starts from your footage. **Projects** opens saved drafts, including the last completed export.
 
 [Run the mobile editor](#getting-started-developers) · [First export and release status](docs/mobile-release.md) · [Mobile smoke test](apps/mobile/README.md#smoke-test) · [Privacy policy](docs/privacy.md) · MIT licensed
 
@@ -413,7 +413,7 @@ _Runs in parallel with Phase 3._
 
 **Goal:** Same contract as Phase 2, on Android, using AndroidX Media3.
 
-The Android engine and shared editor controls are in acceptance testing. Follow the first-export results for each platform in the [mobile editor acceptance record](docs/mobile-release.md).
+The Android engine runs the shared editor and exports H.264 video with mixed audio. Measured first exports, supported workflows and simulator results are in the [mobile editor acceptance record](docs/mobile-release.md).
 
 **Steps**
 
@@ -433,7 +433,7 @@ The Android engine and shared editor controls are in acceptance testing. Follow 
    - [x] Expose `CompositionPlayer` through the shared preview view with playback, seeking and position events.
 6. **Export**
    - [x] Render H.264 MP4 with Media3 `Transformer`, including AAC when the composition has audio. Report progress and support cancellation.
-   - [x] Save a completed MP4 to the media library or open the system share sheet.
+   - [x] Save a completed MP4 to the media library or a selected folder on Android 10 and earlier. Open the system share sheet to send it to another app.
    - [ ] Add optional HEVC encoding and a foreground service for long exports.
 7. **Device matrix**
    - [ ] Test on at least 6 devices: Pixel (recent and 3-year-old), Samsung flagship and A-series, Xiaomi/Redmi, a low-end Android Go device
