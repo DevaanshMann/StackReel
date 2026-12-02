@@ -132,7 +132,7 @@ internal object LocalMedia {
    * A future H.264 reference picture can precede several still-visible B pictures in
    * decode order. Find the shortest suffix that cannot be streamed through that cut.
    */
-  fun reorderedTail(file: File, startUs: Long, endUs: Long): List<Long> {
+  fun cutTail(file: File, startUs: Long, endUs: Long, sourceUsPerOutputFrame: Long): List<Long> {
     val extractor = MediaExtractor()
     try {
       extractor.setDataSource(file.path)
@@ -157,7 +157,11 @@ internal object LocalMedia {
         packets.add(pts)
         if (!extractor.advance()) break
       }
-      var cut = endUs
+      // With slow or sparse footage the last source picture may cover several output
+      // ticks. Supply those ticks explicitly so the next shot cannot win a nearest-frame
+      // comparison before its own cut. Allow for integer timestamp rounding.
+      val last = packets.filter { it in startUs until endUs }.maxOrNull()
+      var cut = if (last != null && endUs - last > sourceUsPerOutputFrame + 2) last else endUs
       while (true) {
         var crossedCut = false
         var firstMissing = cut
