@@ -264,6 +264,23 @@ class GalleryRenderTest {
     val stills = ReelStill(context, cuts)
     val rendered = export(cuts)
     fun paused(time: Long) = runBlocking { stills.render(time) }
+    val before = asset("samples/balcony-before.mp4")
+    val after = asset("samples/balcony-after.mp4")
+    val errors = mutableListOf<String>()
+    // The last two samples preceding each cut must retain the outgoing shot. Source sample zero
+    // from the incoming shot may first appear exactly on the cut, at output sample 2 or 105.
+    for ((outputIndex, sourceIndex) in listOf(0 to 0, 1 to 1, 2 to 0, 103 to 101, 104 to 102, 105 to 0)) {
+      val middle = outputIndex in 2 until 105
+      val expected = frame(if (middle) after else before, (sourceIndex * 1_000_000.0 / 30).roundToLong())
+      val otherShot = frame(if (middle) before else after, 0)
+      val tick = (outputIndex * 1_000_000.0 / 30).roundToLong()
+      for ((label, image) in listOf("export" to frame(rendered, tick), "paused" to paused(tick))) {
+        val correct = distance(image, expected)
+        val wrong = distance(image, otherShot)
+        if (correct >= 18 || correct >= 0.5 * wrong) errors.add("$label frame $outputIndex: source $sourceIndex error $correct, other shot $wrong")
+      }
+    }
+    assertTrue("Cut frame mismatches ${errors.joinToString()}", errors.isEmpty())
     for ((request, shown, next) in listOf(Triple(50_000L, 33_334L, 66_667L), Triple(3_490_000L, 3_466_667L, 3_500_000L))) {
       val expected = paused(shown)
       assertTrue("The cut following $shown must change the image", distance(expected, paused(next)) > 20)
