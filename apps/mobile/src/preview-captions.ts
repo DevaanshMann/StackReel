@@ -1,5 +1,5 @@
 import { anchorPoint, placementMatrix, rangeContains, transformPoint } from "@stackreel/core";
-import type { Rect, RenderPlan, Size, TextLayer } from "@stackreel/core";
+import type { Matrix3, Rect, RenderPlan, Size, TextLayer } from "@stackreel/core";
 
 const singleCaptionIds = ["caption/0"];
 const segmenter =
@@ -93,6 +93,23 @@ export function captionFrame(layer: PreviewCaption, timeUs: number) {
   return frame.opacity > 0 && frame.scale > 0 ? frame : null;
 }
 
+function paintIntersectsCanvas(region: Rect, matrix: Matrix3, canvas: Size) {
+  if (region.width <= 0 || region.height <= 0) return false;
+  const [cx, cy] = transformPoint(matrix, region.x + region.width / 2, region.y + region.height / 2);
+  const dx = cx - canvas.width / 2;
+  const dy = cy - canvas.height / 2;
+  // Two rectangles overlap only if their projections overlap on both rectangles' axes.
+  function overlapsAxis(x: number, y: number) {
+    const canvasSpan = canvas.width * Math.abs(x) + canvas.height * Math.abs(y);
+    const paintSpan =
+      region.width * Math.abs(x * matrix[0] + y * matrix[3]) + region.height * Math.abs(x * matrix[1] + y * matrix[4]);
+    return 2 * Math.abs(dx * x + dy * y) < canvasSpan + paintSpan;
+  }
+  return (
+    overlapsAxis(1, 0) && overlapsAxis(0, 1) && overlapsAxis(matrix[0], matrix[3]) && overlapsAxis(matrix[1], matrix[4])
+  );
+}
+
 export function captionTarget(layer: PreviewCaption, timeUs: number, block: CaptionBlock, canvas: Size) {
   const frame = captionFrame(layer, timeUs);
   if (!frame || block.width <= 0 || block.height <= 0) return null;
@@ -102,16 +119,6 @@ export function captionTarget(layer: PreviewCaption, timeUs: number, block: Capt
   const x = xPx + frame.x * block.width;
   const y = yPx + frame.y * block.height;
   const matrix = placementMatrix(size, { anchor, rotationDeg, xPx: x, yPx: y });
-  const [centerX, centerY] = transformPoint(matrix, size.width / 2, size.height / 2);
-  const halfW = (Math.abs(matrix[0]) * size.width + Math.abs(matrix[1]) * size.height) / 2;
-  const halfH = (Math.abs(matrix[3]) * size.width + Math.abs(matrix[4]) * size.height) / 2;
-  if (
-    centerX + halfW <= 0 ||
-    centerX - halfW >= canvas.width ||
-    centerY + halfH <= 0 ||
-    centerY - halfH >= canvas.height
-  )
-    return null;
   const background = layer.style.background?.color;
   const solidPill = background && (background.length !== 9 || !background.endsWith("00"));
   let remaining = frame.characters;
@@ -134,8 +141,9 @@ export function captionTarget(layer: PreviewCaption, timeUs: number, block: Capt
       remaining -= count;
     }
   }
-  return regions.length
-    ? { x: x - ax * size.width, y: y - ay * size.height, ...size, ax, ay, rotationDeg, regions }
+  const visibleRegions = regions.filter((region) => paintIntersectsCanvas(region, matrix, canvas));
+  return visibleRegions.length
+    ? { x: x - ax * size.width, y: y - ay * size.height, ...size, ax, ay, rotationDeg, regions: visibleRegions }
     : null;
 }
 

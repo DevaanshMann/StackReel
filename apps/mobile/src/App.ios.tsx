@@ -7,7 +7,7 @@ import { Asset, requestPermissionsAsync } from "expo-media-library";
 import { isAvailableAsync, shareAsync } from "expo-sharing";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComponentRef } from "react";
-import { AccessibilityInfo, Alert, Pressable, StyleSheet, Text, View } from "react-native";
+import { AccessibilityInfo, Alert, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { ArrangeClipsSheet } from "./ArrangeClipsSheet";
 import { ClipPreview, PreviewFrame, errorMessage, tryPreviewSource } from "./ClipPreview";
 import type { ClipPreviewRef } from "./ClipPreview";
@@ -292,6 +292,9 @@ export default function App() {
   const currentSingleDrafts = useRef(singleDrafts);
   const [templateDrafts, setTemplateDrafts] = useState<TemplateDrafts | null>(null);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
+  useEffect(() => {
+    if (feedback?.kind === "error" && feedback.slotId) AccessibilityInfo.announceForAccessibility(feedback.message);
+  }, [feedback]);
   const [historyLabels, setHistoryLabels] = useState(emptyHistoryLabels);
 
   const template = editor.kind === "template" ? editor.template : null;
@@ -333,11 +336,8 @@ export default function App() {
     [singleDrafts],
   );
   const recentProject = useMemo(
-    () =>
-      templateDrafts && editor.kind === "home"
-        ? getRecentProject(lastOpened, templateDrafts, singleProjects)
-        : undefined,
-    [editor.kind, lastOpened, templateDrafts, singleProjects],
+    () => (templateDrafts ? getRecentProject(lastOpened, templateDrafts, singleProjects) : undefined),
+    [lastOpened, templateDrafts, singleProjects],
   );
   const singleProjectLabel =
     editor.kind === "single" ? singleProjects.find((project) => project.draftId === editor.draftId)?.label : undefined;
@@ -1928,9 +1928,11 @@ function HomeTabBar({
   disabled: boolean;
   onSelect: (tab: HomeTab) => void;
 }) {
+  const { width, fontScale } = useWindowDimensions();
+  const stackTabs = width / fontScale < 210;
   return (
     <View style={styles.tabBar}>
-      <View accessibilityRole="tablist" style={styles.tabRow}>
+      <View accessibilityRole="tablist" style={[styles.tabRow, stackTabs && styles.stackedTabs]}>
         {homeTabs.map(({ id, label }) => {
           const selected = id === activeTab;
           return (
@@ -1944,6 +1946,7 @@ function HomeTabBar({
               onPress={() => onSelect(id)}
               style={({ pressed }) => [
                 styles.tab,
+                stackTabs && styles.stackedTab,
                 (selected || pressed) && styles.activeTab,
                 disabled && styles.disabled,
               ]}
@@ -1977,6 +1980,8 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   tabRow: { flexDirection: "row", width: "100%", maxWidth: 440, gap: space[2] },
+  stackedTabs: { flexDirection: "column", gap: 0 },
+  stackedTab: { flex: 0, paddingVertical: space[1] },
   tab: {
     flex: 1,
     flexDirection: "row",

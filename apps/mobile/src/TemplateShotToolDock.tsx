@@ -1,15 +1,5 @@
 import { darkColors, fontSize, MIN_HIT_TARGET, radius, space } from "@stackreel/ui";
-import { useEffect } from "react";
-import {
-  AccessibilityInfo,
-  ActivityIndicator,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  useWindowDimensions,
-  View,
-} from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { textStyles } from "./Screen";
 import { ClipToolIcon } from "./SingleClipToolDock";
 import type { StoryboardShot } from "./template-storyboard";
@@ -46,9 +36,6 @@ export function TemplateShotToolDock({
   onPick: (source: VideoPickerSource) => void;
 }) {
   const { height, width, fontScale } = useWindowDimensions();
-  useEffect(() => {
-    if (error) AccessibilityInfo.announceForAccessibility(error);
-  }, [error]);
   const inlineTools = height < 480;
   const ready = shot.status === "Ready";
   const shotLabel = `shot ${shot.number}, ${shot.slot.label}`;
