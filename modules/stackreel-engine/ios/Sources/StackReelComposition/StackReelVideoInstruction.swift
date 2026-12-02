@@ -139,7 +139,7 @@ public final class StackReelVideoInstruction: NSObject, AVVideoCompositionInstru
         case .endTransition(let index): activeTransitions.remove(index)
         }
       }
-      let start = VideoCompositionBuilder.time(startUs)
+      let start = VideoCompositionBuilder.frameTime(startUs, fps: plan.canvas.fps)
       let visibleLayers = activeLayers.sorted().map { layers[$0] }
       var videoInputs: [String: VideoInput] = [:]
       for layer in visibleLayers {
@@ -151,7 +151,8 @@ public final class StackReelVideoInstruction: NSObject, AVVideoCompositionInstru
       }
       instructions.append(
         StackReelVideoInstruction(
-          timeRange: CMTimeRange(start: start, end: VideoCompositionBuilder.time(endUs)),
+          timeRange: CMTimeRange(
+            start: start, end: VideoCompositionBuilder.frameTime(endUs, fps: plan.canvas.fps)),
           canvas: plan.canvas, layers: visibleLayers,
           transitions: activeTransitions.sorted().map { transitions[$0] },
           videoInputsByLayerID: videoInputs, textTexturesByLayerID: textTexturesByLayerID,

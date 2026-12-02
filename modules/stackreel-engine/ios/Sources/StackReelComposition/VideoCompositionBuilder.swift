@@ -127,7 +127,8 @@ public enum VideoCompositionBuilder {
       }
 
       let lane = lanes[laneIndex].track
-      clips[timing.id] = try insert(source, timing: timing, media: media, into: lane)
+      clips[timing.id] = try insert(
+        source, timing: timing, media: media, into: lane, fps: plan.canvas.fps)
       // A held frame still occupies a lane for the rest of this layer's timeline interval.
       lanes[laneIndex].endUs = timing.endUs
       lanesByTrack[timing.trackId] = lanes
@@ -138,48 +139,41 @@ public enum VideoCompositionBuilder {
     let imageTextures =
       clips.isEmpty ? [:] : try ImageTexture.loadLayers(plan.layers, assetURL: assetURL)
     return VideoComposition(
-      composition: composition, timelineDuration: timelineEnd(for: plan), clipsByLayerID: clips,
+      composition: composition, timelineDuration: frameTime(plan.durationUs, fps: plan.canvas.fps),
+      clipsByLayerID: clips,
       audioMix: mix, renderPlan: plan, imageTexturesByLayerID: imageTextures)
-  }
-
-  private static func timelineEnd(for plan: RenderPlan) -> CMTime {
-    let end = time(plan.durationUs)
-    guard let fps = CMTimeScale(exactly: plan.canvas.fps), fps > 0 else { return end }
-    let frame = end.convertScale(fps, method: .roundHalfAwayFromZero)
-    // A rounded-up frame boundary can ask the reader for one sample at the exclusive end.
-    guard frame.convertScale(timescale, method: .roundHalfAwayFromZero) == end else { return end }
-    return min(end, frame)
   }
 
   private static func insert(
     _ source: SourceTiming, timing: Layer.Timing, media: SourceVideo,
-    into lane: AVMutableCompositionTrack
+    into lane: AVMutableCompositionTrack, fps: Int
   ) throws -> VideoComposition.Clip {
-    let sourceStart = time(source.sourceStartUs)
-    let sourceEnd = time(source.sourceEndUs)
+    func boundary(_ us: Int64) -> CMTime { frameTime(us, fps: fps) }
     let mediaStart = media.timeRange.start
     let mediaEnd = media.timeRange.end
     // The plan records source times to the nearest microsecond. Intersect with the track at its
     // native timescale so rounding at the boundary never inserts past the real media.
-    let insertStart = max(sourceStart, mediaStart)
-    let insertEnd = min(sourceEnd, mediaEnd)
+    let insertStart = max(boundary(source.sourceStartUs), mediaStart)
+    let insertEnd = min(boundary(source.sourceEndUs), mediaEnd)
     guard mediaStart.isNumeric, mediaEnd.isNumeric,
-      sourceStart >= mediaStart.convertScale(timescale, method: .roundHalfAwayFromZero),
-      sourceEnd <= mediaEnd.convertScale(timescale, method: .roundHalfAwayFromZero),
+      time(source.sourceStartUs)
+        >= mediaStart.convertScale(timescale, method: .roundHalfAwayFromZero),
+      time(source.sourceEndUs) <= mediaEnd.convertScale(timescale, method: .roundHalfAwayFromZero),
       insertStart < insertEnd
     else {
       throw BuildError.sourceRangeOutsideTrack(layerID: timing.id)
     }
 
-    let cursorUs = try forEachSourceEdit(source, startUs: timing.startUs, endUs: timing.endUs) {
-      edit in
-      let range = CMTimeRange(
-        start: insertStart, end: min(insertEnd, edit.source.end))
+    let cursorUs = try forEachSourceEdit(
+      source, startUs: timing.startUs, endUs: timing.endUs, timeAt: boundary
+    ) { edit in
+      let range = CMTimeRange(start: insertStart, end: min(insertEnd, edit.source.end))
       try insert(range, of: media.track, into: lane, at: edit.target)
     }
 
-    let hold = cursorUs < timing.endUs
-      ? CMTimeRange(start: time(cursorUs), end: time(timing.endUs)) : nil
+    let hold =
+      cursorUs < timing.endUs
+      ? CMTimeRange(start: boundary(cursorUs), end: boundary(timing.endUs)) : nil
     if let hold {
       // A single source-track tick contains at most one sample presentation. Stretch that
       // sample across the hold so a fresh reader or a direct seek sees the same final image.
@@ -193,7 +187,7 @@ public enum VideoCompositionBuilder {
 
     return VideoComposition.Clip(
       trackID: lane.trackID, preferredTransform: media.preferredTransform,
-      playableTimeRange: CMTimeRange(start: time(timing.startUs), end: time(cursorUs)),
+      playableTimeRange: CMTimeRange(start: boundary(timing.startUs), end: boundary(cursorUs)),
       holdTimeRange: hold)
   }
 
@@ -237,7 +231,8 @@ public enum VideoCompositionBuilder {
 
   @discardableResult
   static func forEachSourceEdit(
-    _ source: SourceTiming, startUs: Int64, endUs: Int64, _ insert: (CMTimeMapping) throws -> Void
+    _ source: SourceTiming, startUs: Int64, endUs: Int64, timeAt: (Int64) -> CMTime = time,
+    _ insert: (CMTimeMapping) throws -> Void
   ) throws -> Int64 {
     let availableUs = source.sourceEndUs - source.sourceStartUs
     let passDurationUs = (Double(availableUs) / source.rate).rounded()
@@ -251,11 +246,21 @@ public enum VideoCompositionBuilder {
         ? availableUs : boundedDuration(Double(playedUs) * source.rate, limit: availableUs)
       try insert(
         CMTimeMapping(
-          source: CMTimeRange(start: time(source.sourceStartUs), duration: time(consumedUs)),
-          target: CMTimeRange(start: time(cursorUs), duration: time(playedUs))))
+          source: CMTimeRange(
+            start: timeAt(source.sourceStartUs), end: timeAt(source.sourceStartUs + consumedUs)),
+          target: CMTimeRange(start: timeAt(cursorUs), end: timeAt(cursorUs + playedUs))))
       cursorUs += playedUs
     } while cursorUs < endUs && source.afterEnd == .loop
     return cursorUs
+  }
+
+  /// Recover a plan frame's exact rational boundary. A rounded microsecond before a tick
+  /// selects the preceding source sample; arbitrary microsecond edits keep their exact timing.
+  static func frameTime(_ us: Int64, fps: Int) -> CMTime {
+    let time = time(us)
+    guard let scale = CMTimeScale(exactly: fps), scale > 0 else { return time }
+    let frame = time.convertScale(scale, method: .roundHalfAwayFromZero)
+    return frame.convertScale(timescale, method: .roundHalfAwayFromZero) == time ? frame : time
   }
 
   static func time(_ us: Int64) -> CMTime {
