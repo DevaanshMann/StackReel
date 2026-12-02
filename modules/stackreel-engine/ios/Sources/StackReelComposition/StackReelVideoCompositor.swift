@@ -103,7 +103,9 @@ final class StackReelVideoCompositor: NSObject, AVVideoCompositing {
   }
 
   static let sRGB = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-  private let context: CIContext = {
+  // Preview, inspectors and export use independent instructions and output buffers.
+  // Share their thread-safe GPU context so each new player can reuse compiled filters.
+  private static let context: CIContext = {
     let options: [CIContextOption: Any] = [
       .cacheIntermediates: false,
       .workingColorSpace: CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
@@ -187,7 +189,7 @@ final class StackReelVideoCompositor: NSObject, AVVideoCompositing {
         }
       }
 
-      context.render(result, to: output, bounds: bounds, colorSpace: Self.sRGB)
+      Self.context.render(result, to: output, bounds: bounds, colorSpace: Self.sRGB)
       request.finish(withComposedVideoFrame: output)
     } catch {
       request.finish(with: error)
