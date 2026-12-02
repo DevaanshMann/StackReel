@@ -20,6 +20,7 @@ import androidx.media3.effect.OverlayEffect
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.inspector.FrameExtractor
 import androidx.media3.effect.Presentation
+import androidx.media3.effect.SpeedChangeEffect
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultAssetLoaderFactory
 import androidx.media3.transformer.DefaultDecoderFactory
@@ -147,7 +148,7 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
       var time = 0L
       for (layer in lane) {
         if (time < layer.start) addBlack(sequence, layer.start - time)
-        addMedia(sequence, layer, layer.end, true)
+        addMedia(sequence, layer, layer.end, true, directPlayback = direct)
         time = layer.end
       }
       if (time < durationUs) addBlack(sequence, durationUs - time)
@@ -190,7 +191,8 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
       .build()
   }
 
-  private fun addMedia(sequence: EditedMediaItemSequence.Builder, layer: JSONObject, until: Long, video: Boolean, audioRange: LongRange? = null): Long {
+  private fun addMedia(sequence: EditedMediaItemSequence.Builder, layer: JSONObject, until: Long, video: Boolean,
+                       audioRange: LongRange? = null, directPlayback: Boolean = false): Long {
     val source = layer.getJSONObject("source")
     val asset = file(layer)
     val start = source.getLong("sourceStartUs")
@@ -211,7 +213,7 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
       }
     }
     if (video && source.getString("afterEnd") == "hold" && duration - cycle > 500) {
-      addVideo(sequence, layer, asset, start, end, rate, visualEffects)
+      addVideo(sequence, layer, asset, start, end, rate, visualEffects, directPlayback)
       val holdAt = layer.start + cycle
       val id = layer.getString("id")
       val animatedHold = layer.optLong("fadeOutUs") > 0 || holdAt - layer.start < layer.optLong("fadeInUs") ||
@@ -245,7 +247,7 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
           if (boostDb > 0) add(ReelBoost(10.0.pow(boostDb.coerceAtMost(12.0) / 20)))
           add(GainProcessor(ReelGain(layer, time + head, rate)))
         }
-        if (video) addVideo(sequence, layer, asset, first, last, rate, visualEffects)
+        if (video) addVideo(sequence, layer, asset, first, last, rate, visualEffects, directPlayback)
         else sequence.addItem(clippedItem(asset, first, last, rate, false, Effects(audioEffects, emptyList())))
         if (tail > 0) sequence.addGap(tail)
       }
@@ -255,12 +257,28 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
   }
 
   private fun addVideo(sequence: EditedMediaItemSequence.Builder, layer: JSONObject, asset: File,
-                       start: Long, end: Long, rate: Double, effects: List<Effect>) {
+                       start: Long, end: Long, rate: Double, effects: List<Effect>, directPlayback: Boolean) {
     val tail = LocalMedia.cutTail(asset, start, end, (rate * 1_000_000 / fps).roundToLong())
     val prefixEnd = tail.firstOrNull() ?: end
-    val hasPrefix = tail.isEmpty() || LocalMedia.videoFrame(asset, start, start, end) < prefixEnd
+    val first = LocalMedia.videoFrame(asset, start, start, end)
+    val hasPrefix = first < prefixEnd
     if (hasPrefix) {
-      sequence.addItem(clippedItem(asset, start, prefixEnd, rate, true, Effects(emptyList(), effects)))
+      // A one-picture prefix has no motion to stream. Keep its authored interval.
+      val singleAtSpeed = abs(rate - 1) > 0.0001 &&
+        LocalMedia.videoFrame(asset, prefixEnd - 1, start, prefixEnd) == first
+      if (singleAtSpeed) {
+        val picture = retainedImage(asset, layer, first, effects)
+        sequence.addItem(imageItem(picture, ((prefixEnd - start) / rate).roundToLong().coerceAtLeast(1),
+          emptyList(), if (tail.isEmpty()) fps else 1))
+      } else {
+        // Transformer.setSpeed installs an A/V-synchronized effect that waits for
+        // audio callbacks. This video-only sequence has no audio processor to drive it.
+        // CompositionPlayer applies the speed on its media source during live playback.
+        val independentSpeed = !directPlayback && abs(rate - 1) > 0.0001
+        val videoEffects = if (independentSpeed) listOf(SpeedChangeEffect(rate.toFloat())) + effects else effects
+        sequence.addItem(clippedItem(asset, start, prefixEnd, if (independentSpeed) 1.0 else rate,
+          true, Effects(emptyList(), videoEffects)))
+      }
     }
     // Restore only reordered pictures at the boundary from the unclipped decoder.
     // Each keeps its original presentation timestamp relative to the trimmed source.
