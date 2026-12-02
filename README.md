@@ -7,10 +7,9 @@
 A free, open-source, on-device editor for vertical video (Reels, TikTok, YouTube Shorts).
 Pick a template, drop in your clips, and export. StackReel edits and renders your reel on your device.
 
-**Available on iOS as a development build.** Tap **Edit sample reel** on the **Before / After** card to try an eight-second edit with footage included in the app.
-You can also watch examples of all three templates in the gallery. Choose a template, add videos from Photos or Files,
-trim and reframe clips, and edit the template text. You can resume a saved draft, preview the reel, and export an H.264 MP4
-to share or save to Photos. Android, web, and desktop editors are planned.
+**Available on iOS as a development build.** Open **Balcony in bloom** in Studio to edit an eight-second reel with footage included. Tap the bottom caption at 0:05 to edit its words, or select a shot to adjust its trim, framing and sound. Export a vertical H.264 MP4 and share it or save it to Photos.
+
+Studio shows your recent reel and example frames for all three templates. **New reel** starts from your footage. **Projects** opens saved drafts.
 
 [Set up and run the iOS editor](#getting-started-developers) · [Try the mobile smoke test](apps/mobile/README.md#smoke-test) · [Privacy policy](docs/privacy.md) · MIT licensed
 

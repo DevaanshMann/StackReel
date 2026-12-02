@@ -1,6 +1,7 @@
 import { darkColors, fontSize, radius, space } from "@stackreel/ui";
+import { useState } from "react";
 import type { ReactNode } from "react";
-import { ActionSheetIOS, FlatList, Pressable, StyleSheet, Text, View } from "react-native";
+import { FlatList, StyleSheet, Text, TextInput, View } from "react-native";
 import { getDraftProjects } from "./draft-names";
 import { ProjectCard } from "./ProjectCard";
 import { getSingleProjectSummary, getTemplateProjectSummary } from "./project-library";
@@ -11,116 +12,11 @@ import { trimTimeLabel } from "./TemplateTrim";
 import { VideoImportActions } from "./VideoImportActions";
 import { getVideoSlots, mobileTemplates } from "./template-editor";
 import type { MobileTemplate, TemplateVideoSlot } from "./template-editor";
-import { templatePreviews } from "./template-previews";
 import type { SlotImportError } from "./template-video-import";
 import type { VideoPickerSource } from "./video-picker";
 
 const choices = mobileTemplates.map((template) => ({ template, slots: getVideoSlots(template) }));
-type SelectTemplate = (template: MobileTemplate, slots: TemplateVideoSlot[]) => void;
 type ProjectDrafts = Readonly<Record<string, Readonly<Record<string, TemplateProjectDraft>>>>;
-
-export function TemplateGallery({
-  drafts,
-  busy,
-  preparingSample,
-  sampleError,
-  onEditSample,
-  onWatchExample,
-  onNewDraft,
-  singleDraftCount,
-  onNewSingleClip,
-  onSelectTemplate,
-  onSelectSingleClip,
-}: {
-  drafts: ProjectDrafts;
-  busy: boolean;
-  preparingSample: boolean;
-  sampleError: string | undefined;
-  onEditSample: SelectTemplate;
-  onWatchExample: (template: MobileTemplate, source: number) => void;
-  onNewDraft: SelectTemplate;
-  singleDraftCount: number;
-  onNewSingleClip: () => void;
-  onSelectTemplate: SelectTemplate;
-  onSelectSingleClip: () => void;
-}) {
-  return (
-    <>
-      <Text accessibilityRole="header" style={textStyles.heading}>
-        Templates
-      </Text>
-      <View style={styles.list}>
-        {choices.map(({ template, slots }) => {
-          const count = Object.keys(drafts[template.id] ?? {}).length;
-          const source = templatePreviews[template.id];
-          const details = `${slots.length} videos · ${secondsLabel(template.durationUs)}`;
-          return (
-            <GalleryCard
-              key={template.id}
-              label={template.name}
-              details={count > 1 ? `${details} · Choose from ${count} drafts` : details}
-              description={template.description}
-              disabled={busy}
-              onPress={() => onSelectTemplate(template, slots)}
-              actions={
-                <>
-                  {source !== undefined && (
-                    <Action
-                      label="Watch example"
-                      accessibilityLabel={`Watch ${template.name} example`}
-                      testID={`watch-example-${template.id}`}
-                      onPress={() => onWatchExample(template, source)}
-                      disabled={busy}
-                    />
-                  )}
-                  {template.id === "before-after" && (
-                    <Action
-                      label={preparingSample ? "Preparing sample reel…" : "Edit sample reel"}
-                      testID="edit-sample-before-after"
-                      onPress={() => onEditSample(template, slots)}
-                      disabled={busy}
-                    />
-                  )}
-                  {count > 0 && (
-                    <Action
-                      label="New draft"
-                      accessibilityLabel={`New draft for ${template.name}`}
-                      onPress={() => onNewDraft(template, slots)}
-                      disabled={busy}
-                    />
-                  )}
-                  {template.id === "before-after" && sampleError && (
-                    <Text accessibilityRole="alert" style={textStyles.error}>
-                      {sampleError}
-                    </Text>
-                  )}
-                </>
-              }
-            />
-          );
-        })}
-      </View>
-      <GalleryCard
-        label="Single-clip editor"
-        disabled={busy}
-        details={
-          singleDraftCount > 1 ? `Choose from ${singleDraftCount} drafts` : "Trim, preview, and export one video"
-        }
-        onPress={onSelectSingleClip}
-        actions={
-          singleDraftCount > 0 && (
-            <Action
-              label="New draft"
-              accessibilityLabel="New single-clip draft"
-              onPress={onNewSingleClip}
-              disabled={busy}
-            />
-          )
-        }
-      />
-    </>
-  );
-}
 
 export function TemplateProjects({
   drafts,
@@ -147,7 +43,7 @@ export function TemplateProjects({
   onShowAll: () => void;
   onOpenDraft: (template: MobileTemplate, slots: TemplateVideoSlot[], draftId: string) => void;
   onDuplicateDraft: (template: MobileTemplate, draftId: string) => void;
-  onRenameDraft: (template: MobileTemplate, draftId: string) => void;
+  onRenameDraft: (template: MobileTemplate, draftId: string, name: string) => void;
   onDeleteDraft: (template: MobileTemplate, draftId: string, deleteTarget: string) => void;
   onBrowseTemplates: () => void;
 }) {
@@ -156,26 +52,12 @@ export function TemplateProjects({
   const rows = [...singles, ...projects];
   const title = filter === "single" ? "Single-clip drafts" : filter ? `${filter.name} drafts` : "Projects";
 
-  function showActions({ template, draftId, draft, label, deleteTarget }: (typeof projects)[number]) {
-    const actions = [
-      ...(!draft.loadError
-        ? [
-            { label: "Duplicate", run: () => onDuplicateDraft(template, draftId) },
-            { label: "Rename", run: () => onRenameDraft(template, draftId) },
-          ]
-        : []),
-      { label: "Delete", run: () => onDeleteDraft(template, draftId, deleteTarget) },
-    ];
-    ActionSheetIOS.showActionSheetWithOptions(
-      {
-        title: label,
-        options: [...actions.map((action) => action.label), "Cancel"],
-        cancelButtonIndex: actions.length,
-        destructiveButtonIndex: actions.length - 1,
-        userInterfaceStyle: "dark",
-      },
-      (index) => actions[index]?.run(),
-    );
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [nameInput, setNameInput] = useState<string | null>(null);
+
+  function closeActions() {
+    setExpanded(null);
+    setNameInput(null);
   }
 
   return (
@@ -183,6 +65,8 @@ export function TemplateProjects({
       style={styles.projectList}
       contentContainerStyle={styles.projectContent}
       data={rows}
+      keyboardShouldPersistTaps="handled"
+      automaticallyAdjustKeyboardInsets
       initialNumToRender={5}
       maxToRenderPerBatch={4}
       windowSize={3}
@@ -236,60 +120,82 @@ export function TemplateProjects({
           );
         }
         const { template, slots, draftId, draft, label } = item;
+        const key = `${template.id}/${draftId}`;
+        const open = expanded === key;
+        const rename = () => {
+          const name = nameInput?.trim();
+          if (!name || busy) return;
+          closeActions();
+          onRenameDraft(template, draftId, name);
+        };
         return (
-          <ProjectCard
-            id={`${template.id}-${draftId}`}
-            label={label}
-            kindLabel={label === template.name ? "Template" : template.name}
-            summary={getTemplateProjectSummary(slots, draft)}
-            disabled={busy}
-            copying={duplicating?.templateId === template.id && duplicating.draftId === draftId}
-            onOpen={() => onOpenDraft(template, slots, draftId)}
-            onShowActions={() => showActions(item)}
-          />
+          <View style={styles.list}>
+            <ProjectCard
+              id={`${template.id}-${draftId}`}
+              label={label}
+              kindLabel={label === template.name ? "Template" : template.name}
+              summary={getTemplateProjectSummary(slots, draft)}
+              disabled={busy}
+              copying={duplicating?.templateId === template.id && duplicating.draftId === draftId}
+              actionsExpanded={open}
+              onOpen={() => onOpenDraft(template, slots, draftId)}
+              onShowActions={() => {
+                setNameInput(null);
+                setExpanded(open ? null : key);
+              }}
+            />
+            {open &&
+              (nameInput === null ? (
+                <View style={styles.projectActions} onAccessibilityEscape={closeActions}>
+                  {!draft.loadError && (
+                    <>
+                      <Action
+                        label="Duplicate"
+                        disabled={busy}
+                        onPress={() => {
+                          closeActions();
+                          onDuplicateDraft(template, draftId);
+                        }}
+                      />
+                      <Action
+                        label="Rename"
+                        disabled={busy}
+                        onPress={() => setNameInput(draft.name ?? template.name)}
+                      />
+                    </>
+                  )}
+                  <Action
+                    label="Delete"
+                    disabled={busy}
+                    onPress={() => {
+                      closeActions();
+                      onDeleteDraft(template, draftId, item.deleteTarget);
+                    }}
+                  />
+                </View>
+              ) : (
+                <View style={styles.renameForm} onAccessibilityEscape={closeActions}>
+                  <TextInput
+                    autoFocus
+                    selectTextOnFocus
+                    accessibilityLabel="Draft name"
+                    value={nameInput}
+                    onChangeText={setNameInput}
+                    onSubmitEditing={rename}
+                    returnKeyType="done"
+                    style={styles.nameInput}
+                    selectionColor={darkColors.accent}
+                  />
+                  <View style={styles.projectActions}>
+                    <Action label="Cancel" onPress={closeActions} />
+                    <Action label="Save name" primary disabled={busy || !nameInput.trim()} onPress={rename} />
+                  </View>
+                </View>
+              ))}
+          </View>
         );
       }}
     />
-  );
-}
-
-function GalleryCard({
-  label,
-  details,
-  description,
-  disabled = false,
-  onPress,
-  actions,
-}: {
-  label: string;
-  details: string;
-  description?: string | undefined;
-  disabled?: boolean;
-  onPress: () => void;
-  actions?: ReactNode;
-}) {
-  return (
-    <View style={[styles.panel, styles.cardPanel]}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={label}
-        accessibilityState={{ disabled }}
-        disabled={disabled}
-        accessibilityHint={`${details}.${description ? ` ${description}` : ""}`}
-        onPress={onPress}
-        style={({ pressed }) => [styles.card, pressed && styles.pressed, disabled && styles.disabled]}
-      >
-        <View style={styles.cardCopy}>
-          <Text style={styles.cardTitle}>{label}</Text>
-          <Text style={styles.cardDetails}>{details}</Text>
-          {description && <Text style={textStyles.muted}>{description}</Text>}
-        </View>
-        <Text accessible={false} accessibilityElementsHidden style={styles.chevron}>
-          ›
-        </Text>
-      </Pressable>
-      {actions && <View style={styles.cardActions}>{actions}</View>}
-    </View>
   );
 }
 
@@ -450,22 +356,17 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: radius.lg,
   },
-  cardPanel: { overflow: "hidden" },
-  card: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: space[3],
-    padding: space[4],
-  },
-  cardCopy: { flex: 1, gap: space[1] },
-  cardActions: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "flex-end",
-    gap: space[2],
-    borderTopColor: darkColors.border,
-    borderTopWidth: 1,
-    padding: space[2],
+  projectActions: { flexDirection: "row", flexWrap: "wrap", gap: space[2] },
+  renameForm: { gap: space[2] },
+  nameInput: {
+    color: darkColors.text,
+    backgroundColor: darkColors.surface,
+    borderColor: darkColors.accent,
+    borderWidth: 1,
+    borderRadius: radius.md,
+    minHeight: 46,
+    padding: space[3],
+    fontSize: fontSize.md,
   },
   projectList: { alignSelf: "center", width: "100%", maxWidth: 520 },
   projectContent: { padding: space[4], gap: space[2] },
@@ -480,10 +381,6 @@ const styles = StyleSheet.create({
   projectTitle: { color: darkColors.text, fontSize: fontSize["3xl"], fontWeight: "700", flexShrink: 1 },
   emptyProjects: { padding: space[4], gap: space[3] },
   cardTitle: { color: darkColors.text, fontSize: fontSize.lg, fontWeight: "700" },
-  cardDetails: { color: darkColors.accent, fontSize: fontSize.sm, fontWeight: "600" },
-  chevron: { color: darkColors.textMuted, fontSize: fontSize.xl },
-  pressed: { backgroundColor: darkColors.elevated },
-  disabled: { opacity: 0.55 },
   slot: { padding: space[3], gap: space[2] },
   importList: { gap: space[1] },
   importRow: { flexDirection: "row", alignItems: "baseline", gap: space[2] },

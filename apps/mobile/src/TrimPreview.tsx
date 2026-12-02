@@ -4,9 +4,10 @@ import { StackReelPreviewView } from "@stackreel/engine";
 import type { StackReelPreviewViewRef } from "@stackreel/engine";
 import { darkColors, fontSize, space } from "@stackreel/ui";
 import { useLayoutEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { ClipPreview, errorMessage, PreviewFrame } from "./ClipPreview";
+import type { ClipPreviewRef } from "./ClipPreview";
 import { textStyles } from "./Screen";
 import type { ClipFrameRange } from "./clip-source";
 import { createPreviewSeeker } from "./preview-seek";
@@ -87,20 +88,24 @@ export function TrimPreview({
   canvas,
   source,
   playbackRevision,
+  previewRef,
   monitorSource,
   sourceStartFrame,
   drag,
   endStillUs,
+  initialPositionUs,
   testID,
 }: {
   canvas: Size & { fps: number };
   source: string;
   /** Replay a deliberate release at the same boundary even when the cut source is unchanged. */
   playbackRevision: number;
+  previewRef?: Ref<ClipPreviewRef>;
   monitorSource: string | null;
   sourceStartFrame: number;
-  drag: { boundary: keyof ClipFrameRange; frame: number } | null;
+  drag: { boundary: keyof ClipFrameRange; frame: number; label?: string } | null;
   endStillUs?: number | undefined;
+  initialPositionUs?: number | undefined;
   testID: string;
 }) {
   const { height } = useWindowDimensions();
@@ -116,10 +121,12 @@ export function TrimPreview({
         importantForAccessibility={monitoring ? "no-hide-descendants" : "auto"}
       >
         <ClipPreview
+          {...(previewRef !== undefined && { ref: previewRef })}
           key={`${playbackRevision}/${source}`}
           canvas={canvas}
           source={source}
           suspended={monitoring}
+          {...(initialPositionUs !== undefined && { initialPositionUs })}
           trimEndStillUs={endStillUs}
           viewport={{ maxWidth, props: { testID }, videoStyle: StyleSheet.absoluteFill }}
         />
@@ -142,7 +149,7 @@ export function TrimPreview({
           >
             {drag && (
               <>
-                <Text style={styles.label}>{isOut ? "Last frame" : "First frame"}</Text>
+                <Text style={styles.label}>{drag.label ?? (isOut ? "Last frame" : "First frame")}</Text>
                 <Text style={styles.timecode}>{trimTimecode(drag.frame - (isOut ? 1 : 0), canvas.fps)}</Text>
               </>
             )}

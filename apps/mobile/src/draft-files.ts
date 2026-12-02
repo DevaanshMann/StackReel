@@ -14,6 +14,14 @@ export function draftSnapshots(directory: Directory) {
   return snapshots.sort((a, b) => a.revision - b.revision);
 }
 
+export function lastDraftSaveTime(directory: Directory) {
+  try {
+    return draftSnapshots(directory).at(-1)?.file.modificationTime ?? 0;
+  } catch {
+    return 0;
+  }
+}
+
 export function allocateDraftMedia(directory: Directory, importedName: string) {
   directory.create({ intermediates: true, idempotent: true });
   const extension = /\.[a-z0-9]{1,10}$/i.exec(importedName)?.[0] ?? "";

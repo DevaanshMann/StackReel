@@ -1,24 +1,32 @@
 import Slider from "@react-native-community/slider";
-import { US_PER_SECOND } from "@stackreel/core";
+import { frameToUs, usToFrame, US_PER_SECOND } from "@stackreel/core";
 import { StackReelPreviewView } from "@stackreel/engine";
 import type { StackReelPreviewViewRef } from "@stackreel/engine";
-import { MIN_HIT_TARGET, darkColors, fontSize, neutral, radius, space } from "@stackreel/ui";
-import { useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { MIN_HIT_TARGET, darkColors, fontSize, radius, space } from "@stackreel/ui";
+import { useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode, Ref } from "react";
-import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import type { ViewProps, ViewStyle } from "react-native";
 import { useSafeAreaFrame, useSafeAreaInsets } from "react-native-safe-area-context";
+import { PreviewEditTargets } from "./PreviewEditTargets";
 import { ReelTimeline } from "./ReelTimeline";
 import { SafeZoneOverlay } from "./SafeZoneOverlay";
 import { Action, textStyles } from "./Screen";
+import type { CaptionBounds } from "./preview-captions";
+import { captionsAtTime, getPreviewCaptionLayers } from "./preview-captions";
 import { createPreviewSeeker } from "./preview-seek";
 import { fitPreviewCanvas } from "./template-safe-zones";
 import type { SafeZoneGuide } from "./template-safe-zones";
 import { getShotAtTime } from "./template-storyboard";
 import type { RoughCutGap, ShotTimeRange } from "./template-storyboard";
 
-type PreviewCanvas = { width: number; height: number };
-export type ClipPreviewRef = { cueShot: (timeUs: number) => void; pause: () => void; positionUs: () => number };
+type PreviewCanvas = { width: number; height: number; fps?: number };
+export type ClipPreviewRef = {
+  cueShot: (timeUs: number) => void;
+  pause: () => void;
+  positionUs: () => number;
+  visibleCaptionId: () => string | undefined;
+};
 const previewMaxWidth = 224;
 const exportRequirement = "Fill all required shots to export.";
 
@@ -31,12 +39,14 @@ export function PreviewFrame({
   children,
   maxWidth = previewMaxWidth,
   expanded = false,
+  edgeToEdge = false,
   testID,
 }: {
   canvas: PreviewCanvas;
   children: ReactNode;
   maxWidth?: number;
   expanded?: boolean;
+  edgeToEdge?: boolean;
   testID?: string | undefined;
 }) {
   const [available, setAvailable] = useState<PreviewCanvas>({ width: 0, height: 0 });
@@ -50,7 +60,14 @@ export function PreviewFrame({
       style={expanded && styles.stage}
       onLayout={expanded ? ({ nativeEvent: { layout } }) => setAvailable(layout) : undefined}
     >
-      <View testID={testID} style={[styles.frame, expanded ? [styles.fullFrame, { width, height }] : inlineSize]}>
+      <View
+        testID={testID}
+        style={[
+          styles.frame,
+          edgeToEdge && styles.fullFrame,
+          expanded ? [styles.fullFrame, { width, height }] : inlineSize,
+        ]}
+      >
         {children}
       </View>
     </View>
@@ -65,6 +82,10 @@ export function ClipPreview({
   viewport,
   shotTimeline,
   singleWorkspace = false,
+  workspaceHeight,
+  onEditCaption,
+  onEditShot,
+  editableCaptionIds,
   trimEndStillUs,
   initialPositionUs,
   roughCut,
@@ -85,6 +106,10 @@ export function ClipPreview({
       }
     | undefined;
   singleWorkspace?: boolean;
+  workspaceHeight?: number | undefined;
+  onEditCaption?: ((layerId: string) => void) | undefined;
+  onEditShot?: (() => void) | undefined;
+  editableCaptionIds?: readonly string[] | undefined;
   /** Cue the paused preview relative to this source and play from that position. */
   initialPositionUs?: number;
   /** Show the last retained frame after an Out edit, then play the cut from its beginning. */
@@ -104,6 +129,8 @@ export function ClipPreview({
   const [playing, setPlaying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showSafeZones, setShowSafeZones] = useState(false);
+  const [controlsHeight, setControlsHeight] = useState(0);
+  const [captionBounds, setCaptionBounds] = useState<CaptionBounds>({});
   const [seeker] = useState(() =>
     createPreviewSeeker({
       seek(seconds) {
@@ -132,8 +159,20 @@ export function ClipPreview({
 
   useLayoutEffect(() => () => seeker.cancel(), [seeker]);
   const visiblePosition = scrubPosition ?? position;
+  const playheadUs = Math.max(
+    0,
+    Math.min(Math.round(visiblePosition * US_PER_SECOND), Math.round(duration * US_PER_SECOND) - 1),
+  );
+  const workspace = !!shotTimeline || singleWorkspace;
+  const captionLayers = useMemo(
+    () => (workspace ? getPreviewCaptionLayers(source, editableCaptionIds) : []),
+    [source, editableCaptionIds, workspace],
+  );
+  const frameUs = canvas.fps ? frameToUs(usToFrame(playheadUs, canvas.fps), canvas.fps) : playheadUs;
+  const seeking = scrubPosition !== null || seeker.dragging || seeker.targetSeconds !== null;
+  const visibleCaptions = seeking ? [] : captionsAtTime(captionLayers, frameUs, captionBounds, canvas);
   const settleBeforeSheet = useEffectEvent(() => {
-    if (shotTimeline) {
+    if (shotTimeline || singleWorkspace) {
       // Keep the release seek queued when a tool opens before the native player catches up.
       if (seeker.dragging) seeker.jump(visiblePosition, duration);
     } else {
@@ -159,6 +198,9 @@ export function ClipPreview({
   }, [reviewedSlotId, suspended]);
 
   useImperativeHandle(ref, () => ({
+    visibleCaptionId() {
+      return visibleCaptions.at(-1)?.layer.id;
+    },
     positionUs() {
       return Math.round((cueBeforeReady.current ?? seeker.targetSeconds ?? visiblePosition) * US_PER_SECOND);
     },
@@ -200,22 +242,19 @@ export function ClipPreview({
   const insets = useSafeAreaInsets();
   // A ScrollView can offer its content the height of the entire inline editor.
   const fullHeight = Math.max(0, windowFrame.height - insets.top - insets.bottom);
-  // Leave room for the project header, transport and tool dock on shorter phones.
-  const workspaceWidth =
-    fullHeight > 0 ? Math.min(300, fullHeight * 0.53 * (canvas.width / canvas.height)) : previewMaxWidth;
-  const timelineWidth =
-    fullHeight > 0 ? Math.min(260, fullHeight * 0.42 * (canvas.width / canvas.height)) : previewMaxWidth;
-  const inlineWidth = singleWorkspace ? workspaceWidth : shotTimeline ? timelineWidth : previewMaxWidth;
+  const inlineWorkspace = workspace && !expanded;
+  // Measure the full transport including the shot picker and Dynamic Type wrapping.
+  // Keep a usable picture on short windows, where the workspace can scroll.
+  const availableHeight = workspaceHeight ?? Math.max(0, fullHeight - 144);
+  const stageHeight = Math.max(132, availableHeight - (controlsHeight || (shotTimeline ? 156 : 102)) - space[2]);
+  const inlineWidth = workspace ? stageHeight * (canvas.width / canvas.height) : previewMaxWidth;
   const seekDisabled = suspended || duration <= 0;
   const fraction = duration > 0 ? Math.max(0, Math.min(1, visiblePosition / duration)) : 0;
   // Gap ranges are half-open. A playhead parked at the end still shows the final frame.
-  const playheadUs = roughCut ? Math.min(Math.round(visiblePosition * US_PER_SECOND), roughCut.durationUs - 1) : 0;
   const activeGap =
     duration > 0 ? roughCut?.gaps.find(({ startUs, endUs }) => startUs <= playheadUs && playheadUs < endUs) : undefined;
   const gapLabel = activeGap ? describeGap(activeGap) : "";
   const positionLabel = `${timeLabel(visiblePosition)} of ${timeLabel(duration)}`;
-  const workspace = !!shotTimeline || singleWorkspace;
-  const inlineWorkspace = workspace && !expanded;
   const fullScreenControl = fullScreen && (
     <Action
       testID={expanded ? "preview-fullscreen-close" : "preview-fullscreen-open"}
@@ -225,27 +264,43 @@ export function ClipPreview({
       disabled={fullScreen.disabled}
     />
   );
-  const safeZoneControl = safeZoneGuide && (
-    <View style={styles.safeZoneControl}>
-      <Text accessibilityElementsHidden style={[textStyles.body, styles.safeZoneLabel]}>
-        Safe zones
-      </Text>
-      <Switch
+  const safeZoneControl =
+    inlineWorkspace && safeZoneGuide ? (
+      <Pressable
         testID="template-safe-zones-toggle"
-        accessibilityLabel="Safe zones"
         accessibilityRole="switch"
-        accessibilityHint={
-          safeZoneGuide.safe
-            ? "Shows where platform controls may cover the video."
-            : "Shows that platform controls may cover the entire video."
-        }
-        hitSlop={7}
-        trackColor={{ true: darkColors.accent }}
-        value={showSafeZones}
-        onValueChange={setShowSafeZones}
-      />
-    </View>
-  );
+        accessibilityLabel="Safe zones"
+        accessibilityState={{ checked: showSafeZones }}
+        onPress={() => setShowSafeZones((shown) => !shown)}
+        style={({ pressed }) => [styles.iconButton, showSafeZones && styles.selectedIcon, pressed && styles.dimmed]}
+      >
+        <View accessible={false} style={styles.safeIcon}>
+          <View style={styles.safeInset} />
+        </View>
+      </Pressable>
+    ) : (
+      safeZoneGuide && (
+        <View style={styles.safeZoneControl}>
+          <Text accessibilityElementsHidden style={[textStyles.body, styles.safeZoneLabel]}>
+            Safe zones
+          </Text>
+          <Switch
+            testID="template-safe-zones-toggle"
+            accessibilityLabel="Safe zones"
+            accessibilityRole="switch"
+            accessibilityHint={
+              safeZoneGuide.safe
+                ? "Shows where platform controls may cover the video."
+                : "Shows that platform controls may cover the entire video."
+            }
+            hitSlop={7}
+            trackColor={{ true: darkColors.accent }}
+            value={showSafeZones}
+            onValueChange={setShowSafeZones}
+          />
+        </View>
+      )
+    );
   const expandControl = inlineWorkspace && fullScreen && (
     <Pressable
       testID="preview-fullscreen-open"
@@ -254,7 +309,7 @@ export function ClipPreview({
       accessibilityState={{ disabled: fullScreen.disabled }}
       disabled={fullScreen.disabled}
       onPress={() => fullScreen.onChange(true)}
-      style={({ pressed }) => [styles.expandButton, (pressed || fullScreen.disabled) && styles.dimmed]}
+      style={({ pressed }) => [styles.iconButton, (pressed || fullScreen.disabled) && styles.dimmed]}
     >
       <View accessible={false} style={styles.expandIcon}>
         <View style={[styles.corner, styles.topLeft]} />
@@ -264,17 +319,32 @@ export function ClipPreview({
       </View>
     </Pressable>
   );
-  const playControl = (
-    <Action
-      label={playing ? "Pause" : "Play"}
+  const playDisabled = seekDisabled || scrubPosition !== null;
+  const playControl = workspace ? (
+    <Pressable
+      testID="preview-play-pause"
+      accessibilityRole="button"
+      accessibilityLabel={playing ? "Pause" : "Play"}
+      accessibilityState={{ disabled: playDisabled }}
+      disabled={playDisabled}
       onPress={togglePlayback}
-      disabled={seekDisabled || scrubPosition !== null}
-    />
+      style={({ pressed }) => [styles.playButton, (pressed || playDisabled) && styles.dimmed]}
+    >
+      {playing ? (
+        <View style={styles.pauseIcon}>
+          <View style={styles.pauseBar} />
+          <View style={styles.pauseBar} />
+        </View>
+      ) : (
+        <View style={styles.playIcon} />
+      )}
+    </Pressable>
+  ) : (
+    <Action label={playing ? "Pause" : "Play"} onPress={togglePlayback} disabled={playDisabled} />
   );
   const onStart = (fraction: number) => scrub("start", fraction);
   const onChange = (fraction: number) => scrub("change", fraction);
   const onComplete = (fraction: number) => scrub("complete", fraction);
-  const timesUnderTrack = !workspace || !!safeZoneGuide;
   const timeline = (
     <View
       style={workspace ? styles.workspaceTimeline : styles.timeline}
@@ -284,7 +354,7 @@ export function ClipPreview({
       accessibilityLabel="Video position"
       accessibilityValue={{ text: gapLabel ? `${positionLabel}. ${gapLabel}` : positionLabel }}
       accessibilityState={{ disabled: seekDisabled }}
-      accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
+      accessibilityActions={Platform.OS === "ios" ? undefined : [{ name: "increment" }, { name: "decrement" }]}
       onAccessibilityAction={({ nativeEvent: { actionName } }) => {
         if (seekDisabled || seeker.dragging || (actionName !== "increment" && actionName !== "decrement")) return;
         const step = Math.min(5, duration / 10);
@@ -300,7 +370,7 @@ export function ClipPreview({
             roughCut={roughCut}
             shotRanges={shotTimeline?.ranges}
             selectedSlotId={shotTimeline?.selectedSlotId}
-            durationUs={shotTimeline?.durationUs}
+            durationUs={shotTimeline?.durationUs ?? (duration > 0 ? Math.round(duration * US_PER_SECOND) : undefined)}
             fraction={fraction}
             disabled={seekDisabled}
             onStart={onStart}
@@ -323,7 +393,7 @@ export function ClipPreview({
             onSlidingComplete={onComplete}
           />
         )}
-        {timesUnderTrack && (
+        {!workspace && (
           <View style={styles.timestamps}>
             <Text style={styles.time}>{timeLabel(visiblePosition)}</Text>
             <Text style={styles.time}>{timeLabel(duration)}</Text>
@@ -374,18 +444,15 @@ export function ClipPreview({
       )}
       {workspace ? (
         <>
-          {!shotTimeline && timeline}
           <View style={styles.workspaceTransport}>
             {playControl}
-            {!timesUnderTrack && (
-              <Text accessibilityElementsHidden importantForAccessibility="no" style={styles.time}>
-                {timeLabel(visiblePosition)} / {timeLabel(duration)}
-              </Text>
-            )}
+            <Text accessibilityElementsHidden importantForAccessibility="no" style={styles.transportTime}>
+              {timeLabel(visiblePosition)} <Text style={styles.time}>/ {timeLabel(duration)}</Text>
+            </Text>
             {safeZoneControl}
             {inlineWorkspace ? expandControl : fullScreenControl}
           </View>
-          {shotTimeline && timeline}
+          {timeline}
           {!expanded && shotTimeline?.controls}
         </>
       ) : (
@@ -414,6 +481,7 @@ export function ClipPreview({
       {!workspace && fullScreenControl}
       <PreviewFrame
         canvas={canvas}
+        edgeToEdge={workspace}
         maxWidth={viewport?.maxWidth ?? inlineWidth}
         expanded={expanded}
         testID={fullScreen ? "preview-frame" : undefined}
@@ -440,15 +508,37 @@ export function ClipPreview({
               setError(errorMessage("Couldn’t load the preview.", nativeEvent.message));
             }}
           />
+          {inlineWorkspace && !seekDisabled && (onEditShot || onEditCaption) && (
+            <PreviewEditTargets
+              canvas={canvas}
+              layers={captionLayers}
+              targets={visibleCaptions}
+              onMeasureCaption={(id, size) =>
+                setCaptionBounds((previous) => {
+                  const current = previous[id];
+                  if (current?.width === size.width && current.height === size.height) return previous;
+                  return { ...previous, [id]: size };
+                })
+              }
+              onEditCaption={onEditCaption}
+              onEditShot={seeking ? undefined : onEditShot}
+            />
+          )}
           {viewport?.overlay}
           {showSafeZones && safeZoneGuide && <SafeZoneOverlay canvas={canvas} guide={safeZoneGuide} />}
           {duration === 0 && !error && <Text style={textStyles.muted}>Preparing preview…</Text>}
         </View>
       </PreviewFrame>
-      {fullScreen ? (
+      {inlineWorkspace ? (
+        <View
+          style={styles.workspaceControls}
+          onLayout={({ nativeEvent }) => setControlsHeight(nativeEvent.layout.height)}
+        >
+          {playbackControls}
+        </View>
+      ) : expanded ? (
         <ScrollView
-          scrollEnabled={expanded}
-          style={expanded && styles.fullTransport}
+          style={styles.fullTransport}
           contentContainerStyle={workspace ? styles.workspaceControls : styles.controls}
         >
           {playbackControls}
@@ -485,7 +575,7 @@ const styles = StyleSheet.create({
     alignSelf: "center",
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: neutral[900],
+    backgroundColor: darkColors.bg,
     borderColor: darkColors.border,
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: radius.xl,
@@ -498,10 +588,8 @@ const styles = StyleSheet.create({
   viewport: { alignItems: "center", justifyContent: "center" },
   controls: { gap: space[3] },
   previewCard: {
-    backgroundColor: darkColors.surface,
-    borderRadius: radius.xl,
-    padding: space[3],
-    gap: space[1],
+    backgroundColor: darkColors.bg,
+    gap: space[2],
   },
   workspaceControls: { gap: space[1] },
   roughCutHeader: { gap: 2, paddingVertical: space[1] },
@@ -528,14 +616,48 @@ const styles = StyleSheet.create({
   },
   transport: { flexDirection: "row", alignItems: "center", gap: space[3] },
   workspaceTimeline: { width: "100%" },
-  expandButton: {
+  iconButton: {
     width: MIN_HIT_TARGET,
     height: MIN_HIT_TARGET,
     justifyContent: "center",
     alignItems: "center",
-    borderRadius: radius.lg,
-    borderColor: darkColors.border,
-    borderWidth: 1,
+    borderRadius: radius.full,
+  },
+  selectedIcon: { backgroundColor: darkColors.elevated },
+  safeIcon: {
+    width: 15,
+    height: 21,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 3,
+    borderWidth: 1.5,
+    borderColor: darkColors.text,
+  },
+  safeInset: { width: 8, height: 11, borderWidth: 1, borderStyle: "dashed", borderColor: darkColors.text },
+  playButton: {
+    width: MIN_HIT_TARGET,
+    height: MIN_HIT_TARGET,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  playIcon: {
+    width: 0,
+    height: 0,
+    borderLeftWidth: 15,
+    borderLeftColor: darkColors.text,
+    borderTopWidth: 9,
+    borderBottomWidth: 9,
+    borderTopColor: "transparent",
+    borderBottomColor: "transparent",
+  },
+  pauseIcon: { flexDirection: "row", gap: 4 },
+  pauseBar: { width: 5, height: 18, borderRadius: 1, backgroundColor: darkColors.text },
+  transportTime: {
+    flexGrow: 1,
+    color: darkColors.text,
+    fontSize: fontSize.sm,
+    fontWeight: "600",
+    fontVariant: ["tabular-nums"],
   },
   expandIcon: { width: 18, height: 18 },
   corner: { position: "absolute", width: 7, height: 7, borderColor: darkColors.text },

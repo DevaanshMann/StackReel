@@ -1,9 +1,12 @@
 import { darkColors, fontSize, MIN_HIT_TARGET, radius, space } from "@stackreel/ui";
-import { useEffect, useMemo, useState } from "react";
-import { AccessibilityInfo, Modal, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { ComponentRef } from "react";
+import type { TextInput } from "react-native";
+import { AccessibilityInfo, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { CaptionField } from "./CaptionField";
 import { errorMessage, tryPreviewSource } from "./ClipPreview";
-import { Action, Screen, textStyles } from "./Screen";
+import { EditorInspector } from "./EditorInspector";
+import { textStyles } from "./Screen";
 import { ReelTextPreview } from "./TemplateTextPreview";
 import { canvas } from "./clip-source";
 import { captionLimit, captionParagraph } from "./single-clip-caption";
@@ -28,11 +31,12 @@ export function SingleClipCaptionEditor({
   onApply: (value: string, position: CaptionPosition) => void;
   onCancel: () => void;
 }) {
+  const input = useRef<ComponentRef<typeof TextInput>>(null);
   const [value, setValue] = useState(clip.caption ?? "");
   const [previewText, setPreviewText] = useState(clip.caption ?? "");
   const [position, setPosition] = useState<CaptionPosition>(clip.captionPosition ?? "bottom");
   const [error, setError] = useState<string | null>(null);
-  const { height, fontScale } = useWindowDimensions();
+  const { fontScale } = useWindowDimensions();
   const text = captionParagraph(value);
   const count = [...text].length;
   const overLimit = count > captionLimit;
@@ -68,22 +72,6 @@ export function SingleClipCaptionEditor({
     }
   }
 
-  const header = (
-    <View style={styles.header}>
-      <Pressable
-        accessibilityRole="button"
-        onPress={onCancel}
-        testID="single-caption-cancel"
-        style={({ pressed }) => [styles.link, pressed && styles.dimmed]}
-      >
-        <Text style={styles.linkLabel}>Cancel</Text>
-      </Pressable>
-      <Text accessibilityRole="header" style={styles.title}>
-        {clip.caption ? "Edit caption" : "Add caption"}
-      </Text>
-      <Action label="Apply caption" testID="single-caption-apply" disabled={overLimit} onPress={apply} primary />
-    </View>
-  );
   const stage = preview.error ? (
     <Text accessibilityRole="alert" style={textStyles.error}>
       {preview.error}
@@ -91,116 +79,83 @@ export function SingleClipCaptionEditor({
   ) : (
     <ReelTextPreview canvas={canvas} source={preview.source} cueUs={cueUs} testID="single-caption-preview" />
   );
-  const scrollHeader = height < 560 || fontScale > 1.5;
-
   return (
-    <Modal animationType="slide" presentationStyle="pageSheet" onRequestClose={onCancel}>
-      <Screen
-        title={null}
-        adjustForKeyboard
-        header={
-          !scrollHeader && (
-            <>
-              {header}
-              <View style={styles.pinnedStage}>{stage}</View>
-            </>
-          )
+    <EditorInspector
+      title={clip.caption ? "Edit caption" : "Add caption"}
+      preview={stage}
+      applyLabel="Apply caption"
+      applyTestID="single-caption-apply"
+      cancelTestID="single-caption-cancel"
+      onShow={() => input.current?.focus()}
+      onApply={apply}
+      onCancel={onCancel}
+      applyDisabled={overLimit}
+      keyboard
+      error={error}
+    >
+      <CaptionField
+        inputRef={input}
+        label="Caption"
+        labelAction={
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Clear caption"
+            accessibilityState={{ disabled: !value }}
+            testID="single-caption-clear"
+            disabled={!value}
+            onPress={() => edit("")}
+            style={({ pressed }) => [styles.link, (pressed || !value) && styles.dimmed]}
+          >
+            <Text style={styles.linkLabel}>Clear caption</Text>
+          </Pressable>
         }
-      >
-        {scrollHeader && (
-          <>
-            {header}
-            {stage}
-          </>
-        )}
-        <CaptionField
-          label="Caption"
-          labelAction={
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Clear caption"
-              accessibilityState={{ disabled: !value }}
-              testID="single-caption-clear"
-              disabled={!value}
-              onPress={() => edit("")}
-              style={({ pressed }) => [styles.link, (pressed || !value) && styles.dimmed]}
-            >
-              <Text style={styles.linkLabel}>Clear caption</Text>
-            </Pressable>
-          }
-          testID="single-caption-input"
-          value={value}
-          count={count}
-          maxChars={captionLimit}
-          overLimit={overLimit}
-          onChange={edit}
-        />
-        {overLimit && <Text style={textStyles.muted}>Preview shows the last valid caption.</Text>}
-        <View style={styles.placement}>
-          <Text accessibilityRole="header" style={styles.label}>
-            Position
-          </Text>
-          <View accessibilityRole="radiogroup" accessibilityLabel="Caption position" style={styles.segments}>
-            {positions.map((option) => {
-              const selected = position === option.value;
-              return (
-                <Pressable
-                  key={option.value}
-                  accessibilityRole="radio"
-                  accessibilityLabel={option.label}
-                  accessibilityState={{ checked: selected, selected }}
-                  testID={`single-caption-position-${option.value}`}
-                  onPress={() => {
-                    setPosition(option.value);
-                    setError(null);
-                  }}
-                  style={({ pressed }) => [
-                    styles.segment,
-                    { minWidth: 72 * fontScale },
-                    selected && styles.activeSegment,
-                    pressed && styles.dimmed,
-                  ]}
-                >
-                  <Text style={[styles.segmentLabel, selected && styles.activeLabel]}>{option.label}</Text>
-                </Pressable>
-              );
-            })}
-          </View>
-          <Text style={textStyles.muted}>The caption appears throughout your selected cut.</Text>
+        testID="single-caption-input"
+        value={value}
+        count={count}
+        maxChars={captionLimit}
+        overLimit={overLimit}
+        onChange={edit}
+      />
+      {overLimit && <Text style={textStyles.muted}>Preview shows the last valid caption.</Text>}
+      <View style={styles.placement}>
+        <Text accessibilityRole="header" style={styles.label}>
+          Position
+        </Text>
+        <View accessibilityRole="radiogroup" accessibilityLabel="Caption position" style={styles.segments}>
+          {positions.map((option) => {
+            const selected = position === option.value;
+            return (
+              <Pressable
+                key={option.value}
+                accessibilityRole="radio"
+                accessibilityLabel={option.label}
+                accessibilityState={{ checked: selected, selected }}
+                testID={`single-caption-position-${option.value}`}
+                onPress={() => {
+                  setPosition(option.value);
+                  setError(null);
+                }}
+                style={({ pressed }) => [
+                  styles.segment,
+                  { minWidth: 72 * fontScale },
+                  selected && styles.activeSegment,
+                  pressed && styles.dimmed,
+                ]}
+              >
+                <Text style={[styles.segmentLabel, selected && styles.activeLabel]}>{option.label}</Text>
+              </Pressable>
+            );
+          })}
         </View>
-        {error && (
-          <Text accessibilityRole="alert" style={textStyles.error}>
-            {error}
-          </Text>
-        )}
-      </Screen>
-    </Modal>
+      </View>
+    </EditorInspector>
   );
 }
 
 const styles = StyleSheet.create({
-  header: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    alignItems: "center",
-    justifyContent: "space-between",
-    columnGap: space[2],
-    paddingHorizontal: space[4],
-    paddingVertical: space[2],
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: darkColors.border,
-  },
-  title: { ...textStyles.heading, fontSize: fontSize.xl, textAlign: "center", flexShrink: 1 },
   link: { minHeight: MIN_HIT_TARGET, minWidth: MIN_HIT_TARGET, justifyContent: "center", paddingHorizontal: space[1] },
   linkLabel: { color: darkColors.accent, fontSize: fontSize.md, fontWeight: "600" },
   dimmed: { opacity: 0.55 },
-  pinnedStage: {
-    alignSelf: "center",
-    width: "100%",
-    maxWidth: 440 + 2 * space[5],
-    paddingHorizontal: space[5],
-    paddingTop: space[3],
-  },
   placement: { gap: space[2] },
   label: { ...textStyles.body, fontWeight: "600" },
   segments: {

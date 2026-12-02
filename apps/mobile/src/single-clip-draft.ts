@@ -16,6 +16,7 @@ import {
   discardFile,
   draftSnapshots,
   isPickerCacheFile,
+  lastDraftSaveTime,
   mediaName,
   pendingName,
   snapshotName,
@@ -103,6 +104,10 @@ function draftDirectory(draftId: string) {
   if (draftId === legacySingleClipDraftId) return new Directory(Paths.document, "StackReelSingleClip");
   if (typeof draftId !== "string" || !draftUuid.test(draftId)) throw new Error("Invalid single-clip draft ID.");
   return new Directory(projectsDirectory(), draftId);
+}
+
+export function singleDraftSaveTime(draftId: string) {
+  return lastDraftSaveTime(draftDirectory(draftId));
 }
 
 function existingEntry(directory: Directory) {

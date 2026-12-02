@@ -1,15 +1,5 @@
 import { darkColors, fontSize, MIN_HIT_TARGET, radius, space } from "@stackreel/ui";
-import { useEffect } from "react";
-import {
-  AccessibilityInfo,
-  ActivityIndicator,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  useWindowDimensions,
-  View,
-} from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { textStyles } from "./Screen";
 import { ClipToolIcon } from "./SingleClipToolDock";
 import type { StoryboardShot } from "./template-storyboard";
@@ -31,6 +21,7 @@ export function TemplateShotToolDock({
   onEdit,
   onText,
   onArrange,
+  onMusic,
   onPick,
 }: {
   shot: StoryboardShot;
@@ -41,13 +32,12 @@ export function TemplateShotToolDock({
   onEdit: (kind: (typeof editTools)[number]["kind"]) => void;
   onText: (() => void) | undefined;
   onArrange: (() => void) | undefined;
+  onMusic?: (() => void) | undefined;
   onPick: (source: VideoPickerSource) => void;
 }) {
-  const { height, fontScale } = useWindowDimensions();
-  useEffect(() => {
-    if (error) AccessibilityInfo.announceForAccessibility(error);
-  }, [error]);
-  const compact = height < 480;
+  const { height, width, fontScale } = useWindowDimensions();
+  const largeText = fontScale > 1.5;
+  const inlineTools = height < 480;
   const ready = shot.status === "Ready";
   const shotLabel = `shot ${shot.number}, ${shot.slot.label}`;
   const pickAction = shot.status === "Empty" ? "Add video" : recoverable ? "Relink original" : "Replace video";
@@ -85,8 +75,10 @@ export function TemplateShotToolDock({
       ]
     : shotActions;
 
-  // Allow the longest label to grow with Dynamic Type. Short windows keep a single scrollable row.
-  const buttonWidth = 56 * fontScale + (compact ? 40 : space[4]);
+  // At accessibility sizes the tools join the editor's vertical reading order.
+  const availableWidth = Math.min(width - 2 * space[3], 440);
+  const buttonWidth = Math.max(MIN_HIT_TARGET, 54 * fontScale + (inlineTools ? 44 : space[4]));
+  const scrollTools = actions.length * buttonWidth + (actions.length - 1) * space[1] > availableWidth;
   const buttons = actions.map(({ id, label, accessibilityLabel, icon, importing, onPress }) => (
     <Pressable
       key={id === "text" ? id : `${shot.slot.id}/${id}`}
@@ -98,8 +90,8 @@ export function TemplateShotToolDock({
       onPress={onPress}
       style={({ pressed }) => [
         styles.button,
-        { flexBasis: buttonWidth },
-        (compact || !ready) && styles.inline,
+        largeText ? styles.fullWidthTool : { minWidth: buttonWidth },
+        (largeText || inlineTools || !ready) && styles.inline,
         pressed && styles.pressed,
         busy && styles.disabled,
       ]}
@@ -118,26 +110,41 @@ export function TemplateShotToolDock({
       style={styles.dock}
     >
       <View style={styles.content}>
-        <View style={styles.heading}>
-          <View style={styles.shotInfo}>
+        <View style={largeText ? styles.stackedHeading : styles.heading}>
+          <View style={!largeText && styles.shotInfo}>
             <Text accessibilityRole="header" style={styles.title}>
               Shot {shot.number} · {shot.slot.label}
             </Text>
             {!ready && <Text style={styles.context}>{pickAction}</Text>}
           </View>
-          {onArrange && (
-            <Pressable
-              testID="template-arrange-clips"
-              accessibilityRole="button"
-              accessibilityLabel="Arrange clips"
-              accessibilityState={{ disabled: busy }}
-              disabled={busy}
-              onPress={onArrange}
-              style={({ pressed }) => [styles.arrange, (pressed || busy) && styles.disabled]}
-            >
-              <Text style={styles.arrangeLabel}>Arrange clips</Text>
-            </Pressable>
-          )}
+          <View style={[styles.secondary, largeText && styles.wrap]}>
+            {onMusic && (
+              <Pressable
+                testID="template-music-open"
+                accessibilityRole="button"
+                accessibilityLabel="Edit soundtrack"
+                accessibilityState={{ disabled: busy }}
+                disabled={busy}
+                onPress={onMusic}
+                style={({ pressed }) => [styles.arrange, (pressed || busy) && styles.disabled]}
+              >
+                <Text style={styles.arrangeLabel}>Music</Text>
+              </Pressable>
+            )}
+            {onArrange && (
+              <Pressable
+                testID="template-arrange-clips"
+                accessibilityRole="button"
+                accessibilityLabel="Arrange clips"
+                accessibilityState={{ disabled: busy }}
+                disabled={busy}
+                onPress={onArrange}
+                style={({ pressed }) => [styles.arrange, (pressed || busy) && styles.disabled]}
+              >
+                <Text style={styles.arrangeLabel}>Arrange</Text>
+              </Pressable>
+            )}
+          </View>
         </View>
         {error && (
           <ScrollView style={[styles.scroll, { maxHeight: height * 0.18 }]} keyboardShouldPersistTaps="handled">
@@ -146,7 +153,9 @@ export function TemplateShotToolDock({
             </Text>
           </ScrollView>
         )}
-        {compact ? (
+        {largeText ? (
+          <View>{buttons}</View>
+        ) : scrollTools ? (
           <ScrollView
             horizontal
             keyboardShouldPersistTaps="handled"
@@ -173,6 +182,9 @@ const styles = StyleSheet.create({
     paddingVertical: space[1],
   },
   content: { width: "100%", maxWidth: 440, gap: space[1] },
+  stackedHeading: { gap: space[1] },
+  wrap: { flexWrap: "wrap" },
+  fullWidthTool: { flex: 0, width: "100%" },
   heading: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -180,17 +192,17 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     columnGap: space[2],
   },
-  shotInfo: { flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: space[2], flexShrink: 1 },
+  shotInfo: { flex: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: space[2] },
+  secondary: { flexDirection: "row", alignItems: "center" },
   arrange: { minHeight: MIN_HIT_TARGET, justifyContent: "center", paddingHorizontal: space[2] },
-  arrangeLabel: { color: darkColors.accent, fontSize: fontSize.sm, fontWeight: "600" },
-  title: { color: darkColors.text, fontSize: fontSize.sm, fontWeight: "600", flexShrink: 1 },
+  arrangeLabel: { color: darkColors.textMuted, fontSize: fontSize.sm, fontWeight: "600" },
+  title: { color: darkColors.text, fontSize: fontSize.md, fontWeight: "700", flexShrink: 1 },
   context: { color: darkColors.textMuted, fontSize: fontSize.sm, flexShrink: 1 },
-  row: { flexDirection: "row", flexWrap: "wrap", gap: space[1] },
+  row: { flexDirection: "row", gap: space[1] },
   scroll: { flexGrow: 0 },
   compactRow: { flexGrow: 1, flexDirection: "row", gap: space[1] },
   button: {
-    flexGrow: 1,
-    minWidth: MIN_HIT_TARGET,
+    flex: 1,
     minHeight: MIN_HIT_TARGET,
     alignItems: "center",
     justifyContent: "center",
@@ -198,7 +210,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: space[2],
     paddingVertical: space[1],
     borderRadius: radius.md,
-    backgroundColor: darkColors.surface,
   },
   inline: { flexDirection: "row" },
   pressed: { backgroundColor: darkColors.elevated },
