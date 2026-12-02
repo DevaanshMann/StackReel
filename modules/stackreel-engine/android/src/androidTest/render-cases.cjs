@@ -129,14 +129,20 @@ const highRate = createTrimmedClipSource(
   { startFrame: 45, endFrame: 75 },
 );
 writeFileSync(path.join(destination, "shifted-60fps.json"), highRate);
-writeFileSync(
-  path.join(destination, "numbered-24fps.json"),
-  createTrimmedClipSource(
-    "numbered.mp4",
-    { width: 160, height: 288, startUs: 0, durationUs: 1_000_000 },
-    { startFrame: 0, endFrame: 30 },
-  ),
-);
+for (const [id, startFrame, endFrame] of [
+  ["numbered-24fps", 0, 30],
+  ["numbered-from-100ms", 3, 9],
+  ["numbered-between-samples", 14, 15],
+]) {
+  writeFileSync(
+    path.join(destination, `${id}.json`),
+    createTrimmedClipSource(
+      "numbered.mp4",
+      { width: 160, height: 288, startUs: 0, durationUs: 1_000_000 },
+      { startFrame, endFrame },
+    ),
+  );
+}
 // Obvious hard cuts occur at the following frame after each fractional seek under test.
 const cutShots = [2, 103, 15].map((frames, index) => ({ id: `shot-${index + 1}`, frames }));
 const cutTemplate = footageTemplate(cutShots);

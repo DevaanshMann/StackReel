@@ -53,12 +53,12 @@ class GalleryRenderTest {
     return target
   }
 
-  private fun reel(id: String, outputWidth: Int? = null): ReelComposition {
+  private fun reel(id: String, outputWidth: Int? = null, inputs: Map<String, File> = emptyMap()): ReelComposition {
     val source = JSONObject(asset("$id.json").readText())
     val bindings = source.getJSONObject("assets")
     for (key in bindings.keys().asSequence().toList()) {
       val name = bindings.getString(key)
-      val input = when {
+      val input = inputs[name] ?: when {
         name in setOf("short-before.mp4", "gapped.mp4", "tone.mp4", "shifted-60fps.mp4", "numbered.mp4") -> File(directory, name)
         key == "slot:item1" -> File(directory, "winner.mp4").also {
           val picture = encode(reel("winner-source").build(), "winner-picture.mp4")
@@ -299,6 +299,46 @@ class GalleryRenderTest {
     File(directory, "frame-numbers.txt").writeText("Source $expected\nExport $exportFrames\nPaused $previewFrames\n")
     assertEquals("Decoded source indices on the 30 fps export", expected, exportFrames)
     assertEquals("Decoded paused and exported indices on all 30 ticks", exportFrames, previewFrames)
+  }
+
+  @Test fun oneTimelineFrameBetweenSourceSamplesUsesTheFrameVisibleAtTrimIn() {
+    val source = File(directory, "numbered.mp4")
+    writeNumberedVideo(source)
+    assertEquals(11, sourceFrameNumber(frame(source, 458_333)))
+    assertEquals(12, sourceFrameNumber(frame(source, 500_000)))
+    val selection = reel("numbered-between-samples", 270)
+    val output = export(selection)
+    verifyCadence(output, 1)
+    val exported = sourceFrameNumber(frame(output, 0))
+    val paused = sourceFrameNumber(runBlocking { ReelStill(context, selection).render(0) })
+    assertEquals("The selected 466,667–500,000 us interval ends before physical frame 12", 11, exported)
+    assertEquals("Paused selection should match its one-frame export", exported, paused)
+  }
+
+  @Test fun changingTrimInSelectsTheCorrectSourceInBothPreviewCacheOrders() {
+    val first = File(directory, "numbered.mp4")
+    writeNumberedVideo(first)
+    val second = first.copyTo(File(directory, "same-footage-at-another-path.mp4"))
+    assertEquals(2, sourceFrameNumber(frame(first, 83_333)))
+    assertEquals(3, sourceFrameNumber(frame(first, 125_000)))
+    val full = encode(reel("numbered-24fps", 270).build(), "full.mp4")
+    val trimmed = encode(reel("numbered-from-100ms", 270).build(), "trimmed.mp4")
+    assertEquals(2, sourceFrameNumber(frame(full, 100_000)))
+    assertEquals(3, sourceFrameNumber(frame(trimmed, 0)))
+
+    fun read(source: File, trimmedFirst: Boolean): List<Int> {
+      val input = mapOf("numbered.mp4" to source)
+      val fullStill = ReelStill(context, reel("numbered-24fps", 270, input))
+      val trimStill = ReelStill(context, reel("numbered-from-100ms", 270, input))
+      return runBlocking {
+        if (trimmedFirst) listOf(sourceFrameNumber(trimStill.render(0)), sourceFrameNumber(fullStill.render(100_000)))
+        else listOf(sourceFrameNumber(fullStill.render(100_000)), sourceFrameNumber(trimStill.render(0)))
+      }
+    }
+    val fullFirst = read(first, false)
+    val trimFirst = read(second, true)
+    assertEquals("Full then trimmed", listOf(2, 3), fullFirst)
+    assertEquals("Trimmed then full", listOf(3, 2), trimFirst)
   }
 
   @Test fun pausedPreviewCanLeaveAMissingShotAndShowHealthyFootageAgain() {
