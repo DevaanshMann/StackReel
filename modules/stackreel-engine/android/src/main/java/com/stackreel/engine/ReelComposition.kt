@@ -174,6 +174,16 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
     val cycle = ((end - start) / rate).roundToLong().coerceAtLeast(1)
     val visualEffects = if (video) framing(layer) else emptyList()
     val duration = until - layer.start
+    if (video) {
+      val first = LocalMedia.videoFrame(asset, start, start, end)
+      if (first < start) {
+        // Both trim boundaries fall between source timestamps. The compositor
+        // receives the picture already on screen for the exact authored duration.
+        val representative = retainedImage(asset, layer, first, visualEffects)
+        sequence.addItem(imageItem(representative, duration, emptyList()))
+        return until
+      }
+    }
     if (video && source.getString("afterEnd") == "hold" && duration - cycle > 500) {
       sequence.addItem(clippedItem(asset, start, end, rate, true, Effects(emptyList(), visualEffects)))
       val holdAt = layer.start + cycle
@@ -186,14 +196,7 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
       }
       // A following cut or a transform during the hold needs timestamped frames of its own.
       val last = LocalMedia.videoFrame(asset, end - 1, start, end)
-      val key = listOf("held-v2", asset.path, asset.length(), asset.lastModified(), last,
-        layer.getString("fit"), layer.getJSONObject("cropPx"), outputWidth, outputHeight).joinToString("|")
-      val still = stillFile(key) {
-        FrameExtractor.Builder(application, MediaItem.fromUri(Uri.fromFile(asset)))
-          .setSeekParameters(SeekParameters.EXACT).setEffects(visualEffects).build().use {
-            it.getFrame(last / 1000).get().bitmap
-          }
-      }
+      val still = retainedImage(asset, layer, last, visualEffects)
       sequence.addItem(imageItem(still, duration - cycle, emptyList()))
       return until
     }
@@ -222,6 +225,17 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
       time += length
     } while (time < until && source.getString("afterEnd") == "loop")
     return time
+  }
+
+  private fun retainedImage(asset: File, layer: JSONObject, pts: Long, effects: List<Effect>): File {
+    val key = listOf("held-v2", asset.path, asset.length(), asset.lastModified(), pts,
+      layer.getString("fit"), layer.getJSONObject("cropPx"), outputWidth, outputHeight).joinToString("|")
+    return stillFile(key) {
+      FrameExtractor.Builder(application, MediaItem.fromUri(Uri.fromFile(asset)))
+        .setSeekParameters(SeekParameters.EXACT).setEffects(effects).build().use {
+          it.getFrame(pts / 1000).get().bitmap
+        }
+    }
   }
 
   private fun clippedItem(asset: File, start: Long, end: Long, rate: Double, video: Boolean, effects: Effects): EditedMediaItem {

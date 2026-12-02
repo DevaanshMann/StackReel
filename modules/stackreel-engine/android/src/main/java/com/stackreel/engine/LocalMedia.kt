@@ -96,10 +96,12 @@ internal object LocalMedia {
       extractor.selectTrack(track)
       extractor.seekTo(target, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
       var best = -1L
+      var preceding = -1L
       var distance = Long.MAX_VALUE
       var followingSync = false
       while (extractor.sampleTime >= 0) {
         val pts = extractor.sampleTime
+        if (pts < startUs) preceding = maxOf(preceding, pts)
         if (pts in startUs until endUs) {
           val difference = kotlin.math.abs(pts - target)
           if (difference < distance || difference == distance && pts < best) {
@@ -115,6 +117,9 @@ internal object LocalMedia {
         }
         if (!extractor.advance()) break
       }
+      // A short cut can start and finish inside one source frame. That frame
+      // continues to be displayed until the next sample, including across the cut.
+      if (best < 0) best = preceding
       require(best >= 0) { "The trim contains no playable video frame." }
       return best
     } finally {

@@ -60,7 +60,7 @@ internal class ReelStill(private val context: Context, private val reel: ReelCom
       source.getString("afterEnd") == "loop" -> start + elapsed % (end - start)
       else -> end - 1
     }
-    val key = listOf(asset.path, asset.length(), asset.lastModified(), sourceUs, shot.getString("fit"),
+    val key = listOf(asset.path, asset.length(), asset.lastModified(), start, end, sourceUs, shot.getString("fit"),
       shot.getJSONObject("cropPx"), reel.outputWidth, reel.outputHeight).joinToString("|")
     frames.get(key)?.let { return it }
     val media = MediaItem.fromUri(Uri.fromFile(asset))

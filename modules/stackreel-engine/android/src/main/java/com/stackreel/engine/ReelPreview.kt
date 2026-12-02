@@ -231,7 +231,7 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
           }
           override fun onRenderedFirstFrame() { playedFrame = true }
           override fun onPlaybackStateChanged(state: Int) {
-            if (value === player && state == Player.STATE_ENDED) {
+            if (value === player && state == Player.STATE_ENDED && pendingSeek == null) {
               positionUs = plan.durationUs
               reportPosition()
             }
