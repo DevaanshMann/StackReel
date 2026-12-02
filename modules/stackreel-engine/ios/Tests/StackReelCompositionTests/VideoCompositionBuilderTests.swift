@@ -1,4 +1,5 @@
-import AVFoundation
+// Older SDKs import loadTracks as nonisolated without annotating its AVAssetTrack results.
+@preconcurrency import AVFoundation
 import ImageIO
 import StackReelPlan
 import UniformTypeIdentifiers
@@ -124,11 +125,7 @@ final class VideoCompositionBuilderTests: XCTestCase {
     for (origin, leadFrames, firstFrame, step, offsetUs) in [
       (0, 0, 37, 1, 0), (3, 2, 37, 2, 0), (0, 1, 38, 1, 0), (3, 0, 37, 1, -100),
     ] {
-      let movie = try await makeMovie(
-        sourceOriginFrame: origin,
-        framePixel: { frame, x, _ in
-          frame & (1 << (x / 4)) == 0 ? (0, 0, 0) : (255, 255, 255)
-        })
+      let movie = try await makeCounterMovie(sourceOriginFrame: origin)
       let sourceTracks = try await AVURLAsset(url: movie).loadTracks(withMediaType: .video)
       let sourceTrack = try XCTUnwrap(sourceTracks.first)
       // The fixture has a leading empty movie edit when its first playable sample is delayed.
@@ -146,33 +143,63 @@ final class VideoCompositionBuilderTests: XCTestCase {
         sourceEnd: us(origin + leadFrames))
       let plan = try decodePlan(
         duration: duration, layers: leadFrames > 0 ? [lead, layer] : [layer])
-      let composition = try await VideoCompositionBuilder.build(plan) { _ in movie }
-      let output = movie.deletingLastPathComponent().appendingPathComponent(
-        UUID().uuidString + ".mp4")
-      try await composition.exportMP4(to: output)
-      let asset = AVURLAsset(url: output)
-      let tracks = try await asset.loadTracks(withMediaType: .video)
-      let track = try XCTUnwrap(tracks.first)
-      let reader = try AVAssetReader(asset: asset)
-      let decoded = AVAssetReaderTrackOutput(
-        track: track,
-        outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
-      reader.add(decoded)
-      guard reader.startReading() else { throw reader.error ?? TestError.cannotReadComposition }
-      var numbers: [Int] = []
-      while let sample = decoded.copyNextSampleBuffer() {
-        var number = 0
-        for bit in 0..<7 where try pixel(sample.imageBuffer, x: bit * 4 + 2)[0] > 127 {
-          number |= 1 << bit
-        }
-        numbers.append(number)
-      }
-      XCTAssertEqual(reader.status, .completed)
+      let numbers = try await exportedCounters(plan, movie: movie)
       let expected = (0..<count).map { firstFrame - origin + $0 * step - (offsetUs < 0 ? 1 : 0) }
       XCTAssertEqual(
         numbers, Array(0..<leadFrames) + expected,
         "Lead \(leadFrames), source \(firstFrame), rate \(step), offset \(offsetUs) µs")
     }
+  }
+
+  @MainActor
+  func testFastCutAndRepeatedLoopUseExactSourcePassDurations() async throws {
+    let movie = try await makeCounterMovie()
+    let fast = clip(0, start: 0, end: 133_333, sourceStart: 0, sourceEnd: 266_667, rate: 2)
+    let fastNumbers = try await exportedCounters(
+      decodePlan(duration: 133_333, layers: [fast]), movie: movie)
+    XCTAssertEqual(fastNumbers, [0, 2, 4, 6])
+
+    let loop = clip(
+      0, start: 0, end: 800_000, sourceStart: 33_333, sourceEnd: 100_000, fitMode: "loop")
+    let loopNumbers = try await exportedCounters(
+      decodePlan(duration: 800_000, layers: [loop]), movie: movie)
+    XCTAssertEqual(loopNumbers, (0..<24).map { 1 + $0 % 2 })
+  }
+
+  @MainActor
+  private func makeCounterMovie(sourceOriginFrame: Int = 0) async throws -> URL {
+    try await makeMovie(
+      sourceOriginFrame: sourceOriginFrame,
+      framePixel: { frame, x, _ in
+        frame & (1 << (x / 4)) == 0 ? (0, 0, 0) : (255, 255, 255)
+      })
+  }
+
+  @MainActor
+  private func exportedCounters(_ plan: RenderPlan, movie: URL) async throws -> [Int] {
+    let composition = try await VideoCompositionBuilder.build(plan) { _ in movie }
+    let output = movie.deletingLastPathComponent().appendingPathComponent(
+      UUID().uuidString + ".mp4")
+    try await composition.exportMP4(to: output)
+    let asset = AVURLAsset(url: output)
+    let tracks = try await asset.loadTracks(withMediaType: .video)
+    let track = try XCTUnwrap(tracks.first)
+    let reader = try AVAssetReader(asset: asset)
+    let decoded = AVAssetReaderTrackOutput(
+      track: track,
+      outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+    reader.add(decoded)
+    guard reader.startReading() else { throw reader.error ?? TestError.cannotReadComposition }
+    var numbers: [Int] = []
+    while let sample = decoded.copyNextSampleBuffer() {
+      var number = 0
+      for bit in 0..<7 where try pixel(sample.imageBuffer, x: bit * 4 + 2)[0] > 127 {
+        number |= 1 << bit
+      }
+      numbers.append(number)
+    }
+    XCTAssertEqual(reader.status, .completed)
+    return numbers
   }
 
   @MainActor

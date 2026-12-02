@@ -164,16 +164,15 @@ public enum VideoCompositionBuilder {
       throw BuildError.sourceRangeOutsideTrack(layerID: timing.id)
     }
 
-    let cursorUs = try forEachSourceEdit(
+    let playableEnd = try forEachSourceEdit(
       source, startUs: timing.startUs, endUs: timing.endUs, timeAt: boundary
     ) { edit in
       let range = CMTimeRange(start: insertStart, end: min(insertEnd, edit.source.end))
       try insert(range, of: media.track, into: lane, at: edit.target)
     }
 
-    let hold =
-      cursorUs < timing.endUs
-      ? CMTimeRange(start: boundary(cursorUs), end: boundary(timing.endUs)) : nil
+    let end = boundary(timing.endUs)
+    let hold = playableEnd < end ? CMTimeRange(start: playableEnd, end: end) : nil
     if let hold {
       // A single source-track tick contains at most one sample presentation. Stretch that
       // sample across the hold so a fresh reader or a direct seek sees the same final image.
@@ -187,7 +186,7 @@ public enum VideoCompositionBuilder {
 
     return VideoComposition.Clip(
       trackID: lane.trackID, preferredTransform: media.preferredTransform,
-      playableTimeRange: CMTimeRange(start: boundary(timing.startUs), end: boundary(cursorUs)),
+      playableTimeRange: CMTimeRange(start: boundary(timing.startUs), end: playableEnd),
       holdTimeRange: hold)
   }
 
@@ -231,27 +230,56 @@ public enum VideoCompositionBuilder {
 
   @discardableResult
   static func forEachSourceEdit(
-    _ source: SourceTiming, startUs: Int64, endUs: Int64, timeAt: (Int64) -> CMTime = time,
+    _ source: SourceTiming, startUs: Int64, endUs: Int64, timeAt: (Int64) -> CMTime,
     _ insert: (CMTimeMapping) throws -> Void
-  ) throws -> Int64 {
-    let availableUs = source.sourceEndUs - source.sourceStartUs
-    let passDurationUs = (Double(availableUs) / source.rate).rounded()
-    var cursorUs = startUs
+  ) throws -> CMTime {
+    let sourceRange = CMTimeRange(
+      start: timeAt(source.sourceStartUs), end: timeAt(source.sourceEndUs))
+    let target = CMTimeRange(start: timeAt(startUs), end: timeAt(endUs))
+    // The resolver can express a whole-window fit as a ratio of independently rounded plan
+    // endpoints. Both original windows are available here, including their exact frame lengths.
+    let wholeWindowRate =
+      Double(source.sourceEndUs - source.sourceStartUs) / Double(endUs - startUs)
+    let pass =
+      source.rate == wholeWindowRate
+      ? target.duration : scale(sourceRange.duration, by: source.rate, dividing: true)
+    let passDuration = pass.isNumeric ? max(pass, time(1)) : pass
+
+    var cursor = target.start
     repeat {
       try Task.checkCancellation()
-      let remainingUs = endUs - cursorUs
-      let playedUs = boundedDuration(passDurationUs, limit: remainingUs)
-      let consumedUs =
-        passDurationUs <= Double(remainingUs)
-        ? availableUs : boundedDuration(Double(playedUs) * source.rate, limit: availableUs)
+      let remaining = target.end - cursor
+      let completePass = passDuration.isNumeric && passDuration <= remaining
+      let end = completePass ? cursor + passDuration : target.end
+      let sourceEnd: CMTime
+      if completePass {
+        sourceEnd = sourceRange.end
+      } else {
+        let consumed = max(time(1), scale(remaining, by: source.rate))
+        sourceEnd = min(sourceRange.end, sourceRange.start + consumed)
+      }
       try insert(
         CMTimeMapping(
-          source: CMTimeRange(
-            start: timeAt(source.sourceStartUs), end: timeAt(source.sourceStartUs + consumedUs)),
-          target: CMTimeRange(start: timeAt(cursorUs), end: timeAt(cursorUs + playedUs))))
-      cursorUs += playedUs
-    } while cursorUs < endUs && source.afterEnd == .loop
-    return cursorUs
+          source: CMTimeRange(start: sourceRange.start, end: sourceEnd),
+          target: CMTimeRange(start: cursor, end: end)))
+      cursor = end
+    } while cursor < target.end && source.afterEnd == .loop
+    return cursor
+  }
+
+  private static func scale(_ duration: CMTime, by rate: Double, dividing: Bool = false) -> CMTime {
+    // Use a rational multiplier for ordinary playback rates. In particular, half of a
+    // 1/30-second frame is exactly 1/60, and successive loop passes must keep that fraction.
+    let fraction = CMTime(seconds: rate, preferredTimescale: timescale)
+    if fraction.isNumeric, fraction.seconds == rate,
+      let numerator = Int32(exactly: fraction.value), numerator > 0
+    {
+      return CMTimeMultiplyByRatio(
+        duration,
+        multiplier: dividing ? fraction.timescale : numerator,
+        divisor: dividing ? numerator : fraction.timescale)
+    }
+    return CMTimeMultiplyByFloat64(duration, multiplier: dividing ? 1 / rate : rate)
   }
 
   /// Recover a plan frame's exact rational boundary. A rounded microsecond before a tick
@@ -267,8 +295,4 @@ public enum VideoCompositionBuilder {
     CMTime(value: us, timescale: timescale)
   }
 
-  private static func boundedDuration(_ duration: Double, limit: Int64) -> Int64 {
-    let rounded = duration.rounded()
-    return rounded >= Double(limit) ? limit : max(1, Int64(rounded))
-  }
 }
