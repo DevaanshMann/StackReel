@@ -285,7 +285,15 @@ class GalleryRenderTest {
       val expected = paused(shown)
       assertTrue("The cut following $shown must change the image", distance(expected, paused(next)) > 20)
       assertTrue("Paused $request should still display the frame at $shown", expected.sameAs(paused(request)))
-      assertTrue("Paused and exported frames differ at $request", distance(expected, frame(rendered, shown)) < 12)
+      val output = frame(rendered, shown)
+      val source = if (request < 66_667) frame(before, shown) else frame(after, shown - 66_667)
+      val delta = distance(expected, output)
+      if (InstrumentationRegistry.getArguments().getString("keepRenders") == "true") {
+        for ((name, bitmap) in listOf("paused" to expected, "export" to output, "source" to source)) {
+          File(directory, "$request-$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+      }
+      assertTrue("At $request us paused/export error $delta, paused/source ${distance(expected, source)}, export/source ${distance(output, source)}", delta < 12)
     }
     // The source also has two distinct adjacent frames on continuous camera footage at these times.
     // Their PTS straddle a millisecond boundary in Media3's still-image extraction API.
