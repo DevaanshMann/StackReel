@@ -127,7 +127,8 @@ public enum VideoCompositionBuilder {
       }
 
       let lane = lanes[laneIndex].track
-      clips[timing.id] = try insert(source, timing: timing, media: media, into: lane)
+      clips[timing.id] = try insert(
+        source, timing: timing, media: media, into: lane, fps: plan.canvas.fps)
       // A held frame still occupies a lane for the rest of this layer's timeline interval.
       lanes[laneIndex].endUs = timing.endUs
       lanesByTrack[timing.trackId] = lanes
@@ -138,48 +139,40 @@ public enum VideoCompositionBuilder {
     let imageTextures =
       clips.isEmpty ? [:] : try ImageTexture.loadLayers(plan.layers, assetURL: assetURL)
     return VideoComposition(
-      composition: composition, timelineDuration: timelineEnd(for: plan), clipsByLayerID: clips,
+      composition: composition, timelineDuration: frameTime(plan.durationUs, fps: plan.canvas.fps),
+      clipsByLayerID: clips,
       audioMix: mix, renderPlan: plan, imageTexturesByLayerID: imageTextures)
-  }
-
-  private static func timelineEnd(for plan: RenderPlan) -> CMTime {
-    let end = time(plan.durationUs)
-    guard let fps = CMTimeScale(exactly: plan.canvas.fps), fps > 0 else { return end }
-    let frame = end.convertScale(fps, method: .roundHalfAwayFromZero)
-    // A rounded-up frame boundary can ask the reader for one sample at the exclusive end.
-    guard frame.convertScale(timescale, method: .roundHalfAwayFromZero) == end else { return end }
-    return min(end, frame)
   }
 
   private static func insert(
     _ source: SourceTiming, timing: Layer.Timing, media: SourceVideo,
-    into lane: AVMutableCompositionTrack
+    into lane: AVMutableCompositionTrack, fps: Int
   ) throws -> VideoComposition.Clip {
-    let sourceStart = time(source.sourceStartUs)
-    let sourceEnd = time(source.sourceEndUs)
+    func boundary(_ us: Int64) -> CMTime { frameTime(us, fps: fps) }
     let mediaStart = media.timeRange.start
     let mediaEnd = media.timeRange.end
     // The plan records source times to the nearest microsecond. Intersect with the track at its
     // native timescale so rounding at the boundary never inserts past the real media.
-    let insertStart = max(sourceStart, mediaStart)
-    let insertEnd = min(sourceEnd, mediaEnd)
+    let insertStart = max(boundary(source.sourceStartUs), mediaStart)
+    let insertEnd = min(boundary(source.sourceEndUs), mediaEnd)
     guard mediaStart.isNumeric, mediaEnd.isNumeric,
-      sourceStart >= mediaStart.convertScale(timescale, method: .roundHalfAwayFromZero),
-      sourceEnd <= mediaEnd.convertScale(timescale, method: .roundHalfAwayFromZero),
+      time(source.sourceStartUs)
+        >= mediaStart.convertScale(timescale, method: .roundHalfAwayFromZero),
+      time(source.sourceEndUs) <= mediaEnd.convertScale(timescale, method: .roundHalfAwayFromZero),
       insertStart < insertEnd
     else {
       throw BuildError.sourceRangeOutsideTrack(layerID: timing.id)
     }
 
-    let cursorUs = try forEachSourceEdit(source, startUs: timing.startUs, endUs: timing.endUs) {
-      edit in
-      let range = CMTimeRange(
-        start: insertStart, end: min(insertEnd, edit.source.end))
+    let playableEnd = try forEachSourceEdit(
+      source, startUs: timing.startUs, endUs: timing.endUs, timeAt: boundary
+    ) { edit in
+      let range = CMTimeRange(start: insertStart, end: min(insertEnd, edit.source.end))
       try insert(range, of: media.track, into: lane, at: edit.target)
     }
 
-    let hold = cursorUs < timing.endUs
-      ? CMTimeRange(start: time(cursorUs), end: time(timing.endUs)) : nil
+    let end = boundary(timing.endUs)
+    let hold = playableEnd < end ? CMTimeRange(start: playableEnd, end: end) : nil
     if let hold {
       // A single source-track tick contains at most one sample presentation. Stretch that
       // sample across the hold so a fresh reader or a direct seek sees the same final image.
@@ -193,7 +186,7 @@ public enum VideoCompositionBuilder {
 
     return VideoComposition.Clip(
       trackID: lane.trackID, preferredTransform: media.preferredTransform,
-      playableTimeRange: CMTimeRange(start: time(timing.startUs), end: time(cursorUs)),
+      playableTimeRange: CMTimeRange(start: boundary(timing.startUs), end: playableEnd),
       holdTimeRange: hold)
   }
 
@@ -237,33 +230,69 @@ public enum VideoCompositionBuilder {
 
   @discardableResult
   static func forEachSourceEdit(
-    _ source: SourceTiming, startUs: Int64, endUs: Int64, _ insert: (CMTimeMapping) throws -> Void
-  ) throws -> Int64 {
-    let availableUs = source.sourceEndUs - source.sourceStartUs
-    let passDurationUs = (Double(availableUs) / source.rate).rounded()
-    var cursorUs = startUs
+    _ source: SourceTiming, startUs: Int64, endUs: Int64, timeAt: (Int64) -> CMTime,
+    _ insert: (CMTimeMapping) throws -> Void
+  ) throws -> CMTime {
+    let sourceRange = CMTimeRange(
+      start: timeAt(source.sourceStartUs), end: timeAt(source.sourceEndUs))
+    let target = CMTimeRange(start: timeAt(startUs), end: timeAt(endUs))
+    // The resolver can express a whole-window fit as a ratio of independently rounded plan
+    // endpoints. Both original windows are available here, including their exact frame lengths.
+    let wholeWindowRate =
+      Double(source.sourceEndUs - source.sourceStartUs) / Double(endUs - startUs)
+    let pass =
+      source.rate == wholeWindowRate
+      ? target.duration : scale(sourceRange.duration, by: source.rate, dividing: true)
+    let passDuration = pass.isNumeric ? max(pass, time(1)) : pass
+
+    var cursor = target.start
     repeat {
       try Task.checkCancellation()
-      let remainingUs = endUs - cursorUs
-      let playedUs = boundedDuration(passDurationUs, limit: remainingUs)
-      let consumedUs =
-        passDurationUs <= Double(remainingUs)
-        ? availableUs : boundedDuration(Double(playedUs) * source.rate, limit: availableUs)
+      let remaining = target.end - cursor
+      let completePass = passDuration.isNumeric && passDuration <= remaining
+      let end = completePass ? cursor + passDuration : target.end
+      let sourceEnd: CMTime
+      if completePass {
+        sourceEnd = sourceRange.end
+      } else {
+        let consumed = max(time(1), scale(remaining, by: source.rate))
+        sourceEnd = min(sourceRange.end, sourceRange.start + consumed)
+      }
       try insert(
         CMTimeMapping(
-          source: CMTimeRange(start: time(source.sourceStartUs), duration: time(consumedUs)),
-          target: CMTimeRange(start: time(cursorUs), duration: time(playedUs))))
-      cursorUs += playedUs
-    } while cursorUs < endUs && source.afterEnd == .loop
-    return cursorUs
+          source: CMTimeRange(start: sourceRange.start, end: sourceEnd),
+          target: CMTimeRange(start: cursor, end: end)))
+      cursor = end
+    } while cursor < target.end && source.afterEnd == .loop
+    return cursor
+  }
+
+  private static func scale(_ duration: CMTime, by rate: Double, dividing: Bool = false) -> CMTime {
+    // Use a rational multiplier for ordinary playback rates. In particular, half of a
+    // 1/30-second frame is exactly 1/60, and successive loop passes must keep that fraction.
+    let fraction = CMTime(seconds: rate, preferredTimescale: timescale)
+    if fraction.isNumeric, fraction.seconds == rate,
+      let numerator = Int32(exactly: fraction.value), numerator > 0
+    {
+      return CMTimeMultiplyByRatio(
+        duration,
+        multiplier: dividing ? fraction.timescale : numerator,
+        divisor: dividing ? numerator : fraction.timescale)
+    }
+    return CMTimeMultiplyByFloat64(duration, multiplier: dividing ? 1 / rate : rate)
+  }
+
+  /// Recover a plan frame's exact rational boundary. A rounded microsecond before a tick
+  /// selects the preceding source sample; arbitrary microsecond edits keep their exact timing.
+  static func frameTime(_ us: Int64, fps: Int) -> CMTime {
+    let time = time(us)
+    guard let scale = CMTimeScale(exactly: fps), scale > 0 else { return time }
+    let frame = time.convertScale(scale, method: .roundHalfAwayFromZero)
+    return frame.convertScale(timescale, method: .roundHalfAwayFromZero) == time ? frame : time
   }
 
   static func time(_ us: Int64) -> CMTime {
     CMTime(value: us, timescale: timescale)
   }
 
-  private static func boundedDuration(_ duration: Double, limit: Int64) -> Int64 {
-    let rounded = duration.rounded()
-    return rounded >= Double(limit) ? limit : max(1, Int64(rounded))
-  }
 }

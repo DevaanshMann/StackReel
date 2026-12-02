@@ -1,4 +1,5 @@
-import AVFoundation
+// Older SDKs import loadTracks as nonisolated without annotating its AVAssetTrack results.
+@preconcurrency import AVFoundation
 import ImageIO
 import StackReelPlan
 import UniformTypeIdentifiers
@@ -45,13 +46,17 @@ final class VideoCompositionBuilderTests: XCTestCase {
     XCTAssertEqual(outgoing.trackID, following.trackID)
     XCTAssertEqual(outgoing.preferredTransform, rotation)
     XCTAssertNil(outgoing.holdTimeRange)
-    XCTAssertEqual(outgoing.playableTimeRange, range(233_333, 1_600_000))
+    func frameRange(_ start: Int64, _ end: Int64) -> CMTimeRange {
+      CMTimeRange(
+        start: CMTime(value: start, timescale: 30), end: CMTime(value: end, timescale: 30))
+    }
+    XCTAssertEqual(outgoing.playableTimeRange, frameRange(7, 48))
     XCTAssertEqual(incoming.playableTimeRange, range(1_200_000, 2_200_000))
 
     let laneA = try segments(result, trackID: outgoing.trackID)
     let laneB = try segments(result, trackID: incoming.trackID)
-    XCTAssertEqual(laneA.map(\.source), [range(333_333, 1_700_000), range(0, 700_000)])
-    XCTAssertEqual(laneA.map(\.target), [range(233_333, 1_600_000), range(2_200_000, 2_900_000)])
+    XCTAssertEqual(laneA.map(\.source), [frameRange(10, 51), range(0, 700_000)])
+    XCTAssertEqual(laneA.map(\.target), [frameRange(7, 48), range(2_200_000, 2_900_000)])
     XCTAssertEqual(laneB.map(\.source), [range(400_000, 2_400_000)])
     XCTAssertEqual(laneB.map(\.target), [range(1_200_000, 2_200_000)])
     let overlap = outgoing.playableTimeRange.intersection(incoming.playableTimeRange)
@@ -61,7 +66,7 @@ final class VideoCompositionBuilderTests: XCTestCase {
     XCTAssertEqual(
       instructions.map(\.timeRange),
       [
-        range(0, 233_333), range(233_333, 1_000_000), range(1_000_000, 1_200_000),
+        frameRange(0, 7), frameRange(7, 30), range(1_000_000, 1_200_000),
         range(1_200_000, 1_600_000), range(1_600_000, 1_800_000), range(1_800_000, 2_200_000),
         range(2_200_000, 2_900_000), range(2_900_000, 3_300_000),
       ])
@@ -108,6 +113,124 @@ final class VideoCompositionBuilderTests: XCTestCase {
       let frames = try readFrames(composition.makeRenderComposition())
       XCTAssertEqual(frames.keys.sorted(), Array(0..<selection.count), "Source frames \(selection)")
     }
+  }
+
+  @MainActor
+  func testExportKeepsTheSelectedSourceFrameNumbersAtRoundedCuts() async throws {
+    // Seven black/white bars form a per-frame counter that survives H.264 encoding.
+    func us(_ frame: Int) -> Int64 {
+      CMTime(value: Int64(frame), timescale: 30)
+        .convertScale(1_000_000, method: .roundHalfAwayFromZero).value
+    }
+    for (origin, leadFrames, firstFrame, step, offsetUs) in [
+      (0, 0, 37, 1, 0), (3, 2, 37, 2, 0), (0, 1, 38, 1, 0), (3, 0, 37, 1, -100),
+    ] {
+      let movie = try await makeCounterMovie(sourceOriginFrame: origin)
+      let sourceTracks = try await AVURLAsset(url: movie).loadTracks(withMediaType: .video)
+      let sourceTrack = try XCTUnwrap(sourceTracks.first)
+      // The fixture has a leading empty movie edit when its first playable sample is delayed.
+      let segments = try await sourceTrack.load(.segments)
+      let firstMedia = try XCTUnwrap(segments.first { !$0.isEmpty })
+      XCTAssertEqual(
+        firstMedia.timeMapping.target.start, CMTime(value: Int64(origin), timescale: 30))
+      let count = 6
+      let duration = us(leadFrames + count)
+      let layer = clip(
+        1, start: us(leadFrames), end: duration, sourceStart: us(firstFrame) + Int64(offsetUs),
+        sourceEnd: us(firstFrame + count * step) + Int64(offsetUs), rate: Double(step))
+      let lead = clip(
+        0, start: 0, end: us(leadFrames), sourceStart: us(origin),
+        sourceEnd: us(origin + leadFrames))
+      let plan = try decodePlan(
+        duration: duration, layers: leadFrames > 0 ? [lead, layer] : [layer])
+      let numbers = try await exportedCounters(plan, movie: movie)
+      let expected = (0..<count).map { firstFrame - origin + $0 * step - (offsetUs < 0 ? 1 : 0) }
+      XCTAssertEqual(
+        numbers, Array(0..<leadFrames) + expected,
+        "Lead \(leadFrames), source \(firstFrame), rate \(step), offset \(offsetUs) µs")
+    }
+  }
+
+  @MainActor
+  func testFastCutAndRepeatedLoopUseExactSourcePassDurations() async throws {
+    let movie = try await makeCounterMovie()
+    let fast = clip(0, start: 0, end: 133_333, sourceStart: 0, sourceEnd: 266_667, rate: 2)
+    let fastNumbers = try await exportedCounters(
+      decodePlan(duration: 133_333, layers: [fast]), movie: movie)
+    XCTAssertEqual(fastNumbers, [0, 2, 4, 6])
+
+    let loop = clip(
+      0, start: 0, end: 800_000, sourceStart: 33_333, sourceEnd: 100_000, fitMode: "loop")
+    let loopNumbers = try await exportedCounters(
+      decodePlan(duration: 800_000, layers: [loop]), movie: movie)
+    XCTAssertEqual(loopNumbers, (0..<24).map { 1 + $0 % 2 })
+  }
+
+  @MainActor
+  func testOffGridHoldsExportEveryFrameThroughTheLastOutputTick() async throws {
+    let movie = try await makeCounterMovie()
+    for (firstFrame, count, rate) in [(0, 1, 1.5), (7, 4, 1.5), (3, 2, 0.75), (8, 1, 0.5)] {
+      func us(_ frame: Int) -> Int64 {
+        CMTime(value: Int64(frame), timescale: 30).convertScale(
+          1_000_000, method: .roundHalfAwayFromZero
+        ).value
+      }
+      let layer = clip(
+        0, start: 0, end: 1_000_000, sourceStart: us(firstFrame),
+        sourceEnd: us(firstFrame + count), rate: rate, fitMode: "freeze")
+      let plan = try decodePlan(duration: 1_000_000, layers: [layer])
+      let numbers = try await exportedCounters(
+        plan, movie: movie, expectedDuration: CMTime(value: 1, timescale: 1))
+      let expected = (0..<30).map { firstFrame + min(Int(Double($0) * rate), count - 1) }
+      XCTAssertEqual(numbers, expected, "Source \(firstFrame), count \(count), rate \(rate)")
+    }
+  }
+
+  @MainActor
+  private func makeCounterMovie(sourceOriginFrame: Int = 0) async throws -> URL {
+    try await makeMovie(
+      sourceOriginFrame: sourceOriginFrame,
+      framePixel: { frame, x, _ in
+        frame & (1 << (x / 4)) == 0 ? (0, 0, 0) : (255, 255, 255)
+      })
+  }
+
+  @MainActor
+  private func exportedCounters(_ plan: RenderPlan, movie: URL, expectedDuration: CMTime? = nil)
+    async throws -> [Int]
+  {
+    let composition = try await VideoCompositionBuilder.build(plan) { _ in movie }
+    let output = movie.deletingLastPathComponent().appendingPathComponent(
+      UUID().uuidString + ".mp4")
+    try await composition.exportMP4(to: output)
+    let asset = AVURLAsset(url: output)
+    let tracks = try await asset.loadTracks(withMediaType: .video)
+    let track = try XCTUnwrap(tracks.first)
+    if let expectedDuration {
+      let range = try await track.load(.timeRange)
+      XCTAssertEqual(range.duration, expectedDuration)
+    }
+    let reader = try AVAssetReader(asset: asset)
+    let decoded = AVAssetReaderTrackOutput(
+      track: track,
+      outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+    reader.add(decoded)
+    guard reader.startReading() else { throw reader.error ?? TestError.cannotReadComposition }
+    var numbers: [Int] = []
+    while let sample = decoded.copyNextSampleBuffer() {
+      if expectedDuration != nil {
+        XCTAssertEqual(
+          sample.presentationTimeStamp,
+          CMTime(value: Int64(numbers.count), timescale: CMTimeScale(plan.canvas.fps)))
+      }
+      var number = 0
+      for bit in 0..<7 where try pixel(sample.imageBuffer, x: bit * 4 + 2)[0] > 127 {
+        number |= 1 << bit
+      }
+      numbers.append(number)
+    }
+    XCTAssertEqual(reader.status, .completed)
+    return numbers
   }
 
   @MainActor
@@ -548,11 +671,13 @@ final class VideoCompositionBuilderTests: XCTestCase {
   @MainActor
   func testRendersPortraitCropAndCanvasTransformThroughAVFoundation() async throws {
     let rotation = CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: 48, ty: 0)
-    let url = try await makeMovie(transform: rotation, framePixel: { frame, x, y in
-      // Only the final selected frame has this pattern. Frames on both sides are green.
-      guard frame == 20, y >= 24 else { return (0, 255, 0) }
-      return x < 16 ? (255, 0, 0) : (0, 0, 255)
-    })
+    let url = try await makeMovie(
+      transform: rotation,
+      framePixel: { frame, x, y in
+        // Only the final selected frame has this pattern. Frames on both sides are green.
+        guard frame == 20, y >= 24 else { return (0, 255, 0) }
+        return x < 16 ? (255, 0, 0) : (0, 0, 255)
+      })
     var layer = clip(
       0, start: 0, end: 1_000_000, sourceStart: 200_000, sourceEnd: 700_000, fitMode: "freeze")
     layer["sourceSize"] = ["width": 48, "height": 32]
@@ -805,13 +930,16 @@ final class VideoCompositionBuilderTests: XCTestCase {
         let interval = instruction.timeRange
         XCTAssertEqual(interval.start, cursor, plan.templateId)
         XCTAssertGreaterThan(interval.duration, .zero, plan.templateId)
+        let startUs = cursor.convertScale(1_000_000, method: .roundHalfAwayFromZero).value
         let activeIDs = plan.layers.filter {
-          range($0.timing.startUs, $0.timing.endUs).containsTime(cursor)
+          $0.timing.startUs <= startUs && startUs < $0.timing.endUs
         }.map(\.timing.id)
         XCTAssertEqual(Set(instruction.layers.map(\.timing.id)), Set(activeIDs), plan.templateId)
         cursor = interval.end
       }
-      XCTAssertEqual(cursor, time(plan.durationUs), plan.templateId)
+      XCTAssertEqual(
+        cursor.convertScale(1_000_000, method: .roundHalfAwayFromZero).value, plan.durationUs,
+        plan.templateId)
     }
   }
 
@@ -1007,6 +1135,7 @@ extension XCTestCase {
   @MainActor
   func makeMovie(
     transform: CGAffineTransform = .identity,
+    sourceOriginFrame: Int = 0,
     pixel: (Int, Int) -> (red: UInt8, green: UInt8, blue: UInt8) = { _, _ in (128, 128, 128) },
     framePixel: ((Int, Int, Int) -> (red: UInt8, green: UInt8, blue: UInt8))? = nil
   ) async throws -> URL {
@@ -1078,12 +1207,15 @@ extension XCTestCase {
         try await Task.sleep(nanoseconds: 1_000_000)
       }
       let buffer = framePixel == nil || frame == 0 ? firstFrame : try makeFrame(frame)
-      guard adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(frame), timescale: 30))
+      guard
+        adaptor.append(
+          buffer,
+          withPresentationTime: CMTime(value: Int64(sourceOriginFrame + frame), timescale: 30))
       else {
         throw writer.error ?? MovieFixtureError.cannotWriteMovie
       }
     }
-    writer.endSession(atSourceTime: CMTime(value: 3, timescale: 1))
+    writer.endSession(atSourceTime: CMTime(value: Int64(sourceOriginFrame + 90), timescale: 30))
     input.markAsFinished()
     await withCheckedContinuation { continuation in
       writer.finishWriting { continuation.resume() }

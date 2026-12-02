@@ -23,6 +23,9 @@ enum AudioCompositionBuilder {
     var sources: [String: Source] = [:]
     var silentAssets: Set<String> = []
     // A gain tap applies to a whole composition track. Only reuse lanes with the same boost.
+    func boundary(_ us: Int64) -> CMTime {
+      VideoCompositionBuilder.frameTime(us, fps: plan.canvas.fps)
+    }
     var lanesByBoost: [Double: [Lane]] = [:]
     for entry in plan.audio.sorted(by: { ($0.startUs, $0.id) < ($1.startUs, $1.id) }) {
       try Task.checkCancellation()
@@ -49,7 +52,8 @@ enum AudioCompositionBuilder {
 
       var edits: [CMTimeMapping] = []
       try VideoCompositionBuilder.forEachSourceEdit(
-        entry.source, startUs: entry.startUs, endUs: entry.endUs
+        entry.source, startUs: entry.startUs, endUs: entry.endUs,
+        timeAt: boundary
       ) { edit in
         // Embedded audio can start late or run out before its video. Keep its source offset
         // in the scaled edit so the available samples stay in sync with the picture.

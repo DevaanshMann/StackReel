@@ -57,7 +57,10 @@ public final class StackReelVideoInstruction: NSObject, AVVideoCompositionInstru
       || !transitions.isEmpty
       || layers.contains { layer in
         switch layer.content {
-        case .video(let media, _), .image(let media, _):
+        case .video(let media, let video):
+          // A slowed source sample may span more than one output tick before a hold or loop.
+          return video.source.rate < 1 || media.fadeInUs > 0 || media.fadeOutUs > 0
+        case .image(let media, _):
           return media.fadeInUs > 0 || media.fadeOutUs > 0
         case .text(let text):
           return text.animation.inDurationUs > 0 || text.animation.outDurationUs > 0
@@ -68,6 +71,7 @@ public final class StackReelVideoInstruction: NSObject, AVVideoCompositionInstru
   }
 
   private enum Event {
+    case boundary
     case startLayer(Int)
     case endLayer(Int)
     case startTransition(Int)
@@ -80,7 +84,13 @@ public final class StackReelVideoInstruction: NSObject, AVVideoCompositionInstru
     imageTexturesByLayerID: [String: ImageTexture] = [:]
   ) throws -> [StackReelVideoInstruction] {
     guard plan.durationUs > 0 else { throw ScheduleError.invalidPlanDuration }
-    var events: [Int64: [Event]] = [0: [], plan.durationUs: []]
+    func boundary(_ us: Int64) -> CMTime {
+      VideoCompositionBuilder.frameTime(us, fps: plan.canvas.fps)
+    }
+    var events: [(time: CMTime, event: Event)] = [
+      (time: .zero, event: .boundary),
+      (time: boundary(plan.durationUs), event: .boundary),
+    ]
     var layerTiming: [String: Layer.Timing] = [:]
     let layers = plan.layers.sorted {
       ($0.timing.z, $0.timing.itemIndex, $0.timing.id)
@@ -96,17 +106,16 @@ public final class StackReelVideoInstruction: NSObject, AVVideoCompositionInstru
       else { throw ScheduleError.invalidLayerTiming(layerID: timing.id) }
       guard layerTiming.updateValue(timing, forKey: timing.id) == nil
       else { throw ScheduleError.duplicateLayer(layerID: timing.id) }
-      events[timing.startUs, default: []].append(.startLayer(index))
-      events[timing.endUs, default: []].append(.endLayer(index))
+      events.append((boundary(timing.startUs), .startLayer(index)))
+      events.append((boundary(timing.endUs), .endLayer(index)))
 
       if case .video = layer.content {
         guard let clip = clipsByLayerID[timing.id]
         else { throw ScheduleError.missingVideoClip(layerID: timing.id) }
         if let hold = clip.holdTimeRange {
-          let startUs = hold.start.convertScale(
-            VideoCompositionBuilder.timescale, method: .roundHalfAwayFromZero
-          ).value
-          if events[startUs] == nil { events[startUs] = [] }
+          // Playback-rate changes can place this boundary between output frames and
+          // between microseconds. The held-frame instruction starts at that exact time.
+          events.append((hold.start, .boundary))
         }
       }
     }
@@ -122,24 +131,29 @@ public final class StackReelVideoInstruction: NSObject, AVVideoCompositionInstru
         transition.fromLayerId != transition.toLayerId,
         transition.fromLayerId.map(coversTransition) ?? true
       else { throw ScheduleError.invalidTransition(transitionID: transition.id) }
-      events[transition.startUs, default: []].append(.startTransition(index))
-      events[transition.endUs, default: []].append(.endTransition(index))
+      events.append((boundary(transition.startUs), .startTransition(index)))
+      events.append((boundary(transition.endUs), .endTransition(index)))
     }
 
-    let boundaries = events.keys.sorted()
+    events.sort { $0.time < $1.time }
     var activeLayers: Set<Int> = []
     var activeTransitions: Set<Int> = []
     var instructions: [StackReelVideoInstruction] = []
-    for (startUs, endUs) in zip(boundaries, boundaries.dropFirst()) {
-      for event in events[startUs, default: []] {
-        switch event {
+    var index = 0
+    while index < events.count {
+      let start = events[index].time
+      while index < events.count, events[index].time == start {
+        switch events[index].event {
+        case .boundary: break
         case .startLayer(let index): activeLayers.insert(index)
         case .endLayer(let index): activeLayers.remove(index)
         case .startTransition(let index): activeTransitions.insert(index)
         case .endTransition(let index): activeTransitions.remove(index)
         }
+        index += 1
       }
-      let start = VideoCompositionBuilder.time(startUs)
+      guard index < events.count else { break }
+      let end = events[index].time
       let visibleLayers = activeLayers.sorted().map { layers[$0] }
       var videoInputs: [String: VideoInput] = [:]
       for layer in visibleLayers {
@@ -151,7 +165,7 @@ public final class StackReelVideoInstruction: NSObject, AVVideoCompositionInstru
       }
       instructions.append(
         StackReelVideoInstruction(
-          timeRange: CMTimeRange(start: start, end: VideoCompositionBuilder.time(endUs)),
+          timeRange: CMTimeRange(start: start, end: end),
           canvas: plan.canvas, layers: visibleLayers,
           transitions: activeTransitions.sorted().map { transitions[$0] },
           videoInputsByLayerID: videoInputs, textTexturesByLayerID: textTexturesByLayerID,
