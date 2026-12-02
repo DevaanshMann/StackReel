@@ -71,7 +71,7 @@ export function SingleClipToolDock({
             onPress={onPress}
             style={({ pressed }) => [
               styles.tool,
-              twoColumns ? styles.halfWidth : styles.quarterWidth,
+              fontScale > 1.5 ? styles.fullWidth : twoColumns ? styles.halfWidth : styles.quarterWidth,
               name === "Frame" && frameExpanded && styles.activeFrame,
               pressed && styles.pressed,
               disabled && styles.disabled,
@@ -105,6 +105,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg,
   },
   halfWidth: { width: "50%", flexDirection: "row" },
+  fullWidth: { width: "100%", flexDirection: "row" },
   quarterWidth: { width: "25%" },
   pressed: { backgroundColor: darkColors.elevated },
   activeFrame: { backgroundColor: darkColors.surface, borderColor: darkColors.accent, borderWidth: 1 },

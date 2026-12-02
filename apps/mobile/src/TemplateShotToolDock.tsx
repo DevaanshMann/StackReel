@@ -36,6 +36,7 @@ export function TemplateShotToolDock({
   onPick: (source: VideoPickerSource) => void;
 }) {
   const { height, width, fontScale } = useWindowDimensions();
+  const largeText = fontScale > 1.5;
   const inlineTools = height < 480;
   const ready = shot.status === "Ready";
   const shotLabel = `shot ${shot.number}, ${shot.slot.label}`;
@@ -74,7 +75,7 @@ export function TemplateShotToolDock({
       ]
     : shotActions;
 
-  // Keep the dock in one row; at large text sizes each tool scrolls into view.
+  // At accessibility sizes the tools join the editor's vertical reading order.
   const availableWidth = Math.min(width - 2 * space[3], 440);
   const buttonWidth = Math.max(MIN_HIT_TARGET, 54 * fontScale + (inlineTools ? 44 : space[4]));
   const scrollTools = actions.length * buttonWidth + (actions.length - 1) * space[1] > availableWidth;
@@ -89,8 +90,8 @@ export function TemplateShotToolDock({
       onPress={onPress}
       style={({ pressed }) => [
         styles.button,
-        { minWidth: buttonWidth },
-        (inlineTools || !ready) && styles.inline,
+        largeText ? styles.fullWidthTool : { minWidth: buttonWidth },
+        (largeText || inlineTools || !ready) && styles.inline,
         pressed && styles.pressed,
         busy && styles.disabled,
       ]}
@@ -109,14 +110,14 @@ export function TemplateShotToolDock({
       style={styles.dock}
     >
       <View style={styles.content}>
-        <View style={styles.heading}>
-          <View style={styles.shotInfo}>
+        <View style={largeText ? styles.stackedHeading : styles.heading}>
+          <View style={!largeText && styles.shotInfo}>
             <Text accessibilityRole="header" style={styles.title}>
               Shot {shot.number} · {shot.slot.label}
             </Text>
             {!ready && <Text style={styles.context}>{pickAction}</Text>}
           </View>
-          <View style={styles.secondary}>
+          <View style={[styles.secondary, largeText && styles.wrap]}>
             {onMusic && (
               <Pressable
                 testID="template-music-open"
@@ -152,7 +153,9 @@ export function TemplateShotToolDock({
             </Text>
           </ScrollView>
         )}
-        {scrollTools ? (
+        {largeText ? (
+          <View>{buttons}</View>
+        ) : scrollTools ? (
           <ScrollView
             horizontal
             keyboardShouldPersistTaps="handled"
@@ -179,6 +182,9 @@ const styles = StyleSheet.create({
     paddingVertical: space[1],
   },
   content: { width: "100%", maxWidth: 440, gap: space[1] },
+  stackedHeading: { gap: space[1] },
+  wrap: { flexWrap: "wrap" },
+  fullWidthTool: { flex: 0, width: "100%" },
   heading: {
     flexDirection: "row",
     flexWrap: "wrap",

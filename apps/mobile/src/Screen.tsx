@@ -1,7 +1,7 @@
 import { darkColors, fontSize, radius, space } from "@stackreel/ui";
 import { useImperativeHandle, useLayoutEffect, useRef } from "react";
 import type { ComponentRef, ReactNode, Ref } from "react";
-import { Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StatusBar, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import type { ScrollViewProps } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
@@ -43,6 +43,8 @@ export function Screen({
 }) {
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const savedOffset = useRef<number | null>(null);
+  const { fontScale } = useWindowDimensions();
+  const scrollTools = !!onViewportHeight && !fullScreen && fontScale > 1.5;
 
   useImperativeHandle(
     ref,
@@ -115,9 +117,10 @@ export function Screen({
             </Text>
           )}
           {children}
+          {scrollTools && footer}
         </View>
       </ScrollView>
-      {footer}
+      {!scrollTools && footer}
     </ScreenShell>
   );
 }
