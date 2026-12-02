@@ -839,7 +839,9 @@ export default function App() {
   function openTextEdit(fieldId?: string, previewCueUs?: number) {
     if (editor.kind !== "template" || !textFields.length) return;
     const cueUs = reelPreviewRef.current?.positionUs() ?? 0;
-    const targetId = fieldId ?? reelPreviewRef.current?.visibleCaptionId();
+    const targetId =
+      fieldId ??
+      (footageShots && selectedShot ? `caption-${selectedShot.slot.id}/0` : reelPreviewRef.current?.visibleCaptionId());
     const field = targetId
       ? textFields.find((item) => item.id === targetId)
       : textFields.reduce((best, next) => (Math.abs(next.cueUs - cueUs) < Math.abs(best.cueUs - cueUs) ? next : best));
@@ -850,7 +852,7 @@ export default function App() {
         editor,
         textOverrides: templateDraft.textOverrides,
         fieldId: field.id,
-        showLayerPicker: !fieldId,
+        showLayerPicker: !fieldId && !footageShots,
         cueUs,
         previewCueUs: previewCueUs ?? (targetId ? cueUs : field.cueUs),
       })
