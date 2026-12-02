@@ -37,28 +37,90 @@ for (const template of mobileTemplates.filter(({ id }) => id === "before-after" 
   const source = createTemplateSource(template, clips, text, selectedMusic);
   if (!source) throw new Error(`Incomplete fixture for ${template.id}`);
   writeFileSync(path.join(destination, `${template.id}.json`), source);
+  if (balcony) {
+    const first = getVideoSlots(template)[0];
+    const short = createTemplateClip(first, "short-before.mp4", "Short before", {
+      width: 720,
+      height: 1280,
+      startUs: 0,
+      durationUs: 3_500_000,
+    });
+    writeFileSync(
+      path.join(destination, "held-dissolve.json"),
+      createTemplateSource(template, { ...clips, [first.id]: short }, text),
+    );
+  }
 }
 
-// A tone only between seconds 3 and 5 distinguishes both ends of the editor's selected music offset.
-const sampleRate = 44_100;
-const samples = 10 * sampleRate;
-const tone = Buffer.alloc(44 + samples * 2);
-tone.write("RIFF", 0);
-tone.writeUInt32LE(tone.length - 8, 4);
-tone.write("WAVEfmt ", 8);
-tone.writeUInt32LE(16, 16);
-tone.writeUInt16LE(1, 20);
-tone.writeUInt16LE(1, 22);
-tone.writeUInt32LE(sampleRate, 24);
-tone.writeUInt32LE(sampleRate * 2, 28);
-tone.writeUInt16LE(2, 32);
-tone.writeUInt16LE(16, 34);
-tone.write("data", 36);
-tone.writeUInt32LE(samples * 2, 40);
-for (let i = 3 * sampleRate; i < 5 * sampleRate; i++) {
-  tone.writeInt16LE(Math.round(16_384 * Math.sin((2 * Math.PI * 440 * i) / sampleRate)), 44 + 2 * i);
+function makeTone(name, seconds, frequency, amplitude, start = 0, end = seconds) {
+  const sampleRate = 44_100;
+  const samples = seconds * sampleRate;
+  const tone = Buffer.alloc(44 + samples * 2);
+  tone.write("RIFF", 0);
+  tone.writeUInt32LE(tone.length - 8, 4);
+  tone.write("WAVEfmt ", 8);
+  tone.writeUInt32LE(16, 16);
+  tone.writeUInt16LE(1, 20);
+  tone.writeUInt16LE(1, 22);
+  tone.writeUInt32LE(sampleRate, 24);
+  tone.writeUInt32LE(sampleRate * 2, 28);
+  tone.writeUInt16LE(2, 32);
+  tone.writeUInt16LE(16, 34);
+  tone.write("data", 36);
+  tone.writeUInt32LE(samples * 2, 40);
+  for (let i = start * sampleRate; i < end * sampleRate; i++) {
+    tone.writeInt16LE(Math.round(32768 * amplitude * Math.sin((2 * Math.PI * frequency * i) / sampleRate)), 44 + 2 * i);
+  }
+  writeFileSync(path.join(destination, name), tone);
 }
-writeFileSync(path.join(destination, "offset-tone.wav"), tone);
+makeTone("offset-tone.wav", 10, 440, 0.5, 3, 5);
+makeTone("background.wav", 8, 110, 0.04);
+makeTone("first.wav", 2, 440, 0.4);
+makeTone("second.wav", 3, 880, 0.18);
+
+const audioTemplate = {
+  schemaVersion: 1,
+  id: "gapped-audio",
+  name: "Gapped audio",
+  canvas: { width: 720, height: 1280, fps: 30, background: "#000000" },
+  durationUs: 8_000_000,
+  audio: { music: { slot: "music", startUs: 0, gainDb: 0 } },
+  slots: [
+    { id: "gapped", kind: "video", label: "Late audio", minDurationUs: 5_000_000 },
+    { id: "tone", kind: "video", label: "Distinct tone", minDurationUs: 3_000_000 },
+    { id: "music", kind: "audio", label: "Soundtrack", optional: true },
+  ],
+  tracks: [
+    {
+      id: "main",
+      type: "video",
+      items: [
+        { slot: "gapped", startUs: 0, durationUs: 5_000_000, fit: "cover" },
+        { slot: "tone", startUs: 5_000_000, durationUs: 3_000_000, fit: "cover" },
+      ],
+    },
+  ],
+};
+const audioClips = Object.fromEntries(
+  getVideoSlots(audioTemplate).map((slot) => [
+    slot.id,
+    createTemplateClip(slot, `${slot.id}.mp4`, slot.id, {
+      width: 720,
+      height: 1280,
+      startUs: 0,
+      durationUs: slot.minDurationUs,
+    }),
+  ]),
+);
+writeFileSync(
+  path.join(destination, "gapped-audio.json"),
+  createTemplateSource(
+    audioTemplate,
+    audioClips,
+    {},
+    createTemplateMusic("background.wav", "Bed", { startUs: 0, durationUs: 8_000_000 }),
+  ),
+);
 
 const highRate = createTrimmedClipSource(
   "shifted-60fps.mp4",
@@ -66,3 +128,19 @@ const highRate = createTrimmedClipSource(
   { startFrame: 45, endFrame: 75 },
 );
 writeFileSync(path.join(destination, "shifted-60fps.json"), highRate);
+writeFileSync(
+  path.join(destination, "short-before-source.json"),
+  createTrimmedClipSource(
+    "balcony-before.mp4",
+    { width: 720, height: 1280, startUs: 0, durationUs: 6_000_000 },
+    { startFrame: 0, endFrame: 105 },
+  ),
+);
+writeFileSync(
+  path.join(destination, "winner-source.json"),
+  createTrimmedClipSource(
+    "balcony-before.mp4",
+    { width: 720, height: 1280, startUs: 0, durationUs: 6_000_000 },
+    { startFrame: 0, endFrame: 120 },
+  ),
+);

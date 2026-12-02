@@ -7,8 +7,10 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
-import androidx.media3.common.MimeTypes
+import androidx.media3.common.MediaItem
 import androidx.media3.transformer.Composition
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
@@ -17,6 +19,7 @@ import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -47,35 +50,38 @@ class GalleryRenderTest {
     return target
   }
 
-  private fun reel(id: String): ReelComposition {
+  private fun reel(id: String, outputWidth: Int? = null): ReelComposition {
     val source = JSONObject(asset("$id.json").readText())
     val bindings = source.getJSONObject("assets")
     for (key in bindings.keys().asSequence().toList()) {
       val name = bindings.getString(key)
-      val input = when (key) {
-        "slot:item1", "slot:before" -> File(directory, "audible-$name").also {
-          makeAudibleSource(asset("samples/$name"), asset("music/daybreak.m4a"), it,
-            if (key == "slot:item1") 4_000_000 else 6_000_000)
+      val input = when {
+        name in setOf("short-before.mp4", "gapped.mp4", "tone.mp4", "shifted-60fps.mp4") -> File(directory, name)
+        key == "slot:item1" -> File(directory, "winner.mp4").also {
+          val picture = encode(reel("winner-source").build(), "winner-picture.mp4")
+          verifyCadence(picture, 120)
+          makeAudibleSource(picture, asset("music/daybreak.m4a"), it, 4_000_000)
         }
-        "slot:music" -> asset(name)
-        "clip" -> File(directory, name)
+        key == "slot:before" -> File(directory, "audible-$name").also {
+          makeAudibleSource(asset("samples/$name"), asset("music/daybreak.m4a"), it, 6_000_000)
+        }
+        key == "slot:music" -> asset(name)
         else -> asset("samples/$name")
       }
       bindings.put(key, Uri.fromFile(input).toString())
     }
-    return ReelComposition(context, source.toString())
+    return ReelComposition(context, source.toString(), outputWidth)
   }
 
-  private fun export(reel: ReelComposition): File {
-    val composition = reel.build()
-    val target = File(directory, "render.mp4")
+  private fun export(reel: ReelComposition) = encode(reel.build(), "render.mp4")
+
+  private fun encode(composition: Composition, name: String): File {
+    val target = File(directory, name)
     val done = CountDownLatch(1)
     var failure: Exception? = null
     lateinit var encoder: Transformer
     instrumentation.runOnMainSync {
-      encoder = Transformer.Builder(context)
-        .setVideoMimeType(MimeTypes.VIDEO_H264)
-        .setAudioMimeType(MimeTypes.AUDIO_AAC)
+      encoder = reelEncoder(context)
         .addListener(object : Transformer.Listener {
           override fun onCompleted(composition: Composition, result: ExportResult) = done.countDown()
           override fun onError(composition: Composition, result: ExportResult, error: ExportException) {
@@ -87,7 +93,7 @@ class GalleryRenderTest {
     }
     if (!done.await(180, TimeUnit.SECONDS)) {
       instrumentation.runOnMainSync { encoder.cancel() }
-      throw AssertionError("Timed out rendering the ${reel.durationUs}-microsecond gallery reel")
+      throw AssertionError("Timed out rendering $name")
     }
     failure?.let { throw AssertionError("Gallery export failed", it) }
     return target
@@ -182,7 +188,7 @@ class GalleryRenderTest {
       250_000L..750_000L, 1_250_000L..2_750_000L, 3_100_000L..3_400_000L)
     // The half-amplitude input passes through the template's -5 dB music gain and the user's 50% level.
     assertTrue("Expected muted clip and a half-level offset soundtrack, peaks $beforeTone, $tone, $afterTone",
-      beforeTone < .002 && tone in .11.. .17 && afterTone < .002)
+      beforeTone < 0.002 && tone in 0.11..0.17 && afterTone < 0.002)
   }
 
   @Test fun countdownTypesOneLineAtATimeAndHoldsTheLastIncludedFrame() {
@@ -208,7 +214,7 @@ class GalleryRenderTest {
     verifyCadence(rendered, 750)
     val held = frame(rendered, 23_000_000)
     val nearEnd = frame(rendered, 24_500_000)
-    val winnerFile = asset("samples/balcony-before.mp4")
+    val winnerFile = File(directory, "winner.mp4")
     val retainedTime = LocalMedia.lastVideoFrameBefore(winnerFile, 4_000_000)
     assertTrue("Trim excludes the frame at 4 s, last included PTS was $retainedTime", abs(retainedTime - 3_966_667) < 100)
     val winner = frame(winnerFile, 3_966_667)
@@ -248,5 +254,63 @@ class GalleryRenderTest {
       assertTrue("Wrong frame at $timeUs, expected error $error vs shifted ${distance(actual, wrongOrigin)}",
         error < 12 && error < distance(actual, wrongOrigin))
     }
+  }
+
+  @Test fun shortOutgoingClipHoldsThroughTheDissolveAndPausedSeeksUseTheDisplayedFrame() {
+    val outgoing = encode(reel("short-before-source").build(), "short-before.mp4")
+    verifyCadence(outgoing, 105)
+    val rendered = export(reel("held-dissolve"))
+    verifyCadence(rendered, 240)
+    val stills = ReelStill(context, reel("held-dissolve", 270))
+    fun paused(time: Long) = runBlocking { stills.render(time) }
+
+    for ((request, shown, next) in listOf(Triple(50_000L, 33_334L, 66_667L), Triple(3_490_000L, 3_466_667L, 3_500_000L))) {
+      val correct = paused(shown)
+      assertTrue("Neighboring frames must differ at $shown", !correct.sameAs(paused(next)))
+      assertTrue("Paused $request should still display the frame at $shown", correct.sameAs(paused(request)))
+      assertTrue("Paused and exported frames differ at $request", distance(correct, frame(rendered, shown)) < 12)
+    }
+
+    val held = frame(outgoing, 3_466_667)
+    val after = asset("samples/balcony-after.mp4")
+    for (time in listOf(3_600_000L, 3_700_000L)) {
+      val incoming = frame(after, time - 2_500_000)
+      val separation = distance(held, incoming)
+      val fraction = (time - 3_500_000) / 300_000.0
+      val picture = frame(rendered, time)
+      val preview = paused(time)
+      assertTrue("Fixture sources must differ at $time", separation > 20)
+      for (image in listOf(picture, preview)) {
+        val fromHeld = distance(image, held)
+        val fromIncoming = distance(image, incoming)
+        assertTrue("Missing a dissolve input at $time: held $fromHeld, incoming $fromIncoming, separation $separation",
+          fromHeld > separation * fraction * .55 && fromIncoming > separation * (1 - fraction) * .55 &&
+            fromHeld + fromIncoming < separation + 14)
+      }
+      assertTrue("Paused dissolve differs from the exported frame at $time", distance(preview, picture) < 12)
+    }
+  }
+
+  @Test fun shortEmbeddedAudioKeepsItsPlacementAcrossTheNextShotAndMusic() {
+    fun tone(name: String): File {
+      val media = MediaItem.fromUri(Uri.fromFile(asset("$name.wav")))
+      val item = EditedMediaItem.Builder(media).setRemoveVideo(true).build()
+      val audio = EditedMediaItemSequence.withAudioFrom(listOf(item))
+      return encode(Composition.Builder(listOf(audio)).build(), "$name.m4a")
+    }
+    val first = File(directory, "gapped.mp4")
+    makeAudibleSource(asset("samples/balcony-before.mp4"), tone("first"), first, 5_000_000, audioStartUs = 1_000_000)
+    val next = File(directory, "tone.mp4")
+    makeAudibleSource(asset("samples/balcony-after.mp4"), tone("second"), next, 3_000_000)
+    val audio = LocalMedia.probe(first, false)
+    assertEquals(1_000_000.0, audio.getValue("startUs"), 50_000.0)
+    assertEquals(2_000_000.0, audio.getValue("durationUs"), 90_000.0)
+    val rendered = export(reel("gapped-audio"))
+    verifyCadence(rendered, 240)
+    val levels = audioPeaks(rendered, 250_000L..750_000L, 1_300_000L..2_700_000L,
+      3_400_000L..4_700_000L, 5_300_000L..7_700_000L)
+    // Only the 110 Hz music bed fills the first shot's gaps. Each loudness band identifies its own tone.
+    assertTrue("Background, 440 Hz first shot, background, 880 Hz second shot: ${levels.toList()}",
+      levels[0] in 0.025..0.055 && levels[1] in 0.35..0.47 && levels[2] in 0.025..0.055 && levels[3] in 0.15..0.24)
   }
 }

@@ -14,6 +14,7 @@ import kotlin.math.max
 /** Preserve actual camera samples and music while controlling track start, frame cadence, and length. */
 internal fun makeAudibleSource(
   video: File, music: File, output: File, durationUs: Long, videoStartUs: Long = 0, videoSpeed: Int = 1,
+  audioStartUs: Long = 0,
 ) {
   val sources = listOf(MediaExtractor(), MediaExtractor())
   val muxer = MediaMuxer(output.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
@@ -33,7 +34,7 @@ internal fun makeAudibleSource(
         val size = input.readSampleData(buffer, 0)
         if (size < 0) break
         val flags = if (input.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
-        val timeUs = if (index == 0) videoStartUs + input.sampleTime / videoSpeed else input.sampleTime
+        val timeUs = if (index == 0) videoStartUs + input.sampleTime / videoSpeed else audioStartUs + input.sampleTime
         info.set(0, size, timeUs, flags)
         muxer.writeSampleData(tracks[index], buffer, info)
         input.advance()

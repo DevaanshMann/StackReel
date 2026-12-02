@@ -6,17 +6,24 @@ import android.net.Uri
 import android.util.Pair as AndroidPair
 import androidx.media3.common.C
 import androidx.media3.common.Effect
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.MediaItem
 import androidx.media3.common.OverlaySettings
 import androidx.media3.common.VideoCompositorSettings
+import androidx.media3.common.util.Clock
 import androidx.media3.common.util.Size
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.GainProcessor
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.effect.Crop
 import androidx.media3.effect.OverlayEffect
+import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.inspector.FrameExtractor
 import androidx.media3.effect.Presentation
 import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultAssetLoaderFactory
+import androidx.media3.transformer.DefaultDecoderFactory
+import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
@@ -32,6 +39,13 @@ internal fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
 internal val JSONObject.start get() = getLong("startUs")
 internal val JSONObject.end get() = getLong("endUs")
 internal fun JSONObject.f(key: String) = getDouble(key).toFloat()
+
+internal fun reelEncoder(context: Context): Transformer.Builder {
+  val decoders = DefaultDecoderFactory.Builder(context).setEnableDecoderFallback(true).build()
+  return Transformer.Builder(context)
+    .setAssetLoaderFactory(DefaultAssetLoaderFactory(context, decoders, Clock.DEFAULT, null))
+    .setVideoMimeType(MimeTypes.VIDEO_H264).setAudioMimeType(MimeTypes.AUDIO_AAC)
+}
 
 /** Resolves a single timeline for paused frames, playback and MP4 export. */
 internal class ReelComposition(context: Context, source: String, maxOutputWidth: Int? = null) {
@@ -75,11 +89,24 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
 
   fun file(layer: JSONObject): File = LocalMedia.file(assets.getString(layer.getJSONObject("source").getString("assetUri")))
 
+  private fun holdStart(layer: JSONObject): Long {
+    val source = layer.getJSONObject("source")
+    if (source.getString("afterEnd") != "hold") return layer.end
+    val playable = (source.getLong("sourceEndUs") - source.getLong("sourceStartUs")) / source.getDouble("rate")
+    return (layer.start + playable.roundToLong()).coerceAtMost(layer.end)
+  }
+
+  fun assetVersions(): String = assets.keys().asSequence().sorted().joinToString("|") { id ->
+    val path = Uri.parse(assets.getString(id)).path
+    val asset = path?.let(::File)
+    "$id:${asset?.length()}:${asset?.lastModified()}"
+  }
+
   // Ordinary footage cuts can play straight from source, including long camera rolls.
   val directPlayback = videoLanes.size == 1 && videos.isNotEmpty() && transitions.isEmpty() &&
     videos.first().start == 0L && videos.last().end == durationUs &&
     videos.zipWithNext().all { (a, b) -> a.end == b.start } &&
-    videos.all { it.getLong("fadeInUs") == 0L && it.getLong("fadeOutUs") == 0L && it.f("opacity") == 1f }
+    videos.all { holdStart(it) == it.end && it.getLong("fadeInUs") == 0L && it.getLong("fadeOutUs") == 0L && it.f("opacity") == 1f }
 
   fun build(direct: Boolean = false): Composition {
     // Media3 uses the primary stream for frame timestamps. A small invisible image supplies
@@ -104,11 +131,19 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
     // Allocate overlapping music and clip audio to separate sequences and reuse lanes across cuts.
     data class Lane(val sequence: EditedMediaItemSequence.Builder, var end: Long)
     val lanes = mutableListOf<Lane>()
-    val audioPresent = mutableMapOf<File, Boolean>()
+    val audioRanges = mutableMapOf<File, LongRange?>()
     for (entry in plan.getJSONArray("audio").objects().sortedBy { it.start }) {
       if (entry.getDouble("gainDb") <= -60) continue
       val asset = file(entry)
-      if (!audioPresent.getOrPut(asset) { runCatching { LocalMedia.probe(asset, false) }.isSuccess }) {
+      if (!audioRanges.containsKey(asset)) {
+        audioRanges[asset] = runCatching {
+          val track = LocalMedia.probe(asset, false)
+          val first = track.getValue("startUs").toLong()
+          first until first + track.getValue("durationUs").toLong()
+        }.getOrNull()
+      }
+      val range = audioRanges[asset]
+      if (range == null) {
         require(entry.getString("kind") == "video") { "This audio file has no playable track." }
         continue
       }
@@ -116,7 +151,7 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
         EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO)), 0L
       ).also { lanes.add(it) }
       if (entry.start > lane.end) lane.sequence.addGap(entry.start - lane.end)
-      lane.end = addMedia(lane.sequence, entry, entry.end, false)
+      lane.end = addMedia(lane.sequence, entry, entry.end, false, range)
     }
     sequences.addAll(lanes.map { it.sequence.build() })
 
@@ -129,7 +164,7 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
       .build()
   }
 
-  private fun addMedia(sequence: EditedMediaItemSequence.Builder, layer: JSONObject, until: Long, video: Boolean): Long {
+  private fun addMedia(sequence: EditedMediaItemSequence.Builder, layer: JSONObject, until: Long, video: Boolean, audioRange: LongRange? = null): Long {
     val source = layer.getJSONObject("source")
     val asset = file(layer)
     val start = source.getLong("sourceStartUs")
@@ -140,28 +175,50 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
     val visualEffects = if (video) framing(layer) else emptyList()
     val duration = until - layer.start
     if (video && source.getString("afterEnd") == "hold" && duration - cycle > 500) {
-      // Preserve the decoded frame's color space and inclusive presentation timestamp. The
-      // clock repeats its last texture while the one-frame media item spans the hold.
-      val last = LocalMedia.lastVideoFrameBefore(asset, end).coerceAtLeast(start)
-      val effects = Effects(emptyList(), visualEffects)
-      val moving = ((last - start) / rate).roundToLong()
-      if (last > start) sequence.addItem(clippedItem(asset, start, last, rate, true, effects))
-      val holdRate = (end - last).toDouble() / (duration - moving)
-      sequence.addItem(clippedItem(asset, last, end, holdRate, true, effects))
+      sequence.addItem(clippedItem(asset, start, end, rate, true, Effects(emptyList(), visualEffects)))
+      val holdAt = layer.start + cycle
+      val id = layer.getString("id")
+      val animatedHold = layer.optLong("fadeOutUs") > 0 || holdAt - layer.start < layer.optLong("fadeInUs") ||
+        transitions.any { it.end > holdAt && (it.optString("toLayerId") == id || it.optString("fromLayerId") == id) }
+      if (until == durationUs && !animatedHold) {
+        // Media3 retains the last decoded secondary texture until its primary clock ends.
+        return until
+      }
+      // A following cut or a transform during the hold needs timestamped frames of its own.
+      val last = LocalMedia.lastVideoFrameBefore(asset, end)
+      val key = listOf("held-v2", asset.path, asset.length(), asset.lastModified(), last,
+        layer.getString("fit"), layer.getJSONObject("cropPx"), outputWidth, outputHeight).joinToString("|")
+      val still = stillFile(key) {
+        FrameExtractor.Builder(application, MediaItem.fromUri(Uri.fromFile(asset)))
+          .setSeekParameters(SeekParameters.EXACT).setEffects(visualEffects).build().use {
+            it.getFrame((last + 500) / 1000).get().bitmap
+          }
+      }
+      sequence.addItem(imageItem(still, duration - cycle, emptyList()))
       return until
     }
 
     var time = layer.start
     do {
+      if (Thread.currentThread().isInterrupted) throw InterruptedException("Composition preparation was cancelled.")
       val length = minOf(cycle, until - time)
-      val audioEffects: List<AudioProcessor> = if (video) emptyList() else
-        buildList {
+      val cutEnd = minOf(end, start + (length * rate).roundToLong()).coerceAtLeast(start + 1)
+      val first = maxOf(start, audioRange?.first ?: start)
+      val last = minOf(cutEnd, audioRange?.let { it.last + 1 } ?: cutEnd)
+      if (last <= first) {
+        sequence.addGap(length)
+      } else {
+        val head = ((first - start) / rate).roundToLong()
+        val tail = ((cutEnd - last) / rate).roundToLong()
+        if (head > 0) sequence.addGap(head)
+        val audioEffects: List<AudioProcessor> = if (video) emptyList() else buildList {
           val boostDb = layer.getDouble("gainDb")
           if (boostDb > 0) add(ReelBoost(10.0.pow(boostDb.coerceAtMost(12.0) / 20)))
-          add(GainProcessor(ReelGain(layer, time, rate)))
+          add(GainProcessor(ReelGain(layer, time + head, rate)))
         }
-      val cutEnd = minOf(end, start + (length * rate).roundToLong()).coerceAtLeast(start + 1)
-      sequence.addItem(clippedItem(asset, start, cutEnd, rate, video, Effects(audioEffects, visualEffects)))
+        sequence.addItem(clippedItem(asset, first, last, rate, video, Effects(audioEffects, visualEffects)))
+        if (tail > 0) sequence.addGap(tail)
+      }
       time += length
     } while (time < until && source.getString("afterEnd") == "loop")
     return time

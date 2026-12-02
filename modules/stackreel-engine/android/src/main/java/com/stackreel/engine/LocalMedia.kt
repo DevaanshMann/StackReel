@@ -43,7 +43,8 @@ internal object LocalMedia {
       val format = extractor.getTrackFormat(track)
       extractor.selectTrack(track)
       val start = extractor.sampleTime.coerceAtLeast(0)
-      val duration = format.getLong(MediaFormat.KEY_DURATION)
+      val reported = format.getLong(MediaFormat.KEY_DURATION)
+      val duration = if (start > 0) playableDuration(extractor, start, reported, format) else reported
       require(duration > 0) { "The media track has no playable duration." }
       val result = mutableMapOf("startUs" to start.toDouble(), "durationUs" to duration.toDouble())
       if (video) {
@@ -59,6 +60,28 @@ internal object LocalMedia {
     } finally {
       extractor.release()
     }
+  }
+
+  // Some containers include an initial empty edit in KEY_DURATION. Inspect just the final
+  // GOP and use actual presentation order, which may differ from the decoder's read order.
+  private fun playableDuration(extractor: MediaExtractor, start: Long, reported: Long, format: MediaFormat): Long {
+    extractor.seekTo(start + reported, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+    var previous = -1L
+    var last = -1L
+    while (extractor.sampleTime >= 0) {
+      val pts = extractor.sampleTime
+      if (pts > last) { previous = last; last = pts }
+      else if (pts < last && pts > previous) previous = pts
+      if (!extractor.advance()) break
+    }
+    if (last < start) return reported
+    val interval = when {
+      previous >= 0 -> last - previous
+      format.containsKey(MediaFormat.KEY_FRAME_RATE) -> 1_000_000L / format.getInteger(MediaFormat.KEY_FRAME_RATE).coerceAtLeast(1)
+      format.containsKey(MediaFormat.KEY_SAMPLE_RATE) -> 1_024_000_000L / format.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(1)
+      else -> 1L
+    }
+    return last - start + interval
   }
 
   /** Locate an actual presentation timestamp inside the retained interval, including B-frame streams. */

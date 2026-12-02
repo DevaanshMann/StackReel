@@ -25,9 +25,11 @@ internal class ReelStill(private val context: Context, private val reel: ReelCom
   }
 
   suspend fun render(requestedUs: Long) = runInterruptible(Dispatchers.IO) {
-    val frame = (requestedUs * reel.fps / 1_000_000.0).roundToLong()
-    val last = ((reel.durationUs * reel.fps / 1_000_000.0).roundToLong() - 1).coerceAtLeast(0)
-    val time = (frame.coerceIn(0, last) * 1_000_000.0 / reel.fps).roundToLong()
+    val position = requestedUs.coerceIn(0, reel.durationUs - 1)
+    var frame = position * reel.fps / 1_000_000L
+    fun frameStart(index: Long) = (index * 1_000_000.0 / reel.fps).roundToLong()
+    if (frameStart(frame + 1) <= position) frame++
+    val time = frameStart(frame)
     val bitmap = Bitmap.createBitmap(reel.outputWidth, reel.outputHeight, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     canvas.drawColor(reel.background)

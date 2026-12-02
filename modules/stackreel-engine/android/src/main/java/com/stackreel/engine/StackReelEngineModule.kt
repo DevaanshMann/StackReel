@@ -3,7 +3,6 @@ package com.stackreel.engine
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import androidx.media3.common.MimeTypes
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
@@ -20,15 +19,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runInterruptible
 import java.io.File
-import java.util.UUID
 
 class StackReelEngineModule : Module() {
   private val main = Handler(Looper.getMainLooper())
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
   private val jobs = mutableMapOf<String, Export>()
-  private class Export(val file: File, val promise: Promise) {
+  private class Export(val output: ExportFiles, val promise: Promise) {
     var prepare: Job? = null
     var encoder: Transformer? = null
   }
@@ -36,6 +34,9 @@ class StackReelEngineModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("StackReelEngine")
     Events("onExportProgress")
+    OnCreate {
+      appContext.reactContext?.cacheDir?.let { ExportFiles.recover(File(it, "StackReelExports")) }
+    }
     AsyncFunction("probeVideo") { uri: String -> LocalMedia.probe(LocalMedia.file(uri), true) }
     AsyncFunction("probeAudio") { uri: String -> LocalMedia.probe(LocalMedia.file(uri), false) }
     AsyncFunction("getVideoThumbnails") { uri: String, timesUs: List<Double> ->
@@ -70,26 +71,33 @@ class StackReelEngineModule : Module() {
       promise.reject("ERR_DUPLICATE_EXPORT", "An export with that ID is already active.", null)
       return
     }
-    val directory = File(context.cacheDir, "StackReelExports").apply { mkdirs() }
-    val job = Export(File(directory, "${UUID.randomUUID()}.mp4"), promise)
+    val job = Export(ExportFiles(File(context.cacheDir, "StackReelExports")), promise)
+    ReelPreview.beginExport()
     jobs[id] = job
     job.prepare = scope.launch {
       try {
-        val composition = withContext(Dispatchers.IO) { ReelComposition(context, source).build() }
-        val encoder = Transformer.Builder(context).setVideoMimeType(MimeTypes.VIDEO_H264).setAudioMimeType(MimeTypes.AUDIO_AAC)
+        val composition = runInterruptible(Dispatchers.IO) { ReelComposition(context, source).build() }
+        val encoder = reelEncoder(context)
           .addListener(object : Transformer.Listener {
             override fun onCompleted(composition: Composition, result: ExportResult) {
               if (jobs[id] !== job) return
+              val movie = try {
+                job.output.publish()
+              } catch (error: Exception) {
+                fail(id, job, error)
+                return
+              }
               jobs.remove(id)
+              ReelPreview.endExport()
               progress(id, 1.0)
-              promise.resolve(mapOf("uri" to Uri.fromFile(job.file).toString()))
+              promise.resolve(mapOf("uri" to Uri.fromFile(movie).toString()))
             }
             override fun onError(composition: Composition, result: ExportResult, error: ExportException) {
               fail(id, job, error)
             }
           }).build()
         job.encoder = encoder
-        encoder.start(composition, job.file.path)
+        encoder.start(composition, job.output.workingFile.path)
         val holder = ProgressHolder()
         main.post(object : Runnable {
           override fun run() {
@@ -106,7 +114,8 @@ class StackReelEngineModule : Module() {
   private fun fail(id: String, job: Export, error: Exception) {
     if (jobs[id] !== job) return
     jobs.remove(id)
-    job.file.delete()
+    ReelPreview.endExport()
+    job.output.workingFile.delete()
     job.promise.reject("ERR_EXPORT_FAILED", error.cause?.message ?: error.message, error)
   }
 
@@ -114,7 +123,8 @@ class StackReelEngineModule : Module() {
     val job = jobs.remove(id) ?: return
     job.prepare?.cancel()
     job.encoder?.cancel()
-    job.file.delete()
+    ReelPreview.endExport()
+    job.output.workingFile.delete()
     job.promise.reject("ERR_EXPORT_CANCELLED", "The export was cancelled.", null)
   }
 }

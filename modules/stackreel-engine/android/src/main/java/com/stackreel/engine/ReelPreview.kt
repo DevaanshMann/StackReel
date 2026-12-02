@@ -29,11 +29,25 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runInterruptible
+import java.util.Collections
+import java.util.WeakHashMap
 import kotlin.math.roundToLong
 
 internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(context, appContext),
   TextureView.SurfaceTextureListener {
+  companion object {
+    // Views and encoders are owned by the Android main thread.
+    private val attachedViews = Collections.newSetFromMap(WeakHashMap<ReelPreview, Boolean>())
+    var activeExports = 0
+      private set
+    fun beginExport() {
+      activeExports++
+      attachedViews.toList().forEach { it.releasePlayback() }
+    }
+    fun endExport() { activeExports-- }
+  }
+
   override val shouldUseAndroidLayout = true
   private val onReady by EventDispatcher()
   private val onError by EventDispatcher()
@@ -82,6 +96,7 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
       else {
         val current = player
         if (current != null && current.isPlaying) positionUs = current.currentPosition * 1000
+        playbackJob?.cancel()
         current?.pause()
         handler.removeCallbacks(tick)
       }
@@ -89,8 +104,14 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
   var looping = false
     set(value) { field = value; player?.repeatMode = if (value) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF }
 
-  override fun onAttachedToWindow() { super.onAttachedToWindow(); load() }
-  override fun onDetachedFromWindow() { reset(); super.onDetachedFromWindow() }
+  override fun onAttachedToWindow() { super.onAttachedToWindow(); attachedViews.add(this); load() }
+  override fun onWindowVisibilityChanged(visibility: Int) {
+    super.onWindowVisibilityChanged(visibility)
+    if (isAttachedToWindow) {
+      if (visibility != VISIBLE) releasePlayback() else if (playing) play()
+    }
+  }
+  override fun onDetachedFromWindow() { attachedViews.remove(this); reset(); super.onDetachedFromWindow() }
 
   private fun load() {
     reset()
@@ -144,12 +165,21 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
   private fun play() {
     val plan = reel ?: return
     val input = source ?: return
-    player?.let { it.play(); return }
+    if (activeExports > 0) return
+    player?.let {
+      if (it.playbackState == Player.STATE_ENDED || positionUs >= plan.durationUs) {
+        positionUs = 0
+        it.seekTo(0)
+      }
+      it.play()
+      return
+    }
+    if (positionUs >= plan.durationUs) positionUs = 0
     if (playbackJob?.isActive == true) return
     playbackJob = scope.launch {
       try {
         val value: Player = if (plan.directPlayback) {
-          val composition = withContext(Dispatchers.IO) { plan.build(direct = true) }
+          val composition = runInterruptible(Dispatchers.IO) { plan.build(direct = true) }
           CompositionPlayer.Builder(context).build().apply { setComposition(composition, positionUs / 1000) }
         } else {
           // Overlapping shots use the exact export compositor. Edits use individual decoded
@@ -212,17 +242,24 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
   private fun reportPosition() = onPositionChange(mapOf("positionSeconds" to positionUs / 1_000_000.0))
   private fun failure(error: Exception) = onError(mapOf("message" to (error.cause?.message ?: error.message ?: "Preview unavailable.")))
 
+  private fun releasePlayback() {
+    playbackJob?.cancel()
+    playbackJob = null
+    handler.removeCallbacks(tick)
+    val current = player
+    if (current != null && current.isPlaying) positionUs = current.currentPosition * 1000
+    player = null
+    boundSurface = null
+    current?.release()
+    playedFrame = false
+  }
+
   private fun reset() {
     frameJob?.cancel()
-    playbackJob?.cancel()
+    releasePlayback()
     pendingSeek?.reject("ERR_PREVIEW_SEEK", "The preview was closed.", null)
     pendingSeek = null
-    handler.removeCallbacks(tick)
-    boundSurface = null
-    player?.release()
-    player = null
     positionUs = 0
-    playedFrame = false
     reel = null
     renderer = null
   }
