@@ -102,11 +102,13 @@ class GalleryRenderTest {
     return target
   }
 
-  private fun frame(file: File, timeUs: Long): Bitmap = LocalMedia.frames(file) {
-    val original = requireNotNull(it.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST))
+  private fun sampleSize(original: Bitmap): Bitmap =
     Bitmap.createScaledBitmap(original, 270, 480, true).also { result ->
       if (result !== original) original.recycle()
     }
+
+  private fun frame(file: File, timeUs: Long): Bitmap = LocalMedia.frames(file) {
+    sampleSize(requireNotNull(it.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)))
   }
 
   // Compare the unobstructed center of the footage, away from the caption and rank overlays.
@@ -121,6 +123,31 @@ class GalleryRenderTest {
       channels += 3
     }
     return delta.toDouble() / channels
+  }
+
+  private fun meanLuma(frame: Bitmap): Double {
+    var sum = 0.0
+    var count = 0
+    for (y in 182 until 258 step 2) for (x in 91 until 200 step 2) {
+      val color = frame.getPixel(x, y)
+      sum += 0.2126 * Color.red(color) + 0.7152 * Color.green(color) + 0.0722 * Color.blue(color)
+      count++
+    }
+    return sum / count
+  }
+
+  private fun textureEnergy(frame: Bitmap): Double {
+    var change = 0L
+    var channels = 0
+    for (y in 182 until 258 step 2) for (x in 91 until 200 step 2) {
+      val center = frame.getPixel(x, y)
+      for (neighbor in listOf(frame.getPixel(x + 1, y), frame.getPixel(x, y + 1))) {
+        change += abs(Color.red(center) - Color.red(neighbor)) + abs(Color.green(center) - Color.green(neighbor)) +
+          abs(Color.blue(center) - Color.blue(neighbor))
+        channels += 3
+      }
+    }
+    return change.toDouble() / channels
   }
 
   private fun white(bitmap: Bitmap, x: Int, y: Int): Boolean {
@@ -288,12 +315,22 @@ class GalleryRenderTest {
       val output = frame(rendered, shown)
       val source = if (request < 66_667) frame(before, shown) else frame(after, shown - 66_667)
       val delta = distance(expected, output)
+      // Compare with normally encoded moving footage in the same shot. Downsampling the detailed
+      // planted balcony already yields roughly 12–14 RGB levels of error before the cut repair.
+      val controlTime = if (request < 66_667) 0L else 3_300_000L
+      val livePreview = paused(controlTime)
+      val liveOutput = frame(rendered, controlTime)
+      val liveDelta = distance(livePreview, liveOutput)
+      val liveLumaDelta = abs(meanLuma(livePreview) - meanLuma(liveOutput))
+      val lumaDelta = abs(meanLuma(expected) - meanLuma(output))
       if (InstrumentationRegistry.getArguments().getString("keepRenders") == "true") {
-        for ((name, bitmap) in listOf("paused" to expected, "export" to output, "source" to source)) {
+        for ((name, bitmap) in listOf("paused" to expected, "export" to output, "source" to source,
+          "live-paused" to livePreview, "live-export" to liveOutput)) {
           File(directory, "$request-$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
       }
-      assertTrue("At $request us paused/export error $delta, paused/source ${distance(expected, source)}, export/source ${distance(output, source)}", delta < 12)
+      assertTrue("At $request us RGB $delta, live $liveDelta, luma $lumaDelta, live $liveLumaDelta, source error ${distance(output, source)}",
+        delta < 18 && delta <= liveDelta + 3 && lumaDelta <= liveLumaDelta + 3)
     }
     // The source also has two distinct adjacent frames on continuous camera footage at these times.
     // Their PTS straddle a millisecond boundary in Media3's still-image extraction API.
@@ -324,6 +361,84 @@ class GalleryRenderTest {
     File(directory, "frame-numbers.txt").writeText("Source $expected\nExport $exportFrames\nPaused $previewFrames\n")
     assertEquals("Decoded source indices on the 30 fps export", expected, exportFrames)
     assertEquals("Decoded paused and exported indices on all 30 ticks", exportFrames, previewFrames)
+  }
+
+  @Test fun productionResolutionMaintainsColorAndTextureOnBothSidesOfCuts() {
+    val full = reel("fractional-cuts")
+    assertEquals(720, full.outputWidth)
+    val preview = ReelStill(context, full)
+    val rendered = export(full)
+    verifyCadence(rendered, 120)
+    val before = asset("samples/balcony-before.mp4")
+    val after = asset("samples/balcony-after.mp4")
+    val rows = mutableListOf("output_frame,source_frame,paused_source_rgb,export_source_rgb,paused_export_rgb,luma_bias,source_texture,paused_texture,export_texture")
+    val failures = mutableListOf<String>()
+    var liveRgb = 0.0
+    var liveLuma = 0.0
+    var liveTextureRatio = 0.0
+    for (n in listOf(0, 1, 2, 99, 103, 104, 105)) {
+      val middle = n in 2 until 105
+      val sourceIndex = if (middle) n - 2 else if (n == 105) 0 else n
+      val time = (n * 1_000_000.0 / 30).roundToLong()
+      val source = frame(if (middle) after else before, (sourceIndex * 1_000_000.0 / 30).roundToLong())
+      val other = frame(if (middle) before else after, 0)
+      // All three arms use the same bilinear Android downsample from their 720 px images.
+      val still = sampleSize(runBlocking { preview.render(time) })
+      val output = frame(rendered, time)
+      val rgb = distance(still, output)
+      val luma = meanLuma(output) - meanLuma(still)
+      val inputTexture = textureEnergy(source)
+      val outputTexture = textureEnergy(output)
+      val ratio = outputTexture / inputTexture
+      rows.add(listOf(n, sourceIndex, distance(still, source), distance(output, source), rgb, luma,
+        inputTexture, textureEnergy(still), outputTexture).joinToString(","))
+      if (distance(output, source) >= distance(output, other) * 0.5) failures.add("wrong source at tick $n")
+      // Frame 0 and the normally encoded moving frame 99 control the repaired ends for each shot.
+      if (n == 0 || n == 99) {
+        liveRgb = rgb
+        liveLuma = luma
+        liveTextureRatio = ratio
+      } else if (n == 1 || n == 103 || n == 104) {
+        if (rgb > liveRgb + 3 || abs(luma - liveLuma) > 3 || abs(ratio - liveTextureRatio) > 0.15) {
+          failures.add("tick $n RGB $rgb vs $liveRgb, luma $luma vs $liveLuma, edge ratio $ratio vs $liveTextureRatio")
+        }
+      }
+      if (InstrumentationRegistry.getArguments().getString("keepRenders") == "true" && n in listOf(99, 103, 104)) {
+        for ((name, bitmap) in listOf("source" to source, "paused" to still, "export" to output)) {
+          File(directory, "720p-$n-$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+      }
+    }
+    File(directory, "720p-cut-values.csv").writeText(rows.joinToString("\n", postfix = "\n"))
+    assertTrue("720p cut variation ${failures.joinToString()}", failures.isEmpty())
+  }
+
+  @Test fun quarterSpeedReorderedFootageRemainsVisibleThroughItsLastOutputTick() {
+    val slow = reel("slow-tail", 270)
+    val stills = ReelStill(context, slow)
+    val rendered = export(slow)
+    verifyCadence(rendered, 18)
+    val before = asset("samples/balcony-before.mp4")
+    val after = asset("samples/balcony-after.mp4")
+    val errors = mutableListOf<String>()
+    for (n in 0 until 18) {
+      val outgoing = n < 12
+      val time = (n * 1_000_000.0 / 30).roundToLong()
+      val sourceIndex = if (outgoing) (n / 4.0).roundToInt().coerceAtMost(2) else n - 12
+      val sourceTime = (sourceIndex * 1_000_000.0 / 30).roundToLong()
+      val expected = frame(if (outgoing) before else after, sourceTime)
+      val other = frame(if (outgoing) after else before, 0)
+      val preview = runBlocking { stills.render(time) }
+      val output = frame(rendered, time)
+      val delta = distance(preview, output)
+      if (delta >= 12) errors.add("tick $n paused/export RGB error $delta")
+      for ((label, sample) in listOf("paused" to preview, "export" to output)) {
+        val correct = distance(sample, expected)
+        val wrong = distance(sample, other)
+        if (correct >= 18 || correct >= 0.5 * wrong) errors.add("$label tick $n expected source $sourceIndex, error $correct, other $wrong")
+      }
+    }
+    assertTrue("Quarter-speed cut mismatches ${errors.joinToString()}", errors.isEmpty())
   }
 
   @Test fun oneTimelineFrameBetweenSourceSamplesUsesTheFrameVisibleAtTrimIn() {

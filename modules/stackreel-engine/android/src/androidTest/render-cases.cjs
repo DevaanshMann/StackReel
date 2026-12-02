@@ -159,6 +159,25 @@ const cutClips = Object.fromEntries(
   }),
 );
 writeFileSync(path.join(destination, "fractional-cuts.json"), createTemplateSource(cutTemplate, cutClips));
+const slowShots = [
+  { id: "shot-1", frames: 12 },
+  { id: "shot-2", frames: 6 },
+];
+const slowTemplate = footageTemplate(slowShots);
+slowTemplate.tracks.find((track) => track.type === "video").items[0].speed = 0.25;
+const slowClips = Object.fromEntries(
+  getVideoSlots(slowTemplate).map((slot, index) => {
+    const name = index === 0 ? "balcony-before.mp4" : "balcony-after.mp4";
+    const clip = createTemplateClip(slot, name, name, {
+      width: 720,
+      height: 1280,
+      startUs: 0,
+      durationUs: index === 0 ? 6_000_000 : 7_000_000,
+    });
+    return [slot.id, { ...clip, trimOutUs: index === 0 ? 100_000 : 200_000 }];
+  }),
+);
+writeFileSync(path.join(destination, "slow-tail.json"), createTemplateSource(slowTemplate, slowClips));
 for (const [name, shot, frames] of [
   ["short-before-source", "before", 105],
   ["winner-source", "before", 120],
