@@ -258,33 +258,47 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
 
   private fun addVideo(sequence: EditedMediaItemSequence.Builder, layer: JSONObject, asset: File,
                        start: Long, end: Long, rate: Double, effects: List<Effect>, directPlayback: Boolean) {
+    val first = LocalMedia.videoFrame(asset, start, start, end)
+    val retimed = abs(rate - 1) > 0.0001
+    fun offset(pts: Long) = ((pts - start) / rate).roundToLong()
+    // The final partial repetition of a loop can fit between two source samples.
+    if (first < start) {
+      sequence.addItem(imageItem(retainedImage(asset, layer, first, effects), offset(end).coerceAtLeast(1), emptyList()))
+      return
+    }
     val tail = LocalMedia.cutTail(asset, start, end, (rate * 1_000_000 / fps).roundToLong())
     val prefixEnd = tail.firstOrNull() ?: end
-    val first = LocalMedia.videoFrame(asset, start, start, end)
+    // The speed effect anchors at its first decoded picture. When trim-in falls
+    // between samples, keep that picture visible through the scaled leading interval
+    // and stream from its actual timestamp, preserving the authored source clock.
+    val streamStart = if (retimed) first else start
+    val lead = offset(streamStart)
+    if (lead > 0) {
+      sequence.addItem(imageItem(retainedImage(asset, layer, first, effects), lead, emptyList()))
+    }
     val hasPrefix = first < prefixEnd
     if (hasPrefix) {
       // A one-picture prefix has no motion to stream. Keep its authored interval.
-      val singleAtSpeed = abs(rate - 1) > 0.0001 &&
-        LocalMedia.videoFrame(asset, prefixEnd - 1, start, prefixEnd) == first
+      val singleAtSpeed = retimed &&
+        LocalMedia.videoFrame(asset, prefixEnd - 1, streamStart, prefixEnd) == first
       if (singleAtSpeed) {
         val picture = retainedImage(asset, layer, first, effects)
-        sequence.addItem(imageItem(picture, ((prefixEnd - start) / rate).roundToLong().coerceAtLeast(1),
+        sequence.addItem(imageItem(picture, (offset(prefixEnd) - lead).coerceAtLeast(1),
           emptyList(), if (tail.isEmpty()) fps else 1))
       } else {
         // Transformer.setSpeed installs an A/V-synchronized effect that waits for
         // audio callbacks. This video-only sequence has no audio processor to drive it.
         // CompositionPlayer applies the speed on its media source during live playback.
-        val independentSpeed = !directPlayback && abs(rate - 1) > 0.0001
+        val independentSpeed = !directPlayback && retimed
         val videoEffects = if (independentSpeed) listOf(SpeedChangeEffect(rate.toFloat())) + effects else effects
-        sequence.addItem(clippedItem(asset, start, prefixEnd, if (independentSpeed) 1.0 else rate,
+        sequence.addItem(clippedItem(asset, streamStart, prefixEnd, if (independentSpeed) 1.0 else rate,
           true, Effects(emptyList(), videoEffects)))
       }
     }
     // Restore only reordered pictures at the boundary from the unclipped decoder.
     // Each keeps its original presentation timestamp relative to the trimmed source.
-    fun offset(pts: Long) = ((pts - start) / rate).roundToLong()
     for ((index, pts) in tail.withIndex()) {
-      val at = if (index == 0 && !hasPrefix) 0L else offset(pts)
+      val at = if (index == 0 && !hasPrefix) lead else offset(pts)
       val next = offset(tail.getOrNull(index + 1) ?: end)
       if (next > at) {
         val picture = retainedImage(asset, layer, pts, effects)
