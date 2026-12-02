@@ -231,6 +231,7 @@ export function ClipPreview({
 
   function togglePlayback() {
     if (suspended || seeker.dragging || seeker.targetSeconds !== null) return;
+    setError(null);
     if (!playing && replayFromUs.current !== undefined) {
       seeker.jump(replayFromUs.current / US_PER_SECOND, duration, true);
       return;
