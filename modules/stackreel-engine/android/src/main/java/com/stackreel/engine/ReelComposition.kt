@@ -245,7 +245,7 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
         val audioEffects: List<AudioProcessor> = if (video) emptyList() else buildList {
           val boostDb = layer.getDouble("gainDb")
           if (boostDb > 0) add(ReelBoost(10.0.pow(boostDb.coerceAtMost(12.0) / 20)))
-          add(GainProcessor(ReelGain(layer, time + head, rate)))
+          add(GainProcessor(ReelGain(layer, time + head)))
         }
         if (video) addVideo(sequence, layer, asset, first, last, rate, visualEffects, directPlayback)
         else sequence.addItem(clippedItem(asset, first, last, rate, false, Effects(audioEffects, emptyList())))
@@ -426,7 +426,7 @@ internal fun slideTravel(transition: JSONObject) = when (transition.optString("d
   else -> -1f to 0f
 }
 
-private class ReelGain(entry: JSONObject, val timelineStart: Long, val rate: Double) : GainProcessor.GainProvider {
+private class ReelGain(entry: JSONObject, val timelineStart: Long) : GainProcessor.GainProvider {
   val start = entry.start
   val end = entry.end
   val gain = 10.0.pow(entry.getDouble("gainDb") / 20).coerceAtMost(1.0)
@@ -439,7 +439,9 @@ private class ReelGain(entry: JSONObject, val timelineStart: Long, val rate: Dou
   val constantUnity = gain == 1.0 && fadeIn == 0L && fadeOut == 0L && regions.isEmpty()
 
   override fun getGainFactorAtSamplePosition(position: Long, sampleRate: Int): Float {
-    val time = timelineStart + position * 1_000_000.0 / sampleRate / rate
+    // Media3 applies item speed before this processor. PCM positions are already
+    // on the output timeline used by the fades and ducking regions.
+    val time = timelineStart + position * 1_000_000.0 / sampleRate
     val amount = minOf(if (fadeIn > 0) (time - start) / fadeIn else 1.0,
       if (fadeOut > 0) (end - time) / fadeOut else 1.0).coerceIn(0.0, 1.0)
     var ducking = 0.0
