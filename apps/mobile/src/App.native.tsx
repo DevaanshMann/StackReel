@@ -47,6 +47,7 @@ import { canvas as singleClipCanvas, exportCanvases } from "./clip-source";
 import type { ClipFrameRange, SingleClipFit, SingleClipResolution } from "./clip-source";
 import { clearDraftExport, restoreDraftExport, retainDraftExport } from "./draft-export";
 import { discardPickerCopy } from "./draft-files";
+import { saveExportToFolder } from "./save-export-to-folder";
 import { FootageTrim } from "./FootageTrim";
 import type { FootageProgress } from "./footage-import";
 import { startFootageDraft } from "./footage-import";
@@ -198,7 +199,7 @@ type Operation =
   | { kind: HistoryDirection }
   | { kind: "duplicate"; templateId: string; draftId: string }
   | { kind: "import-music"; source: MusicSource; relink: boolean }
-  | { kind: "clear-video" | "remove-music" | "share" | "save-photos" | "delete" }
+  | { kind: "clear-video" | "remove-music" | "share" | "save" | "delete" }
   | ExportJob;
 type Activity =
   | Exclude<Operation, ExportJob | ImportOperation>
@@ -1283,8 +1284,10 @@ export default function App() {
     }
   }
 
-  async function saveVideoToPhotos() {
-    const operation = { kind: "save-photos" } as const;
+  const saveToFolder = Platform.OS === "android" && Platform.Version < 30;
+
+  async function saveVideo() {
+    const operation = { kind: "save" } as const;
     if (!outputUri || activity?.kind !== "export-sheet" || !begin(operation, activity)) return;
 
     function reportResult(kind: Feedback["kind"], message: string) {
@@ -1295,6 +1298,12 @@ export default function App() {
 
     try {
       if (!hasExportFile(outputUri)) return;
+      if (saveToFolder) {
+        if (await saveExportToFolder(outputUri, projectTitle, () => isCurrentOperation(operation))) {
+          reportResult("status", "Saved to the selected folder.");
+        }
+        return;
+      }
       const { granted, canAskAgain } = await requestPermissionsAsync(true);
       if (!isCurrentOperation(operation)) return;
       if (!granted) {
@@ -1309,7 +1318,10 @@ export default function App() {
       await Asset.create(outputUri);
       reportResult("status", "Saved to Photos.");
     } catch (cause) {
-      reportResult("error", errorMessage("Couldn’t save the MP4 to Photos.", cause));
+      reportResult(
+        "error",
+        errorMessage(saveToFolder ? "Couldn’t save the MP4 to the folder." : "Couldn’t save the MP4 to Photos.", cause),
+      );
     } finally {
       finish(operation, activity);
     }
@@ -1437,7 +1449,7 @@ export default function App() {
   const clip = singleDraft.clip;
   const exportOperation = exporting
     ? activity
-    : activity?.kind === "save-photos" || activity?.kind === "share"
+    : activity?.kind === "save" || activity?.kind === "share"
       ? { kind: activity.kind }
       : null;
   const isExportSheetOpen = activity?.kind === "export-sheet" || exportOperation !== null;
@@ -1994,7 +2006,8 @@ export default function App() {
           onCancelExport={() => {
             if (exporting) void requestCancel(activity.id);
           }}
-          onSave={saveVideoToPhotos}
+          saveToFolder={saveToFolder}
+          onSave={saveVideo}
           onShare={shareVideo}
         />
       )}

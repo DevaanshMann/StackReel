@@ -14,12 +14,13 @@ type ExportSheetProps = {
   fps: number;
   resolution?: SingleClipResolution | undefined;
   outputUri: string | null;
-  operation: { kind: "export"; progress: number; cancelling: boolean } | { kind: "share" | "save-photos" } | null;
+  operation: { kind: "export"; progress: number; cancelling: boolean } | { kind: "share" | "save" } | null;
   feedback: { kind: "status" | "error"; message: string } | null;
   onClose: () => void;
   onResolution: (resolution: SingleClipResolution) => void;
   onExport: () => void;
   onCancelExport: () => void;
+  saveToFolder: boolean;
   onSave: () => void;
   onShare: () => void;
 };
@@ -37,10 +38,12 @@ export function ExportSheet({
   onResolution,
   onExport,
   onCancelExport,
+  saveToFolder,
   onSave,
   onShare,
 }: ExportSheetProps) {
   const busy = operation !== null;
+  const saveDestination = saveToFolder ? "folder" : "Photos";
   const rendering = operation?.kind === "export";
   const posterUri = rendering ? null : outputUri;
   const longestSide = Math.max(width, height);
@@ -174,7 +177,7 @@ export function ExportSheet({
                   />
                   <Action
                     testID="export-sheet-save"
-                    label={operation?.kind === "save-photos" ? "Saving to Photos…" : "Save to Photos"}
+                    label={operation?.kind === "save" ? `Saving to ${saveDestination}…` : `Save to ${saveDestination}`}
                     disabled={busy}
                     onPress={onSave}
                   />
