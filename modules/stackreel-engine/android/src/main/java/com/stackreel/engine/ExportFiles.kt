@@ -15,8 +15,8 @@ internal class ExportFiles(private val directory: File) {
     if (!pending.isDirectory && !pending.mkdirs()) throw IOException("Cannot create the export directory.")
   }
 
-  fun publish(): File {
-    val movie = File(directory, name)
+  fun publish(completedName: String = name): File {
+    val movie = File(directory, completedName)
     if (workingFile.length() == 0L || !workingFile.renameTo(movie)) {
       throw IOException("Could not finish saving the MP4.")
     }
@@ -31,6 +31,10 @@ internal class ExportFiles(private val directory: File) {
     @Synchronized fun recover(directory: File) {
       if (initialized.add(directory)) {
         File(directory, "in-progress").listFiles()?.filter { it.isFile && it.extension == "mp4" }?.forEach { it.delete() }
+        if (directory.name == "StackReelPlayback") {
+          // Pre-staging builds used this prefix while encoding a playback movie.
+          directory.listFiles()?.filter { it.name.startsWith("preview-") && it.extension == "mp4" }?.forEach { it.delete() }
+        }
       }
     }
   }

@@ -1,6 +1,7 @@
 package com.stackreel.engine
 
 import android.net.Uri
+import android.util.Log
 import android.os.Handler
 import android.os.Looper
 import androidx.media3.transformer.Composition
@@ -35,7 +36,10 @@ class StackReelEngineModule : Module() {
     Name("StackReelEngine")
     Events("onExportProgress")
     OnCreate {
-      appContext.reactContext?.cacheDir?.let { ExportFiles.recover(File(it, "StackReelExports")) }
+      appContext.reactContext?.cacheDir?.let {
+        ExportFiles.recover(File(it, "StackReelExports"))
+        ExportFiles.recover(File(it, "StackReelPlayback"))
+      }
     }
     AsyncFunction("probeVideo") { uri: String -> LocalMedia.probe(LocalMedia.file(uri), true) }
     AsyncFunction("probeAudio") { uri: String -> LocalMedia.probe(LocalMedia.file(uri), false) }
@@ -121,10 +125,25 @@ class StackReelEngineModule : Module() {
 
   private fun cancel(id: String) {
     val job = jobs.remove(id) ?: return
-    job.prepare?.cancel()
-    job.encoder?.cancel()
-    ReelPreview.endExport()
-    job.output.workingFile.delete()
-    job.promise.reject("ERR_EXPORT_CANCELLED", "The export was cancelled.", null)
+    finishCancelledExport(
+      stop = { job.prepare?.cancel(); job.encoder?.cancel() },
+      discard = { job.output.workingFile.delete() },
+      restore = { ReelPreview.endExport() },
+      settle = { job.promise.reject("ERR_EXPORT_CANCELLED", "The export was cancelled.", null) }
+    )
   }
+}
+
+// Drivers can throw while releasing an encoder that has already entered an error state.
+// The remaining cleanup and the caller's completion still belong to this cancellation.
+internal fun finishCancelledExport(stop: () -> Unit, discard: () -> Unit, restore: () -> Unit, settle: () -> Unit) {
+  releaseReelResource("export encoder", stop)
+  releaseReelResource("partial movie", discard)
+  releaseReelResource("editing preview", restore)
+  settle()
+}
+
+internal fun releaseReelResource(resource: String, release: () -> Unit) {
+  try { release() }
+  catch (error: RuntimeException) { Log.w("StackReelEngine", "Could not release $resource", error) }
 }

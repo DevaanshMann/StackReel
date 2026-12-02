@@ -19,6 +19,7 @@ import kotlin.coroutines.resumeWithException
 internal object PreviewMovies {
   suspend fun prepare(context: Context, source: String, reel: ReelComposition): File {
     val directory = File(context.cacheDir, "StackReelPlayback").apply { mkdirs() }
+    ExportFiles.recover(directory)
     val version = source + reel.assetVersions()
     val hash = MessageDigest.getInstance("SHA-256").digest(version.toByteArray()).joinToString("") { "%02x".format(it) }
     val target = File(directory, "v2-$hash.mp4")
@@ -27,7 +28,8 @@ internal object PreviewMovies {
       return target
     }
     val composition = runInterruptible(Dispatchers.IO) { reel.build() }
-    val temporary = File.createTempFile("preview-", ".mp4", directory)
+    val output = ExportFiles(directory)
+    val temporary = output.workingFile
     try {
       suspendCancellableCoroutine { continuation ->
         val transformer = reelEncoder(context).addListener(object : Transformer.Listener {
@@ -40,12 +42,20 @@ internal object PreviewMovies {
           }).build()
         transformer.start(composition, temporary.path)
         continuation.invokeOnCancellation {
-          val cancel = Runnable { transformer.cancel(); temporary.delete() }
+          val cancel = Runnable {
+            try {
+              transformer.cancel()
+            } catch (error: RuntimeException) {
+              android.util.Log.w("StackReel", "Could not release the playback encoder cleanly.", error)
+            } finally {
+              temporary.delete()
+            }
+          }
           if (Looper.myLooper() == Looper.getMainLooper()) cancel.run()
           else Handler(Looper.getMainLooper()).post(cancel)
         }
       }
-      check(temporary.renameTo(target) || target.isFile)
+      output.publish(target.name)
       // Old proxy removal never touches footage, drafts, or retained exports.
       val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
       var retained = target.length()

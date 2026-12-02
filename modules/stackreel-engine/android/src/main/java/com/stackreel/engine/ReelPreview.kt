@@ -45,7 +45,12 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
       activeExports++
       attachedViews.toList().forEach { it.releasePlayback() }
     }
-    fun endExport() { activeExports-- }
+    fun endExport() {
+      activeExports--
+      if (activeExports == 0) attachedViews.toList().forEach { view ->
+        releaseReelResource("preview suspension") { view.restoreAfterExport() }
+      }
+    }
   }
 
   override val shouldUseAndroidLayout = true
@@ -242,6 +247,12 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
   private fun reportPosition() = onPositionChange(mapOf("positionSeconds" to positionUs / 1_000_000.0))
   private fun failure(error: Exception) = onError(mapOf("message" to (error.cause?.message ?: error.message ?: "Preview unavailable.")))
 
+  private fun restoreAfterExport() {
+    if (!isAttachedToWindow || windowVisibility != VISIBLE || reel == null) return
+    showFrame()
+    if (playing) play()
+  }
+
   private fun releasePlayback() {
     playbackJob?.cancel()
     playbackJob = null
@@ -250,7 +261,7 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
     if (current != null && current.isPlaying) positionUs = current.currentPosition * 1000
     player = null
     boundSurface = null
-    current?.release()
+    releaseReelResource("playback decoder") { current?.release() }
     playedFrame = false
   }
 
