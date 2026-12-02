@@ -433,7 +433,7 @@ The Android engine runs the shared editor and exports H.264 video with mixed aud
    - [x] Expose `CompositionPlayer` through the shared preview view with playback, seeking and position events.
 6. **Export**
    - [x] Render H.264 MP4 with Media3 `Transformer`, including AAC when the composition has audio. Report progress and support cancellation.
-   - [x] Save a completed MP4 to the media library or a selected folder on Android 10 and earlier. Open the system share sheet to send it to another app.
+   - [x] Save a completed MP4 to the media library on Android 11 and later. On Android 10 and earlier, choose a destination folder. Open the system share sheet to send the video to another app.
    - [ ] Add optional HEVC encoding and a foreground service for long exports.
 7. **Device matrix**
    - [ ] Test on at least 6 devices: Pixel (recent and 3-year-old), Samsung flagship and A-series, Xiaomi/Redmi, a low-end Android Go device
