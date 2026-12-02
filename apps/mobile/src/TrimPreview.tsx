@@ -11,6 +11,7 @@ import type { ClipPreviewRef } from "./ClipPreview";
 import { textStyles } from "./Screen";
 import type { ClipFrameRange } from "./clip-source";
 import { createPreviewSeeker } from "./preview-seek";
+import type { trimOutAudition } from "./trim-filmstrip";
 import { trimBoundaryPreviewUs, trimTimecode } from "./trim-filmstrip";
 
 function SourceMonitor({
@@ -93,7 +94,7 @@ export function TrimPreview({
   monitorOffsetUs = 0,
   sourceStartFrame,
   drag,
-  endStillUs,
+  trimOut,
   initialPositionUs,
   testID,
 }: {
@@ -106,7 +107,7 @@ export function TrimPreview({
   monitorOffsetUs?: number;
   sourceStartFrame: number;
   drag: { boundary: keyof ClipFrameRange; frame: number; label?: string } | null;
-  endStillUs?: number | undefined;
+  trimOut?: ReturnType<typeof trimOutAudition> | undefined;
   initialPositionUs?: number | undefined;
   testID: string;
 }) {
@@ -131,7 +132,7 @@ export function TrimPreview({
           source={source}
           suspended={monitoring}
           {...(initialPositionUs !== undefined && { initialPositionUs })}
-          trimEndStillUs={endStillUs}
+          trimOut={trimOut}
           viewport={{ maxWidth, props: { testID }, videoStyle: StyleSheet.absoluteFill }}
         />
       </View>

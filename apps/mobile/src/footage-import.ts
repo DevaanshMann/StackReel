@@ -11,7 +11,8 @@ import { importSingleClipDraft } from "./single-clip-draft";
 import type { VideoPickerSource } from "./video-picker";
 import { pickOrderedVideos } from "./video-picker";
 
-export type FootageProgress = { number: number; total: number; filename: string };
+export type FootageProgress =
+  { kind: "preparing" } | { kind: "importing"; number: number; total: number; filename: string };
 
 export async function startFootageDraft(
   draftId: string,
@@ -20,12 +21,13 @@ export async function startFootageDraft(
   siblings: Readonly<Record<string, { name?: string | null }>> = {},
   onProgress?: (progress: FootageProgress) => void,
 ) {
+  onProgress?.({ kind: "preparing" });
   const videos = await pickOrderedVideos(0, source);
   if (!videos?.length) return null;
   const selection = videos;
   async function importItem<T>(index: number, run: () => Promise<T>): Promise<T> {
     const { name } = selection[index]!;
-    onProgress?.({ number: index + 1, total: selection.length, filename: name });
+    onProgress?.({ kind: "importing", number: index + 1, total: selection.length, filename: name });
     try {
       return await run();
     } catch (cause) {

@@ -39,6 +39,8 @@ export function ReelLibrary({
   const { width, fontScale } = useWindowDimensions();
   const largeType = fontScale > 1.35 || width < 350;
   const openSample = () => onEditSample(sample.template, sample.slots);
+  const progress = importing?.kind === "importing" ? importing : undefined;
+  const progressLabel = progress ? `Importing clip ${progress.number} of ${progress.total}` : "Preparing footage";
   const cover = recentProject?.summary.cover;
   const featureTitle = recentProject?.label ?? "Balcony in bloom";
   const featureMeta = recentProject
@@ -78,21 +80,16 @@ export function ReelLibrary({
             style={styles.featureCopy}
             accessible
             accessibilityRole="progressbar"
-            accessibilityLabel={`Importing ${importing.filename}`}
+            accessibilityLabel={progress ? `${progressLabel}, ${progress.filename}` : progressLabel}
             accessibilityLiveRegion="polite"
-            accessibilityValue={{
-              min: 0,
-              max: importing.total,
-              now: importing.number - 1,
-              text: `Clip ${importing.number} of ${importing.total}`,
-            }}
+            accessibilityValue={progress ? { min: 0, max: progress.total, now: progress.number - 1 } : undefined}
           >
-            <Text style={styles.importTitle}>
-              Importing clip {importing.number} of {importing.total}
-            </Text>
-            <Text numberOfLines={2} style={styles.importName}>
-              {importing.filename}
-            </Text>
+            <Text style={styles.importTitle}>{progressLabel}</Text>
+            {progress && (
+              <Text numberOfLines={2} style={styles.importName}>
+                {progress.filename}
+              </Text>
+            )}
           </View>
           <Pressable
             testID="cancel-footage-import"

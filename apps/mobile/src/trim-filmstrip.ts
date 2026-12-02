@@ -86,6 +86,10 @@ export function trimOutPreviewUs(selection: ClipFrameRange, fps: number) {
   return trimBoundaryPreviewUs(selection.startFrame, "endFrame", selection.endFrame, fps);
 }
 
+export function trimOutAudition(selection: ClipFrameRange, fps: number, shotStartUs: number) {
+  return { stillUs: shotStartUs + trimOutPreviewUs(selection, fps), playFromUs: shotStartUs };
+}
+
 /** Keep the paused source frame when moving the In point, or show the nearest retained frame. */
 export function remapTrimmedPlayhead(cueUs: number, previous: ClipFrameRange, next: ClipFrameRange, fps: number) {
   const endUs = frameToUs(next.endFrame - next.startFrame, fps);

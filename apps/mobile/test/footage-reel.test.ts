@@ -3,6 +3,7 @@ import type { RenderPlan } from "@stackreel/core";
 import { probeVideo } from "@stackreel/engine";
 import { validate } from "@stackreel/template-schema";
 import { beforeEach, expect, it, vi } from "vitest";
+import type { FootageProgress } from "../src/footage-import";
 import { startFootageDraft } from "../src/footage-import";
 import {
   arrangeFootage,
@@ -191,17 +192,44 @@ it("cancels during a later import, rolls back previously staged footage and pres
   storage.files.set(first, "first clip");
   storage.files.set(second, "second clip");
   let current = true;
-  const progress = vi.fn(({ number }: { number: number }) => {
-    if (number === 2) current = false;
+  const progress = vi.fn((event: FootageProgress) => {
+    if (event.kind === "importing" && event.number === 2) current = false;
   });
   const cancelled = await startFootageDraft(draftId, "Photos", () => current, {}, progress);
   expect(cancelled).toBeNull();
   expect(progress.mock.calls.map(([event]) => event)).toEqual([
-    { number: 1, total: 2, filename: "garden.mp4" },
-    { number: 2, total: 2, filename: "flowers.mp4" },
+    { kind: "preparing" },
+    { kind: "importing", number: 1, total: 2, filename: "garden.mp4" },
+    { kind: "importing", number: 2, total: 2, filename: "flowers.mp4" },
   ]);
   expect(listTemplateDraftIds(footageFamily)).toEqual([previousId]);
   expect(readLastOpened()).toBe(key);
   expect([...storage.files.keys()].some((path) => path.includes(draftId))).toBe(false);
   expect(createDraftSource(footageFamily, loadTemplateDraft(footageFamily, previousId)!)).toBe(previous.draft.source);
+});
+
+it("shows cancellable preparation while Photos retrieves cloud clips and ignores its late selection", async () => {
+  const last = "single/an-existing-draft";
+  rememberLastOpened(last);
+  let current = true;
+  const progress = vi.fn();
+  let deliver: (videos: Awaited<ReturnType<typeof pickOrderedVideos>>) => void = () => {
+    throw Error("Picker did not start");
+  };
+  vi.mocked(pickOrderedVideos).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        deliver = resolve;
+      }),
+  );
+  const pending = startFootageDraft(draftId, "Photos", () => current, {}, progress);
+  expect(progress.mock.calls).toEqual([[{ kind: "preparing" }]]);
+  current = false;
+  deliver([{ uri: first, name: "garden.mp4", draftFileName: "video.mp4" }]);
+  await expect(pending).resolves.toBeNull();
+  expect(progress).toHaveBeenCalledTimes(1);
+  expect(probeVideo).not.toHaveBeenCalled();
+  expect(storage.files.has(first)).toBe(false);
+  expect(readLastOpened()).toBe(last);
+  expect(listTemplateDraftIds(footageFamily)).toEqual([]);
 });
