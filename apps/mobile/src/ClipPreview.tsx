@@ -5,7 +5,7 @@ import type { StackReelPreviewViewRef } from "@stackreel/engine";
 import { MIN_HIT_TARGET, darkColors, fontSize, radius, space } from "@stackreel/ui";
 import { useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode, Ref } from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, useWindowDimensions, View } from "react-native";
 import type { ViewProps, ViewStyle } from "react-native";
 import { useSafeAreaFrame, useSafeAreaInsets } from "react-native-safe-area-context";
 import { PreviewEditTargets } from "./PreviewEditTargets";
@@ -240,6 +240,7 @@ export function ClipPreview({
 
   const expanded = fullScreen?.active ?? false;
   const windowFrame = useSafeAreaFrame();
+  const { fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   // A ScrollView can offer its content the height of the entire inline editor.
   const fullHeight = Math.max(0, windowFrame.height - insets.top - insets.bottom);
@@ -247,7 +248,11 @@ export function ClipPreview({
   // Measure the full transport including the shot picker and Dynamic Type wrapping.
   // Keep a usable picture on short windows, where the workspace can scroll.
   const availableHeight = workspaceHeight ?? Math.max(0, fullHeight - 144);
-  const stageHeight = Math.max(132, availableHeight - (controlsHeight || (shotTimeline ? 156 : 102)) - space[2]);
+  const minimumPictureHeight = fontScale > 1.5 ? Math.max(132, fullHeight * 0.32) : 132;
+  const stageHeight = Math.max(
+    minimumPictureHeight,
+    availableHeight - (controlsHeight || (shotTimeline ? 156 : 102)) - space[2],
+  );
   const inlineWidth = workspace ? stageHeight * (canvas.width / canvas.height) : previewMaxWidth;
   const seekDisabled = suspended || duration <= 0;
   const fraction = duration > 0 ? Math.max(0, Math.min(1, visiblePosition / duration)) : 0;

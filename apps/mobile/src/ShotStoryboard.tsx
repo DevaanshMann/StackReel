@@ -78,6 +78,7 @@ export function ShotStoryboard({
   const canPickCaption = compact && !!captions?.length && !!onSelectCaption;
   const captionTrack = canPickCaption && track === "captions";
   const { fontScale } = useWindowDimensions();
+  const inlineTrackPicker = compact && fontScale <= 1.5;
   const gap = compact ? space[1] : space[2];
   const minWidth = (compact ? 90 : 112) * Math.max(1, fontScale);
   const width = Math.min(
@@ -128,7 +129,7 @@ export function ShotStoryboard({
           </Text>
         </View>
       )}
-      <View style={compact && styles.layerRow}>
+      <View style={inlineTrackPicker ? styles.layerRow : styles.section}>
         {canPickCaption && (
           <View accessibilityRole="tablist" accessibilityLabel="Timeline layers" style={styles.trackTabs}>
             {(["shots", "captions"] as const).map((kind) => (
@@ -156,7 +157,7 @@ export function ShotStoryboard({
         <ScrollView
           ref={strip}
           key={captionTrack ? "captions" : "shots"}
-          style={compact && styles.layerStrip}
+          style={inlineTrackPicker && styles.layerStrip}
           showsHorizontalScrollIndicator={false}
           horizontal
           keyboardShouldPersistTaps="handled"
@@ -309,6 +310,7 @@ const styles = StyleSheet.create({
   layerStrip: { flex: 1 },
   trackTabs: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignSelf: "flex-start",
     backgroundColor: darkColors.surface,
     borderRadius: radius.sm,
