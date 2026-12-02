@@ -127,6 +127,53 @@ internal object LocalMedia {
     }
   }
 
+  /**
+   * Media3 ends a clipped stream at the first compressed packet at or beyond trim-out.
+   * A future H.264 reference picture can precede several still-visible B pictures in
+   * decode order. Find the shortest suffix that cannot be streamed through that cut.
+   */
+  fun reorderedTail(file: File, startUs: Long, endUs: Long): List<Long> {
+    val extractor = MediaExtractor()
+    try {
+      extractor.setDataSource(file.path)
+      val track = (0 until extractor.trackCount).first {
+        extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
+      }
+      extractor.selectTrack(track)
+      extractor.seekTo(endUs - 1, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+      // A sync picture can also appear before the last pictures of the preceding GOP.
+      if (extractor.sampleTime > startUs) {
+        extractor.seekTo(extractor.sampleTime - 1, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+      }
+      val packets = mutableListOf<Long>()
+      var followingSync = false
+      while (extractor.sampleTime >= 0) {
+        if (Thread.currentThread().isInterrupted) throw InterruptedException("Reading the cut was cancelled.")
+        val pts = extractor.sampleTime
+        if (pts >= endUs && extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) {
+          if (followingSync) break
+          followingSync = true
+        }
+        packets.add(pts)
+        if (!extractor.advance()) break
+      }
+      var cut = endUs
+      while (true) {
+        var crossedCut = false
+        var firstMissing = cut
+        for (pts in packets) {
+          if (pts >= cut) crossedCut = true
+          else if (crossedCut && pts >= startUs) firstMissing = minOf(firstMissing, pts)
+        }
+        if (firstMissing == cut) break
+        cut = firstMissing
+      }
+      return if (cut == endUs) emptyList() else packets.filter { it in cut until endUs }.distinct().sorted()
+    } finally {
+      extractor.release()
+    }
+  }
+
   fun thumbnails(file: File, times: List<Double>): List<String?> {
     require(times.size <= 8) { "Request up to eight video thumbnails at a time." }
     return frames(file) { frames ->

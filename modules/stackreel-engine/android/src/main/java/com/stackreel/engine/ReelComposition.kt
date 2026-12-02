@@ -185,7 +185,7 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
       }
     }
     if (video && source.getString("afterEnd") == "hold" && duration - cycle > 500) {
-      sequence.addItem(clippedItem(asset, start, end, rate, true, Effects(emptyList(), visualEffects)))
+      addVideo(sequence, layer, asset, start, end, rate, visualEffects)
       val holdAt = layer.start + cycle
       val id = layer.getString("id")
       val animatedHold = layer.optLong("fadeOutUs") > 0 || holdAt - layer.start < layer.optLong("fadeInUs") ||
@@ -219,12 +219,34 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
           if (boostDb > 0) add(ReelBoost(10.0.pow(boostDb.coerceAtMost(12.0) / 20)))
           add(GainProcessor(ReelGain(layer, time + head, rate)))
         }
-        sequence.addItem(clippedItem(asset, first, last, rate, video, Effects(audioEffects, visualEffects)))
+        if (video) addVideo(sequence, layer, asset, first, last, rate, visualEffects)
+        else sequence.addItem(clippedItem(asset, first, last, rate, false, Effects(audioEffects, emptyList())))
         if (tail > 0) sequence.addGap(tail)
       }
       time += length
     } while (time < until && source.getString("afterEnd") == "loop")
     return time
+  }
+
+  private fun addVideo(sequence: EditedMediaItemSequence.Builder, layer: JSONObject, asset: File,
+                       start: Long, end: Long, rate: Double, effects: List<Effect>) {
+    val tail = LocalMedia.reorderedTail(asset, start, end)
+    val prefixEnd = tail.firstOrNull() ?: end
+    val hasPrefix = tail.isEmpty() || LocalMedia.videoFrame(asset, start, start, end) < prefixEnd
+    if (hasPrefix) {
+      sequence.addItem(clippedItem(asset, start, prefixEnd, rate, true, Effects(emptyList(), effects)))
+    }
+    // Restore only reordered pictures at the boundary from the unclipped decoder.
+    // Each keeps its original presentation timestamp relative to the trimmed source.
+    fun offset(pts: Long) = ((pts - start) / rate).roundToLong()
+    for ((index, pts) in tail.withIndex()) {
+      val at = if (index == 0 && !hasPrefix) 0L else offset(pts)
+      val next = offset(tail.getOrNull(index + 1) ?: end)
+      if (next > at) {
+        val picture = retainedImage(asset, layer, pts, effects)
+        sequence.addItem(imageItem(picture, next - at, emptyList(), frameRate = 1))
+      }
+    }
   }
 
   private fun retainedImage(asset: File, layer: JSONObject, pts: Long, effects: List<Effect>): File {
@@ -270,9 +292,9 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
     )
   }
 
-  private fun imageItem(file: File, duration: Long, effects: List<Effect>): EditedMediaItem {
+  private fun imageItem(file: File, duration: Long, effects: List<Effect>, frameRate: Int = fps): EditedMediaItem {
     val media = MediaItem.Builder().setUri(Uri.fromFile(file)).setImageDurationMs(((duration + 500) / 1000).coerceAtLeast(1)).build()
-    return EditedMediaItem.Builder(media).setDurationUs(duration).setFrameRate(fps).setRemoveAudio(true)
+    return EditedMediaItem.Builder(media).setDurationUs(duration).setFrameRate(frameRate).setRemoveAudio(true)
       .setEffects(Effects(emptyList(), effects)).build()
   }
 
