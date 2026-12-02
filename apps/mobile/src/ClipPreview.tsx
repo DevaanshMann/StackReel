@@ -5,7 +5,7 @@ import type { StackReelPreviewViewRef } from "@stackreel/engine";
 import { MIN_HIT_TARGET, darkColors, fontSize, radius, space } from "@stackreel/ui";
 import { useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode, Ref } from "react";
-import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import type { ViewProps, ViewStyle } from "react-native";
 import { useSafeAreaFrame, useSafeAreaInsets } from "react-native-safe-area-context";
 import { PreviewEditTargets } from "./PreviewEditTargets";
@@ -169,7 +169,8 @@ export function ClipPreview({
     [source, editableCaptionIds, workspace],
   );
   const frameUs = canvas.fps ? frameToUs(usToFrame(playheadUs, canvas.fps), canvas.fps) : playheadUs;
-  const visibleCaptions = captionsAtTime(captionLayers, frameUs, captionBounds, canvas);
+  const seeking = scrubPosition !== null || seeker.dragging || seeker.targetSeconds !== null;
+  const visibleCaptions = seeking ? [] : captionsAtTime(captionLayers, frameUs, captionBounds, canvas);
   const settleBeforeSheet = useEffectEvent(() => {
     if (shotTimeline || singleWorkspace) {
       // Keep the release seek queued when a tool opens before the native player catches up.
@@ -353,7 +354,7 @@ export function ClipPreview({
       accessibilityLabel="Video position"
       accessibilityValue={{ text: gapLabel ? `${positionLabel}. ${gapLabel}` : positionLabel }}
       accessibilityState={{ disabled: seekDisabled }}
-      accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
+      accessibilityActions={Platform.OS === "ios" ? undefined : [{ name: "increment" }, { name: "decrement" }]}
       onAccessibilityAction={({ nativeEvent: { actionName } }) => {
         if (seekDisabled || seeker.dragging || (actionName !== "increment" && actionName !== "decrement")) return;
         const step = Math.min(5, duration / 10);
@@ -520,7 +521,7 @@ export function ClipPreview({
                 })
               }
               onEditCaption={onEditCaption}
-              onEditShot={onEditShot}
+              onEditShot={seeking ? undefined : onEditShot}
             />
           )}
           {viewport?.overlay}

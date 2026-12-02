@@ -121,7 +121,7 @@ export function TrimPreview({
         importantForAccessibility={monitoring ? "no-hide-descendants" : "auto"}
       >
         <ClipPreview
-          ref={previewRef}
+          {...(previewRef !== undefined && { ref: previewRef })}
           key={`${playbackRevision}/${source}`}
           canvas={canvas}
           source={source}

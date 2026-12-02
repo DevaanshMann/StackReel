@@ -2,6 +2,7 @@ import { frameToUs } from "@stackreel/core";
 import { darkColors, fontSize, MIN_HIT_TARGET, radius, space } from "@stackreel/ui";
 import { useMemo, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import type { ClipPreviewRef } from "./ClipPreview";
 import { errorMessage } from "./ClipPreview";
 import { EditorInspector } from "./EditorInspector";
 import { textStyles } from "./Screen";
@@ -12,7 +13,7 @@ import { canvas, getClipFrameRange } from "./clip-source";
 import type { ClipFrameRange } from "./clip-source";
 import { createSingleClipSource } from "./single-clip-draft";
 import type { SingleClip } from "./single-clip-draft";
-import { trimOutPreviewUs } from "./trim-filmstrip";
+import { remapTrimmedPlayhead, trimOutPreviewUs } from "./trim-filmstrip";
 
 const boundaries = ["startFrame", "endFrame"] as const;
 type Boundary = (typeof boundaries)[number];
@@ -37,6 +38,8 @@ export function SingleClipTrim({
   const current = useRef(clip.selection);
   const [drag, setDrag] = useState<{ boundary: Boundary; frame: number } | null>(null);
   const sliding = useRef(false);
+  const preview = useRef<ClipPreviewRef>(null);
+  const [cueUs, setCueUs] = useState(initialPositionUs ?? 0);
   const [previewEnd, setPreviewEnd] = useState(false);
   const [playbackRevision, setPlaybackRevision] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -48,8 +51,11 @@ export function SingleClipTrim({
     [clip, bounds],
   );
 
-  function select(next: ClipFrameRange, boundary?: Boundary) {
-    setPreviewEnd(boundary === "endFrame");
+  function select(next: ClipFrameRange, handle?: Boundary) {
+    setCueUs(
+      handle ? 0 : remapTrimmedPlayhead(preview.current?.positionUs() ?? cueUs, current.current, next, canvas.fps),
+    );
+    setPreviewEnd(handle === "endFrame");
     current.current = next;
     setSelection(next);
   }
@@ -60,11 +66,11 @@ export function SingleClipTrim({
       : { min: range.startFrame + 1, max: bounds.endFrame };
   }
 
-  function setBoundary(boundary: Boundary, frame: number) {
+  function setBoundary(boundary: Boundary, frame: number, releasedHandle?: Boundary) {
     const range = current.current;
     const { min, max } = limits(boundary, range);
     const next = Math.max(min, Math.min(frame, max));
-    if (next !== range[boundary]) select({ ...range, [boundary]: next }, boundary);
+    if (next !== range[boundary]) select({ ...range, [boundary]: next }, releasedHandle);
   }
 
   const resetDisabled =
@@ -96,7 +102,8 @@ export function SingleClipTrim({
           canvas={canvas}
           source={previewSource}
           playbackRevision={playbackRevision}
-          initialPositionUs={selection === clip.selection && playbackRevision === 0 ? initialPositionUs : undefined}
+          previewRef={preview}
+          initialPositionUs={cueUs}
           monitorSource={monitorSource}
           sourceStartFrame={bounds.startFrame}
           drag={drag}
@@ -135,9 +142,10 @@ export function SingleClipTrim({
             if (frame !== null) {
               if (frame === current.current[boundary]) {
                 // Returning to the original cut should still park on the handle the editor released.
+                setCueUs(0);
                 setPreviewEnd(boundary === "endFrame");
                 setPlaybackRevision((revision) => revision + 1);
-              } else setBoundary(boundary, frame);
+              } else setBoundary(boundary, frame, boundary);
             }
             sliding.current = false;
             setDrag(null);

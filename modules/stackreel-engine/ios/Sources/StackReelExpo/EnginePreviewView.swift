@@ -30,6 +30,7 @@ final class EnginePreviewView: ExpoView {
   private var requestID: UUID?
   private var loadTask: Task<Void, Never>?
   private var pendingSeek: (id: UUID, promise: Promise)?
+  private var firstFrameObservation: NSKeyValueObservation?
 
   required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
@@ -100,7 +101,21 @@ final class EnginePreviewView: ExpoView {
           self?.failPreview(id: id, error: error)
         }
         self.surface.preview = preview
-        self.onReady(["durationSeconds": preview.duration.seconds])
+        // A prepared composition can still be waiting for the first decoded picture.
+        // Keep the loading state and edit targets in sync with the display layer.
+        if let layer = self.surface.layer as? AVPlayerLayer {
+          self.firstFrameObservation = layer.observe(\.isReadyForDisplay, options: [.initial, .new]) {
+            [weak self] _, change in
+            guard change.newValue == true else { return }
+            Task { @MainActor [weak self] in
+              guard let self, self.requestID == id, self.firstFrameObservation != nil,
+                (self.surface.layer as? AVPlayerLayer)?.isReadyForDisplay == true
+              else { return }
+              self.firstFrameObservation = nil
+              self.onReady(["durationSeconds": preview.duration.seconds])
+            }
+          }
+        }
         self.updatePlayback()
       } catch {
         guard !Task.isCancelled else { return }
@@ -117,6 +132,7 @@ final class EnginePreviewView: ExpoView {
 
   private func clearPreview() {
     requestID = nil
+    firstFrameObservation = nil
     loadTask?.cancel()
     loadTask = nil
     pendingSeek?.promise.reject("ERR_PREVIEW_SEEK", "The preview was unloaded.")

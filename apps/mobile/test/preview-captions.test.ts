@@ -36,7 +36,8 @@ describe("editable layers on the preview", () => {
     const visible = captionAt(5_000_000);
     expect(visible.map(({ layer }) => layer.text)).toEqual(["AFTER", "Three pots, one summer"]);
     expect(visible.at(-1)?.layer.id).toBe("labels/2");
-    expect(visible.at(-1)?.target).toMatchObject({ x: 380, y: 1397.6, width: 320, height: 100 });
+    expect(visible.at(-1)?.target).toMatchObject({ x: 380, width: 320, height: 100 });
+    expect(visible.at(-1)?.target.y).toBeCloseTo(1397.6);
     expect(captionAt(7_800_000).map(({ layer }) => layer.text)).toEqual(["AFTER"]);
     expect(captionAt(5_000_000, ["labels/1"])).toHaveLength(1);
   });
@@ -57,6 +58,32 @@ describe("editable layers on the preview", () => {
     ).toMatchObject({ x: 80, y: -42, width: 120, height: 84 });
     const rotated = { ...first, placement: { ...first.placement, rotationDeg: 90 } };
     expect(captionTarget(rotated, first.startUs, block, template.canvas)).toMatchObject({ rotationDeg: 90 });
+  });
+
+  it("leaves transparent padding, unrevealed words and the shorter wrapped line outside the hit area", () => {
+    const caption: PreviewCaption = {
+      ...label,
+      characterCount: 4,
+      text: "iWxy",
+      style: { ...label.style, background: { color: "#00000000", paddingPx: 10, cornerRadiusPx: 0 } },
+      animation: { in: "typewriter", inDurationUs: 100_000, out: "none", outDurationUs: 0 },
+    };
+    const block = {
+      width: 120,
+      height: 60,
+      lines: [
+        { x: 10, y: 10, width: 100, height: 20, text: "iW", advances: [11, 100] },
+        { x: 30, y: 30, width: 60, height: 20, text: "xy", advances: [26, 60] },
+      ],
+    };
+    expect(captionTarget(caption, caption.startUs, block, template.canvas)).toBeNull();
+    expect(captionTarget(caption, caption.startUs + 25_000, block, template.canvas)?.regions).toEqual([
+      { x: 10, y: 10, width: 11, height: 20 },
+    ]);
+    expect(captionTarget(caption, caption.startUs + 75_000, block, template.canvas)?.regions).toEqual([
+      { x: 10, y: 10, width: 100, height: 20 },
+      { x: 30, y: 30, width: 26, height: 20 },
+    ]);
   });
 
   it("uses the native scale, pop, bounce and fade curves and waits for the first revealed character", () => {

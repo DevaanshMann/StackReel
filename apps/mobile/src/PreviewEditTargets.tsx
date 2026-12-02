@@ -1,10 +1,93 @@
 import type { Size } from "@stackreel/core";
-import { MIN_HIT_TARGET } from "@stackreel/ui";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import type { captionsAtTime, PreviewCaption } from "./preview-captions";
+import { captionCharacters } from "./preview-captions";
+import type { CaptionBlock, captionsAtTime, PreviewCaption } from "./preview-captions";
 
 const percent = (n: number): `${number}%` => `${n * 100}%`;
+
+function MeasureCaption({
+  layer,
+  width,
+  scale,
+  onMeasure,
+}: {
+  layer: PreviewCaption;
+  width: number;
+  scale: number;
+  onMeasure: (id: string, block: CaptionBlock) => void;
+}) {
+  const [block, setBlock] = useState<CaptionBlock>();
+  const padding = layer.style.background?.paddingPx ?? 0;
+  const typing = layer.animation.in === "typewriter" || layer.animation.out === "typewriter";
+  const font = {
+    fontSize: layer.style.sizePx * scale,
+    fontWeight: /black/i.test(layer.style.font)
+      ? ("900" as const)
+      : /bold/i.test(layer.style.font)
+        ? ("700" as const)
+        : ("400" as const),
+  };
+  // Measure each prefix once for typewriter text. A narrow “i” and a wide “W” reveal different hit areas.
+  const prefixes = useMemo(
+    () =>
+      block?.lines?.map((line) => {
+        let prefix = "";
+        return captionCharacters(line.text).map(
+          (character) => (prefix += character.replace(/[\r\n\u2028\u2029]/gu, " ")),
+        );
+      }),
+    [block],
+  );
+  return (
+    <>
+      <Text
+        accessible={false}
+        allowFontScaling={false}
+        style={[font, { alignSelf: "flex-start", maxWidth: Math.max(1, width - 2 * padding * scale) }]}
+        onTextLayout={({ nativeEvent: { lines } }) => {
+          if (!lines.length) return;
+          const longest = Math.max(...lines.map((line) => line.width)) / scale;
+          const align = layer.style.align === "left" ? 0 : layer.style.align === "right" ? 1 : 0.5;
+          const measured = lines.map((line) => ({
+            x: padding + align * (longest - line.width / scale),
+            y: padding + line.y / scale,
+            width: line.width / scale,
+            height: line.height / scale,
+            text: line.text,
+          }));
+          const last = measured[measured.length - 1]!;
+          const next = { width: longest + 2 * padding, height: last.y + last.height + padding, lines: measured };
+          if (typing) setBlock(next);
+          else onMeasure(layer.id, next);
+        }}
+      >
+        {layer.text}
+      </Text>
+      {prefixes && block?.lines && (
+        <Text
+          accessible={false}
+          allowFontScaling={false}
+          style={[font, { position: "absolute", width: width * 2 }]}
+          onTextLayout={({ nativeEvent: { lines } }) => {
+            if (!block.lines || lines.length !== prefixes.flat().length) return;
+            let offset = 0;
+            const measured = block.lines.map((line, index) => {
+              const advances = prefixes[index]!.map(() => Math.min(line.width, lines[offset++]!.width / scale));
+              return { ...line, advances };
+            });
+            onMeasure(layer.id, { ...block, lines: measured });
+          }}
+        >
+          {prefixes
+            .flat()
+            .map((prefix) => prefix + "\u200b")
+            .join("\n")}
+        </Text>
+      )}
+    </>
+  );
+}
 
 export function PreviewEditTargets({
   canvas,
@@ -17,7 +100,7 @@ export function PreviewEditTargets({
   canvas: Size;
   layers: readonly PreviewCaption[];
   targets: ReturnType<typeof captionsAtTime>;
-  onMeasureCaption: (id: string, size: Size) => void;
+  onMeasureCaption: (id: string, size: CaptionBlock) => void;
   onEditCaption?: ((id: string) => void) | undefined;
   onEditShot?: (() => void) | undefined;
 }) {
@@ -48,38 +131,25 @@ export function PreviewEditTargets({
             style={[StyleSheet.absoluteFill, styles.measures]}
           >
             {layers.map((layer) => (
-              <Text
-                key={layer.id}
-                accessible={false}
-                allowFontScaling={false}
-                style={{
-                  alignSelf: "flex-start",
-                  maxWidth: width,
-                  fontSize: layer.style.sizePx * scale,
-                  padding: (layer.style.background?.paddingPx ?? 0) * scale,
-                  fontWeight: /black/i.test(layer.style.font) ? "900" : /bold/i.test(layer.style.font) ? "700" : "400",
-                }}
-                onLayout={({ nativeEvent: { layout } }) => {
-                  onMeasureCaption(layer.id, { width: layout.width / scale, height: layout.height / scale });
-                }}
-              >
-                {layer.text}
-              </Text>
+              <MeasureCaption key={layer.id} layer={layer} width={width} scale={scale} onMeasure={onMeasureCaption} />
             ))}
           </View>
           {targets.map(({ layer, target }) => {
             const height = target.height * scale;
             const width = target.width * scale;
-            const vertical = Math.max(2, (MIN_HIT_TARGET - height) / 2);
-            const horizontal = Math.max(2, (MIN_HIT_TARGET - width) / 2);
             return (
-              <Pressable
+              <View
                 key={layer.id}
                 testID={`preview-caption-${layer.id}`}
+                pointerEvents="box-none"
+                accessible
                 accessibilityRole="button"
                 accessibilityLabel={`Edit caption, ${layer.text}`}
-                onPress={() => onEditCaption(layer.id)}
-                hitSlop={{ top: vertical, bottom: vertical, left: horizontal, right: horizontal }}
+                onAccessibilityTap={() => onEditCaption(layer.id)}
+                accessibilityActions={[{ name: "activate" }]}
+                onAccessibilityAction={({ nativeEvent }) => {
+                  if (nativeEvent.actionName === "activate") onEditCaption(layer.id);
+                }}
                 style={{
                   position: "absolute",
                   left: target.x * scale,
@@ -89,7 +159,22 @@ export function PreviewEditTargets({
                   transformOrigin: [percent(target.ax), percent(target.ay), 0],
                   transform: [{ rotate: `${target.rotationDeg}deg` }],
                 }}
-              />
+              >
+                {target.regions.map((region, i) => (
+                  <Pressable
+                    key={i}
+                    accessible={false}
+                    onPress={() => onEditCaption(layer.id)}
+                    style={{
+                      position: "absolute",
+                      left: region.x * scale,
+                      top: region.y * scale,
+                      width: region.width * scale,
+                      height: region.height * scale,
+                    }}
+                  />
+                ))}
+              </View>
             );
           })}
         </>

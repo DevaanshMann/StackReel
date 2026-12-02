@@ -1,12 +1,18 @@
 import { anchorPoint, placementMatrix, rangeContains, transformPoint } from "@stackreel/core";
-import type { RenderPlan, Size, TextLayer } from "@stackreel/core";
+import type { Rect, RenderPlan, Size, TextLayer } from "@stackreel/core";
 
 const singleCaptionIds = ["caption/0"];
 const segmenter =
   typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
 
 export type PreviewCaption = TextLayer & { characterCount: number };
-export type CaptionBounds = Readonly<Record<string, Size>>;
+type CaptionLine = Rect & { text: string; advances?: number[] };
+export type CaptionBlock = Size & { lines?: readonly CaptionLine[] };
+
+export function captionCharacters(text: string) {
+  return segmenter ? Array.from(segmenter.segment(text), (part) => part.segment) : [...text];
+}
+export type CaptionBounds = Readonly<Record<string, CaptionBlock>>;
 
 /** Read the editable words in paint order so taps and the Caption tool choose the same layer. */
 export function getPreviewCaptionLayers(
@@ -23,7 +29,7 @@ export function getPreviewCaptionLayers(
       .sort((a, b) => a.z - b.z || a.itemIndex - b.itemIndex)
       .map((layer) => ({
         ...layer,
-        characterCount: segmenter ? [...segmenter.segment(layer.text)].length : [...layer.text].length,
+        characterCount: captionCharacters(layer.text).length,
       }));
   } catch {
     return [];
@@ -41,7 +47,7 @@ function bounceScale(progress: number) {
 /** Match OverlayFrame in the compositor. Offsets use text-block dimensions and a top-left origin. */
 export function captionFrame(layer: PreviewCaption, timeUs: number) {
   if (!rangeContains(layer, timeUs)) return null;
-  const frame = { x: 0, y: 0, scale: 1, opacity: layer.opacity };
+  const frame = { x: 0, y: 0, scale: 1, opacity: layer.opacity, characters: layer.characterCount };
   const { animation } = layer;
   const elapsed = timeUs - layer.startUs;
   const remaining = layer.endUs - timeUs;
@@ -80,13 +86,14 @@ export function captionFrame(layer: PreviewCaption, timeUs: number) {
       break;
     case "typewriter":
       // The native renderer progressively reveals whole characters on a stationary block.
-      if (Math.floor(layer.characterCount * progress) === 0 && !layer.style.background) return null;
+      frame.characters = Math.floor(layer.characterCount * progress);
+      if (!frame.characters) return null;
       break;
   }
   return frame.opacity > 0 && frame.scale > 0 ? frame : null;
 }
 
-export function captionTarget(layer: PreviewCaption, timeUs: number, block: Size, canvas: Size) {
+export function captionTarget(layer: PreviewCaption, timeUs: number, block: CaptionBlock, canvas: Size) {
   const frame = captionFrame(layer, timeUs);
   if (!frame || block.width <= 0 || block.height <= 0) return null;
   const { anchor, rotationDeg, xPx, yPx } = layer.placement;
@@ -105,7 +112,31 @@ export function captionTarget(layer: PreviewCaption, timeUs: number, block: Size
     centerY - halfH >= canvas.height
   )
     return null;
-  return { x: x - ax * size.width, y: y - ay * size.height, ...size, ax, ay, rotationDeg };
+  const background = layer.style.background?.color;
+  const solidPill = background && (background.length !== 9 || !background.endsWith("00"));
+  let remaining = frame.characters;
+  const regions: Rect[] = [];
+  if (!block.lines || (solidPill && remaining === layer.characterCount)) {
+    regions.push({ x: 0, y: 0, ...size });
+  } else {
+    for (const line of block.lines) {
+      const count = line.advances?.length ?? captionCharacters(line.text).length;
+      if (remaining <= 0) break;
+      if (count && line.text.trim()) {
+        const width = remaining < count ? (line.advances?.[remaining - 1] ?? 0) : line.width;
+        regions.push({
+          x: line.x * frame.scale,
+          y: line.y * frame.scale,
+          width: width * frame.scale,
+          height: line.height * frame.scale,
+        });
+      }
+      remaining -= count;
+    }
+  }
+  return regions.length
+    ? { x: x - ax * size.width, y: y - ay * size.height, ...size, ax, ay, rotationDeg, regions }
+    : null;
 }
 
 export function captionsAtTime(layers: readonly PreviewCaption[], timeUs: number, bounds: CaptionBounds, canvas: Size) {
