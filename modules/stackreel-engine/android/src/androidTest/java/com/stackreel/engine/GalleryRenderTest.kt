@@ -23,6 +23,7 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -256,24 +257,45 @@ class GalleryRenderTest {
     }
   }
 
-  @Test fun shortOutgoingClipHoldsThroughTheDissolveAndPausedSeeksUseTheDisplayedFrame() {
+  @Test fun pausedSeeksStayOnTheDisplayedFrameUntilTheNextCut() {
+    val cuts = reel("fractional-cuts", 270)
+    val stills = ReelStill(context, cuts)
+    val rendered = export(cuts)
+    fun paused(time: Long) = runBlocking { stills.render(time) }
+    for ((request, shown, next) in listOf(Triple(50_000L, 33_334L, 66_667L), Triple(3_490_000L, 3_466_667L, 3_500_000L))) {
+      val expected = paused(shown)
+      assertTrue("The cut following $shown must change the image", distance(expected, paused(next)) > 20)
+      assertTrue("Paused $request should still display the frame at $shown", expected.sameAs(paused(request)))
+      assertTrue("Paused and exported frames differ at $request", distance(expected, frame(rendered, shown)) < 12)
+    }
+    // The source also has two distinct adjacent frames on continuous camera footage at these times.
+    // Their PTS straddle a millisecond boundary in Media3's still-image extraction API.
+    val moving = ReelStill(context, reel("before-after", 270))
+    val (earlier, later) = runBlocking { moving.render(3_466_667) to moving.render(3_500_000) }
+    assertTrue("Consecutive source frames at 3.466667 and 3.500000 s collapsed into one", !earlier.sameAs(later))
+  }
+
+  @Test fun pausedPreviewCanLeaveAMissingShotAndShowHealthyFootageAgain() {
+    val stills = ReelStill(context, reel("fractional-cuts", 270))
+    fun paused(time: Long) = runBlocking { stills.render(time) }
+    val first = paused(0)
+    val after = File(directory, "balcony-after.mp4")
+    val backup = File(directory, "after-restorable.mp4")
+    check(after.renameTo(backup))
+    val failure = assertThrows(IllegalArgumentException::class.java) { paused(1_000_000) }
+    assertTrue(failure.message.orEmpty().contains("missing", ignoreCase = true))
+    assertTrue("The opening shot should remain available after the failed seek", first.sameAs(paused(0)))
+    check(backup.renameTo(after))
+    assertTrue("The restored second shot must decode its own footage", distance(first, paused(1_000_000)) > 20)
+  }
+
+  @Test fun shortOutgoingClipHoldsThroughTheDissolve() {
     val outgoing = encode(reel("short-before-source").build(), "short-before.mp4")
     verifyCadence(outgoing, 105)
     val rendered = export(reel("held-dissolve"))
     verifyCadence(rendered, 240)
     val stills = ReelStill(context, reel("held-dissolve", 270))
     fun paused(time: Long) = runBlocking { stills.render(time) }
-
-    // The normal moving shot makes frame 104 distinguishable from 105. The short shot deliberately
-    // holds identical pixels across this boundary, when the incoming frame still has zero opacity.
-    val moving = ReelStill(context, reel("before-after", 270))
-    fun movingFrame(time: Long) = runBlocking { moving.render(time) }
-    for ((request, shown, next) in listOf(Triple(50_000L, 33_334L, 66_667L), Triple(3_490_000L, 3_466_667L, 3_500_000L))) {
-      val correct = movingFrame(shown)
-      assertTrue("Neighboring frames must differ at $shown", !correct.sameAs(movingFrame(next)))
-      assertTrue("Paused $request should still display the frame at $shown", correct.sameAs(movingFrame(request)))
-      assertTrue("Paused and exported frames differ at $request", distance(paused(request), frame(rendered, shown)) < 12)
-    }
 
     val held = frame(outgoing, 3_466_667)
     val after = asset("samples/balcony-after.mp4")

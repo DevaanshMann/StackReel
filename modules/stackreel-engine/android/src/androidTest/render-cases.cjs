@@ -15,6 +15,7 @@ const {
   setTemplateMusicVolume,
 } = require(path.join(root, "apps/mobile/src/template-editor.ts"));
 const { createTrimmedClipSource } = require(path.join(root, "apps/mobile/src/clip-source.ts"));
+const { footageTemplate } = require(path.join(root, "apps/mobile/src/footage-reel.ts"));
 
 const destination = process.argv[2];
 mkdirSync(destination, { recursive: true });
@@ -128,6 +129,22 @@ const highRate = createTrimmedClipSource(
   { startFrame: 45, endFrame: 75 },
 );
 writeFileSync(path.join(destination, "shifted-60fps.json"), highRate);
+// Obvious hard cuts occur at the following frame after each fractional seek under test.
+const cutShots = [2, 103, 15].map((frames, index) => ({ id: `shot-${index + 1}`, frames }));
+const cutTemplate = footageTemplate(cutShots);
+const cutClips = Object.fromEntries(
+  getVideoSlots(cutTemplate).map((slot, index) => {
+    const name = index === 1 ? "balcony-after.mp4" : "balcony-before.mp4";
+    const clip = createTemplateClip(slot, name, name, {
+      width: 720,
+      height: 1280,
+      startUs: 0,
+      durationUs: index === 1 ? 7_000_000 : 6_000_000,
+    });
+    return [slot.id, { ...clip, trimOutUs: Math.round((cutShots[index].frames * 1_000_000) / 30) }];
+  }),
+);
+writeFileSync(path.join(destination, "fractional-cuts.json"), createTemplateSource(cutTemplate, cutClips));
 for (const [name, shot, frames] of [
   ["short-before-source", "before", 105],
   ["winner-source", "before", 120],
