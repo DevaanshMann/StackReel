@@ -73,6 +73,35 @@ class ScopedExportFileTest {
     assertArrayEquals(originalBytes, provider.document(originalId).file.readBytes())
   }
 
+  @Test fun loadingChildListingCanOmitTheRenamedIdWhileItsMovieAlreadyOpens() {
+    val originalId = provider.createDocument(provider.rootId, "video/mp4", "Export.mp4")
+    val originalBytes = byteArrayOf(3, 1, 4)
+    provider.document(originalId).file.writeBytes(originalBytes)
+    provider.delayRenamedChildInListing = true
+
+    val first = Uri.parse(save())
+    val firstId = DocumentsContract.getDocumentId(first)
+    val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, provider.rootId)
+    val ids = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+    checkNotNull(context.contentResolver.query(children, ids, null, null, null)).use { listing ->
+      assertTrue(listing.extras.getBoolean(DocumentsContract.EXTRA_LOADING))
+      val listed = mutableSetOf<String>()
+      while (listing.moveToNext()) listed.add(listing.getString(0))
+      assertEquals(setOf(originalId), listed)
+    }
+    assertEquals("video/mp4", context.contentResolver.getType(first))
+    assertArrayEquals(source.readBytes(), context.contentResolver.openInputStream(first)!!.use { it.readBytes() })
+    assertEquals(setOf(originalId, firstId), provider.documents.keys)
+
+    val secondId = DocumentsContract.getDocumentId(Uri.parse(save()))
+    assertEquals(setOf(originalId, firstId, secondId), provider.documents.keys)
+    assertEquals(2, provider.renames)
+    assertEquals("Export (1).mp4", provider.document(firstId).name)
+    assertEquals("Export (2).mp4", provider.document(secondId).name)
+    assertArrayEquals(source.readBytes(), provider.document(secondId).file.readBytes())
+    assertArrayEquals(originalBytes, provider.document(originalId).file.readBytes())
+  }
+
   @Test fun renameWithoutDeleteIsRejectedBeforeStreamingAndLaterCapableSaveWorks() {
     provider.canDeleteNewDocuments = false
 

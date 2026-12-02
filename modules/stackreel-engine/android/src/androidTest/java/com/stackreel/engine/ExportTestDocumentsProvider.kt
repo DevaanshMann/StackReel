@@ -2,8 +2,10 @@ package com.stackreel.engine
 
 import android.database.Cursor
 import android.database.MatrixCursor
+import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.DocumentsContract.Root
 import android.provider.DocumentsProvider
@@ -20,6 +22,8 @@ class ExportTestDocumentsProvider : DocumentsProvider() {
   var canDeleteNewDocuments = true
   var keepsMimeOnRename = false
   var nameAssignedOnRename: String? = null
+  var delayRenamedChildInListing = false
+  private var unlistedId: String? = null
   var writeOpens = 0
     private set
   var renames = 0
@@ -37,6 +41,8 @@ class ExportTestDocumentsProvider : DocumentsProvider() {
     canDeleteNewDocuments = true
     keepsMimeOnRename = false
     nameAssignedOnRename = null
+    delayRenamedChildInListing = false
+    unlistedId = null
   }
 
   override fun isChildDocument(parentDocumentId: String, documentId: String) =
@@ -50,7 +56,10 @@ class ExportTestDocumentsProvider : DocumentsProvider() {
 
   override fun queryChildDocuments(parentDocumentId: String, projection: Array<String>?, sortOrder: String?): Cursor {
     require(parentDocumentId == rootId)
-    return rows(documents.keys, projection)
+    val delayed = unlistedId ?: return rows(documents.keys, projection)
+    return rows(documents.keys - delayed, projection).apply {
+      extras = Bundle().apply { putBoolean(DocumentsContract.EXTRA_LOADING, true) }
+    }
   }
 
   private fun rows(ids: Collection<String>, projection: Array<String>?): Cursor {
@@ -80,6 +89,7 @@ class ExportTestDocumentsProvider : DocumentsProvider() {
 
   override fun createDocument(parentDocumentId: String, mimeType: String, displayName: String): String {
     require(parentDocumentId == rootId)
+    unlistedId = null
     val id = UUID.randomUUID().toString()
     documents[id] = Entry(id, displayName, mimeType, File.createTempFile("provider-", null, context!!.cacheDir), canDeleteNewDocuments)
     return id
@@ -97,6 +107,7 @@ class ExportTestDocumentsProvider : DocumentsProvider() {
     val actualName = nameAssignedOnRename ?: displayName
     val mime = if (!keepsMimeOnRename && actualName.endsWith(".mp4")) "video/mp4" else old.mime
     documents[newId] = old.copy(id = newId, name = actualName, mime = mime)
+    if (delayRenamedChildInListing) unlistedId = newId
     renames++
     return newId
   }

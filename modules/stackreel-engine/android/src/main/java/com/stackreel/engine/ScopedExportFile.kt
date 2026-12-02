@@ -99,30 +99,29 @@ internal object ScopedExportFile {
       val published = DocumentsContract.renameDocument(resolver, temp, name)
         ?: throw IOException("The folder could not publish the MP4.")
       val publishedId = childId(context, tree, published) ?: throw IOException("The provider returned a different folder.")
-      val afterRename = childNames(resolver, children)
-      val assigned = afterRename[publishedId]
-      if (assigned == null || (publishedId != tempId && (publishedId in beforeRename || tempId in afterRename))) {
+      val actual = entry(resolver, published)
+      if (actual == null || actual.id != publishedId || actual.mime == Document.MIME_TYPE_DIR ||
+        (publishedId != tempId && publishedId in beforeRename)) {
         throw IOException("The provider did not return the expected export. Choose another folder.")
       }
-      // If an existing namesake disappeared, the provider may have replaced it. Leave that URI untouched.
+      val assigned = actual.name
+      // A loading folder can omit a newly renamed child. Use the returned document and directly check known namesakes.
       val namesakes = beforeRename.filter { (id, oldName) -> id != tempId && oldName.equals(assigned, ignoreCase = true) }
-      if (namesakes.any { (id, oldName) -> afterRename[id] != oldName }) {
-        throw IOException("The provider changed an existing file. Choose another folder.")
-      }
-      val duplicate = namesakes.isNotEmpty() || afterRename.any { (id, other) ->
-        id != publishedId && other.equals(assigned, ignoreCase = true)
+      for ((id, oldName) in namesakes) {
+        val original = entry(resolver, DocumentsContract.buildDocumentUriUsingTree(tree, id))
+        if (original?.id == id && original.name == oldName) continue
+        throw IOException("The provider could not verify the existing file. Choose another folder.")
       }
       // Stash the returned child ID and the provider's actual display name, including any suffix it allocated.
       cleanupUri = published
       cleanupName = assigned
-      rejectedName = duplicate || !assigned.endsWith(".mp4", ignoreCase = true) || assigned.dropLast(4).isBlank() ||
+      rejectedName = namesakes.isNotEmpty() || !assigned.endsWith(".mp4", ignoreCase = true) || assigned.dropLast(4).isBlank() ||
         assigned.any { it.isISOControl() || it == '/' || it == '\\' }
       check(prefs.edit().putString(uriKey, published.toString()).putString(nameKey, assigned)
         .putBoolean(rejectedKey, rejectedName).commit()) {
         "Could not record the published export."
       }
-      val actual = entry(resolver, published)
-      if (actual == null || actual.id != publishedId || actual.name != assigned || actual.mime == Document.MIME_TYPE_DIR || rejectedName) {
+      if (rejectedName) {
         throw IOException("The provider did not return the expected export. Choose another folder.")
       }
       if (!actual.mime.equals("video/mp4", ignoreCase = true)) {
@@ -174,11 +173,13 @@ internal object ScopedExportFile {
 
   private fun childNames(resolver: ContentResolver, children: Uri): Map<String, String> {
     val cursor = resolver.query(children, arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME), null, null, null)
-      ?: throw IOException("The folder is unavailable.")
+      ?: return emptyMap()
     val names = mutableMapOf<String, String>()
     cursor.use {
       while (it.moveToNext()) {
-        names[it.getString(0)] = it.getString(1)
+        val id = it.getString(0) ?: continue
+        val name = it.getString(1) ?: continue
+        names[id] = name
       }
     }
     return names
