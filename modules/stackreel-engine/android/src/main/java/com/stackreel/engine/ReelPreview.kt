@@ -132,7 +132,7 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
     try {
       val plan = ReelComposition(context, input, maxOutputWidth = 360)
       reel = plan
-      positionUs = positionUs.coerceIn(0, plan.durationUs - 1)
+      positionUs = positionUs.coerceIn(0, plan.durationUs)
       renderer = ReelStill(context.applicationContext, plan)
       onReady(mapOf("durationSeconds" to plan.durationUs / 1_000_000.0))
       showFrame()
@@ -156,7 +156,7 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
     // React can reattach this same native view when an editing sheet closes. Keep the
     // requested moment and complete the promise when that frame is visible again.
     if (plan == null) return
-    positionUs = positionUs.coerceAtMost(plan.durationUs - 1)
+    positionUs = positionUs.coerceAtMost(plan.durationUs)
     player?.seekTo(positionUs / 1000)
     showFrame()
   }
@@ -176,9 +176,10 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
         pendingSeek = null
       } catch (error: CancellationException) { throw error }
       catch (error: Exception) {
-        pendingSeek?.reject("ERR_PREVIEW_SEEK", error.cause?.message ?: error.message, error)
+        val seek = pendingSeek
         pendingSeek = null
-        failure(error)
+        if (seek != null) seek.reject("ERR_PREVIEW_SEEK", error.cause?.message ?: error.message, error)
+        else failure(error, recoverable = true)
       }
     }
   }
@@ -224,14 +225,19 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
               reportPosition()
             }
           }
-          override fun onPlayerError(error: PlaybackException) { if (value === player) failure(error) }
+          override fun onPlayerError(error: PlaybackException) {
+            if (value === player) {
+              releasePlayback()
+              failure(error, recoverable = true)
+            }
+          }
         })
         bindSurface()
         value.repeatMode = if (looping) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
         value.playWhenReady = playing
         value.prepare()
       } catch (error: CancellationException) { throw error }
-      catch (error: Exception) { failure(error) }
+      catch (error: Exception) { failure(error, recoverable = true) }
     }
   }
 
@@ -261,7 +267,10 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
   }
 
   private fun reportPosition() = onPositionChange(mapOf("positionSeconds" to positionUs / 1_000_000.0))
-  private fun failure(error: Exception) = onError(mapOf("message" to (error.cause?.message ?: error.message ?: "Preview unavailable.")))
+  private fun failure(error: Exception, recoverable: Boolean = false) = onError(mapOf(
+    "message" to (error.cause?.message ?: error.message ?: "Preview unavailable."),
+    "recoverable" to recoverable
+  ))
 
   private fun restoreAfterExport() {
     if (!isAttachedToWindow || windowVisibility != VISIBLE || reel == null) return

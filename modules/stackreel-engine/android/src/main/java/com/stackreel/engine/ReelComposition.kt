@@ -191,7 +191,7 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
       val still = stillFile(key) {
         FrameExtractor.Builder(application, MediaItem.fromUri(Uri.fromFile(asset)))
           .setSeekParameters(SeekParameters.EXACT).setEffects(visualEffects).build().use {
-            it.getFrame((last + 500) / 1000).get().bitmap
+            it.getFrame(last / 1000).get().bitmap
           }
       }
       sequence.addItem(imageItem(still, duration - cycle, emptyList()))

@@ -64,7 +64,7 @@ function SourceMonitor({
             }}
             onError={({ nativeEvent }) => {
               seeker.cancel();
-              setReady(null);
+              if (!nativeEvent.recoverable) setReady(null);
               setError(errorMessage("Couldn’t load the trim preview.", nativeEvent.message));
             }}
           />

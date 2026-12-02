@@ -515,7 +515,7 @@ export function ClipPreview({
               cueBeforeReady.current = null;
               setScrubPosition(null);
               setPlaying(false);
-              setDuration(0);
+              if (!nativeEvent.recoverable) setDuration(0);
               setError(errorMessage("Couldn’t load the preview.", nativeEvent.message));
             }}
           />

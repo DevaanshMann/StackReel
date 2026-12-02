@@ -26,7 +26,7 @@ export interface StackReelPreviewViewProps extends ViewProps {
   looping?: boolean;
   onReady?: (event: { nativeEvent: { durationSeconds: number } }) => void;
   onPositionChange?: (event: { nativeEvent: { positionSeconds: number } }) => void;
-  onError?: (event: { nativeEvent: { message: string } }) => void;
+  onError?: (event: { nativeEvent: { message: string; recoverable?: boolean } }) => void;
 }
 
 export interface StackReelPreviewViewRef {

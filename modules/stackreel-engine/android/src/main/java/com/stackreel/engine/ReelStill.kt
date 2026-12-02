@@ -58,7 +58,7 @@ internal class ReelStill(private val context: Context, private val reel: ReelCom
     val sourceUs = when {
       start + elapsed < end -> start + elapsed
       source.getString("afterEnd") == "loop" -> start + elapsed % (end - start)
-      else -> LocalMedia.lastVideoFrameBefore(asset, end)
+      else -> end - 1
     }
     val key = listOf(asset.path, asset.length(), asset.lastModified(), sourceUs, shot.getString("fit"),
       shot.getJSONObject("cropPx"), reel.outputWidth, reel.outputHeight).joinToString("|")
@@ -66,7 +66,10 @@ internal class ReelStill(private val context: Context, private val reel: ReelCom
     val media = MediaItem.fromUri(Uri.fromFile(asset))
     return FrameExtractor.Builder(context, media).setSeekParameters(SeekParameters.EXACT)
       .setEffects(reel.framing(shot)).build().use {
-        val future = it.getFrame((sourceUs + 500) / 1000)
+        // The extractor emits the first decodable sample at or after its milliseconds
+        // seek point. Select the containing source PTS, then approach it from below.
+        val sampleUs = LocalMedia.lastVideoFrameBefore(asset, sourceUs + 1)
+        val future = it.getFrame(sampleUs / 1000)
         try {
           future.get().bitmap.also { result -> frames.put(key, result) }
         } finally { future.cancel(false) }
