@@ -1,0 +1,76 @@
+package com.stackreel.engine
+
+import android.content.ContentProviderClient
+import android.content.Context
+import android.net.Uri
+import android.provider.DocumentsContract
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.io.File
+
+class ScopedExportFileTest {
+  private lateinit var context: Context
+  private lateinit var client: ContentProviderClient
+  private lateinit var provider: ExportTestDocumentsProvider
+  private lateinit var source: File
+  private lateinit var tree: Uri
+
+  @Before fun openFolder() {
+    context = InstrumentationRegistry.getInstrumentation().context
+    val authority = "${context.packageName}.export-test-documents"
+    client = checkNotNull(context.contentResolver.acquireContentProviderClient(authority))
+    provider = client.localContentProvider as ExportTestDocumentsProvider
+    provider.reset()
+    tree = DocumentsContract.buildTreeDocumentUri(authority, provider.rootId)
+    source = File.createTempFile("scoped-export-test-", ".mp4", context.cacheDir)
+    source.writeBytes(byteArrayOf(1, 3, 5, 7))
+  }
+
+  @After fun closeFolder() {
+    if (::source.isInitialized) source.delete()
+    if (::provider.isInitialized) provider.reset()
+    if (::client.isInitialized) client.close()
+  }
+
+  private fun save() = ScopedExportFile.saveToTree(context, source, tree, "Export")
+
+  @Test fun renameThatKeepsTemporaryMimeFailsAndRemovesOnlyTheCreatedDocument() {
+    val existing = provider.createDocument(provider.rootId, "video/mp4", "Export.mp4")
+    val originalBytes = byteArrayOf(8, 6, 4, 2)
+    provider.document(existing).file.writeBytes(originalBytes)
+    provider.keepsMimeOnRename = true
+
+    assertThrows(Exception::class.java) { save() }
+
+    assertEquals(1, provider.writeOpens)
+    assertEquals(1, provider.renames)
+    assertEquals(setOf(existing), provider.documents.keys)
+    assertEquals("Export.mp4", provider.document(existing).name)
+    assertArrayEquals(originalBytes, provider.document(existing).file.readBytes())
+  }
+
+  @Test fun renameWithoutDeleteIsRejectedBeforeStreamingAndLaterCapableSaveWorks() {
+    provider.canDeleteNewDocuments = false
+
+    assertThrows(Exception::class.java) { save() }
+
+    assertEquals(0, provider.writeOpens)
+    assertEquals(0, provider.renames)
+    assertTrue(provider.documents.values.all { it.file.length() == 0L && it.mime != "video/mp4" })
+    provider.canDeleteNewDocuments = true
+
+    val savedId = DocumentsContract.getDocumentId(Uri.parse(save()))
+    val saved = provider.document(savedId)
+    assertEquals(1, provider.writeOpens)
+    assertEquals(1, provider.renames)
+    assertEquals("Export.mp4", saved.name)
+    assertEquals("video/mp4", saved.mime)
+    assertArrayEquals(source.readBytes(), saved.file.readBytes())
+  }
+}
