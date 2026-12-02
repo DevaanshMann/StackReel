@@ -71,6 +71,7 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
   private var pendingSeek: Promise? = null
   private var positionUs = 0L
   private var playedFrame = false
+  private var disposed = false
   private val tick = object : Runnable {
     override fun run() {
       val value = player ?: return
@@ -91,7 +92,7 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
   }
 
   var source: String? = null
-    set(value) { if (field != value) { field = value; load() } }
+    set(value) { if (field != value) { field = value; load(sourceChanged = true) } }
 
   var playing = false
     set(value) {
@@ -118,29 +119,44 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
   }
   override fun onDetachedFromWindow() { attachedViews.remove(this); reset(); super.onDetachedFromWindow() }
 
-  private fun load() {
+  private fun load(sourceChanged: Boolean = false) {
     reset()
+    if (sourceChanged) {
+      abandonSeek()
+      positionUs = 0
+      still.setImageDrawable(null)
+      still.visibility = View.VISIBLE
+    }
     val input = source ?: return
-    if (!isAttachedToWindow) return
+    if (!isAttachedToWindow || disposed) return
     try {
       val plan = ReelComposition(context, input, maxOutputWidth = 360)
       reel = plan
+      positionUs = positionUs.coerceIn(0, plan.durationUs - 1)
       renderer = ReelStill(context.applicationContext, plan)
       onReady(mapOf("durationSeconds" to plan.durationUs / 1_000_000.0))
       showFrame()
       if (playing) play()
-    } catch (error: Exception) { failure(error) }
+    } catch (error: Exception) {
+      pendingSeek?.reject("ERR_PREVIEW_SEEK", error.message, error)
+      pendingSeek = null
+      failure(error)
+    }
   }
 
   fun seekTo(seconds: Double, promise: Promise) {
     val plan = reel
-    if (!seconds.isFinite() || plan == null) {
+    if (!seconds.isFinite() || source == null || disposed) {
       promise.reject("ERR_PREVIEW_SEEK", "The preview is not ready.", null)
       return
     }
     pendingSeek?.reject("ERR_PREVIEW_SEEK", "The seek was superseded.", null)
     pendingSeek = promise
-    positionUs = (seconds * 1_000_000).roundToLong().coerceIn(0, plan.durationUs - 1)
+    positionUs = (seconds * 1_000_000).roundToLong().coerceAtLeast(0)
+    // React can reattach this same native view when an editing sheet closes. Keep the
+    // requested moment and complete the promise when that frame is visible again.
+    if (plan == null) return
+    positionUs = positionUs.coerceAtMost(plan.durationUs - 1)
     player?.seekTo(positionUs / 1000)
     showFrame()
   }
@@ -268,12 +284,19 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
   private fun reset() {
     frameJob?.cancel()
     releasePlayback()
-    pendingSeek?.reject("ERR_PREVIEW_SEEK", "The preview was closed.", null)
-    pendingSeek = null
-    positionUs = 0
     reel = null
     renderer = null
   }
 
-  fun dispose() { reset(); scope.cancel() }
+  private fun abandonSeek() {
+    pendingSeek?.reject("ERR_PREVIEW_CLOSED", "This preview is no longer active.", null)
+    pendingSeek = null
+  }
+
+  fun dispose() {
+    disposed = true
+    reset()
+    abandonSeek()
+    scope.cancel()
+  }
 }
