@@ -6,32 +6,32 @@ type Scale = Readonly<Record<string, HexColor>>;
 /** Cool gray used for backgrounds, surfaces, borders and text. */
 export const neutral = {
   0: "#FFFFFF",
-  50: "#F7F7F8",
-  100: "#EEEEF1",
-  200: "#DCDCE2",
-  300: "#BDBDC7",
-  400: "#9A9AA8",
-  500: "#787887",
-  600: "#5C5C6A",
-  700: "#42424D",
-  800: "#2B2B33",
-  900: "#1C1C22",
-  950: "#111115",
+  50: "#FFFFE3",
+  100: "#EEEEEA",
+  200: "#DEDEDA",
+  300: "#CBCBCB",
+  400: "#B5B6B5",
+  500: "#7C7E7E",
+  600: "#575A5C",
+  700: "#4A4A4A",
+  800: "#26292C",
+  900: "#1B1D1F",
+  950: "#0C0D0E",
 } as const satisfies Scale;
 
-/** The brand accent, a warm pink-red. */
+/** The brand accent, slate blue. */
 export const accent = {
-  50: "#FFF0F5",
-  100: "#FFE0EC",
-  200: "#FFC2D9",
-  300: "#FF94BC",
-  400: "#FF5C99",
-  500: "#F2337A",
-  600: "#D61A63",
-  700: "#B0104F",
-  800: "#8A0D3F",
-  900: "#660A2F",
-  950: "#3D0519",
+  50: "#EFF4F8",
+  100: "#DDE8F0",
+  200: "#C3D6E4",
+  300: "#B0C7D9",
+  400: "#9DB6CC",
+  500: "#6D8196",
+  600: "#4E647C",
+  700: "#40556A",
+  800: "#314353",
+  900: "#253440",
+  950: "#18232D",
 } as const satisfies Scale;
 
 export const red = { 300: "#FF9B95", 400: "#FF6B63", 600: "#D92D20", 700: "#B42318" } as const satisfies Scale;

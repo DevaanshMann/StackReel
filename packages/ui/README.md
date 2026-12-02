@@ -49,27 +49,27 @@ name (`--sr-color-text-muted`) if you need one in code.
 ## Color
 
 The editor is dark-first, so `dark` is the default theme. Values come from two scales, `neutral` (cool gray) and
-`accent` (a warm pink-red), plus short `red`, `green` and `amber` scales for status colors. All are exported as
+`accent` (slate blue), plus short `red`, `green` and `amber` scales for status colors. All are exported as
 `palette`.
 
 | Role        | Use                                    | Dark      | Light     |
 | ----------- | -------------------------------------- | --------- | --------- |
-| `bg`        | App background                         | `#111115` | `#FFFFFF` |
-| `surface`   | Panels, sheets, the timeline           | `#1C1C22` | `#F7F7F8` |
-| `elevated`  | Menus, popovers, cards above a surface | `#2B2B33` | `#FFFFFF` |
-| `text`      | Body text                              | `#F7F7F8` | `#111115` |
-| `textMuted` | Secondary text                         | `#9A9AA8` | `#5C5C6A` |
-| `border`    | Dividers and outlines (decorative)     | `#42424D` | `#DCDCE2` |
-| `accent`    | Primary actions, selection, focus      | `#FF5C99` | `#D61A63` |
-| `onAccent`  | Text and icons on an `accent` fill     | `#111115` | `#FFFFFF` |
+| `bg`        | App background                         | `#0C0D0E` | `#FFFFFF` |
+| `surface`   | Panels, sheets, the timeline           | `#1B1D1F` | `#FFFFE3` |
+| `elevated`  | Menus, popovers, cards above a surface | `#26292C` | `#FFFFFF` |
+| `text`      | Body text                              | `#FFFFE3` | `#0C0D0E` |
+| `textMuted` | Secondary text                         | `#B5B6B5` | `#575A5C` |
+| `border`    | Dividers and outlines (decorative)     | `#4A4A4A` | `#DEDEDA` |
+| `accent`    | Primary actions, selection, focus      | `#9DB6CC` | `#4E647C` |
+| `onAccent`  | Text and icons on an `accent` fill     | `#0C0D0E` | `#FFFFFF` |
 | `danger`    | Errors and destructive actions         | `#FF6B63` | `#D92D20` |
 | `success`   | Success states                         | `#3DD68C` | `#13824A` |
 | `warning`   | Warnings                               | `#FFC53D` | `#934D00` |
 
 | Scale     | 50        | 100       | 200       | 300       | 400       | 500       | 600       | 700       | 800       | 900       | 950       |
 | --------- | --------- | --------- | --------- | --------- | --------- | --------- | --------- | --------- | --------- | --------- | --------- |
-| `neutral` | `#F7F7F8` | `#EEEEF1` | `#DCDCE2` | `#BDBDC7` | `#9A9AA8` | `#787887` | `#5C5C6A` | `#42424D` | `#2B2B33` | `#1C1C22` | `#111115` |
-| `accent`  | `#FFF0F5` | `#FFE0EC` | `#FFC2D9` | `#FF94BC` | `#FF5C99` | `#F2337A` | `#D61A63` | `#B0104F` | `#8A0D3F` | `#660A2F` | `#3D0519` |
+| `neutral` | `#FFFFE3` | `#EEEEEA` | `#DEDEDA` | `#CBCBCB` | `#B5B6B5` | `#7C7E7E` | `#575A5C` | `#4A4A4A` | `#26292C` | `#1B1D1F` | `#0C0D0E` |
+| `accent`  | `#EFF4F8` | `#DDE8F0` | `#C3D6E4` | `#B0C7D9` | `#9DB6CC` | `#6D8196` | `#4E647C` | `#40556A` | `#314353` | `#253440` | `#18232D` |
 
 `neutral[0]` is `#FFFFFF`.
 
