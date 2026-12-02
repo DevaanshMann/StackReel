@@ -101,7 +101,7 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
       if (value) play()
       else {
         val current = player
-        if (current != null && current.isPlaying) positionUs = current.currentPosition * 1000
+        if (current != null && current.isPlaying && pendingSeek == null) positionUs = current.currentPosition * 1000
         playbackJob?.cancel()
         current?.pause()
         handler.removeCallbacks(tick)
@@ -274,7 +274,7 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
     playbackJob = null
     handler.removeCallbacks(tick)
     val current = player
-    if (current != null && current.isPlaying) positionUs = current.currentPosition * 1000
+    if (current != null && current.isPlaying && pendingSeek == null) positionUs = current.currentPosition * 1000
     player = null
     boundSurface = null
     releaseReelResource("playback decoder") { current?.release() }
