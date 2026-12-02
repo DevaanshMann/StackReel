@@ -67,8 +67,8 @@ internal class ReelStill(private val context: Context, private val reel: ReelCom
     return FrameExtractor.Builder(context, media).setSeekParameters(SeekParameters.EXACT)
       .setEffects(reel.framing(shot)).build().use {
         // The extractor emits the first decodable sample at or after its milliseconds
-        // seek point. Select the containing source PTS, then approach it from below.
-        val sampleUs = LocalMedia.lastVideoFrameBefore(asset, sourceUs + 1)
+        // seek point. Approach the compositor's selected sample from below.
+        val sampleUs = LocalMedia.videoFrame(asset, sourceUs, start, end)
         val future = it.getFrame(sampleUs / 1000)
         try {
           future.get().bitmap.also { result -> frames.put(key, result) }

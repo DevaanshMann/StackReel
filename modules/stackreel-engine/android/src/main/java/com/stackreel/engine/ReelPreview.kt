@@ -70,14 +70,17 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
   private var playbackJob: Job? = null
   private var pendingSeek: Promise? = null
   private var positionUs = 0L
+  private var lastShownUs = 0L
   private var playedFrame = false
   private var disposed = false
   private val tick = object : Runnable {
     override fun run() {
       val value = player ?: return
       if (playing && value.isPlaying) {
-        positionUs = value.currentPosition * 1000
-        reportPosition()
+        if (pendingSeek == null) {
+          positionUs = value.currentPosition * 1000
+          reportPosition()
+        }
         handler.postDelayed(this, 70)
       }
     }
@@ -124,6 +127,7 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
     if (sourceChanged) {
       abandonSeek()
       positionUs = 0
+      lastShownUs = 0
       still.setImageDrawable(null)
       still.visibility = View.VISIBLE
     }
@@ -170,6 +174,7 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
         val image = decoder.render(target)
         still.setImageBitmap(image)
         still.visibility = View.VISIBLE
+        positionUs = target
         reportPosition()
         // Notify JS only once the frame for its requested time is in the view hierarchy.
         pendingSeek?.resolve(null)
@@ -178,8 +183,14 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
       catch (error: Exception) {
         val seek = pendingSeek
         pendingSeek = null
-        if (seek != null) seek.reject("ERR_PREVIEW_SEEK", error.cause?.message ?: error.message, error)
-        else failure(error, recoverable = true)
+        if (seek != null) {
+          // A rejected seek never moved the visible editor frame. Play and future
+          // seeks must start from that same confirmed position.
+          releasePlayback()
+          positionUs = lastShownUs
+          seek.reject("ERR_PREVIEW_SEEK", error.cause?.message ?: error.message, error)
+          if (target != lastShownUs) showFrame()
+        } else failure(error, recoverable = true)
       }
     }
   }
@@ -266,7 +277,10 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
     return true
   }
 
-  private fun reportPosition() = onPositionChange(mapOf("positionSeconds" to positionUs / 1_000_000.0))
+  private fun reportPosition() {
+    lastShownUs = positionUs
+    onPositionChange(mapOf("positionSeconds" to positionUs / 1_000_000.0))
+  }
   private fun failure(error: Exception, recoverable: Boolean = false) = onError(mapOf(
     "message" to (error.cause?.message ?: error.message ?: "Preview unavailable."),
     "recoverable" to recoverable

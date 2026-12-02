@@ -84,8 +84,9 @@ internal object LocalMedia {
     return last - start + interval
   }
 
-  /** Locate an actual presentation timestamp inside the retained interval, including B-frame streams. */
-  fun lastVideoFrameBefore(file: File, endUs: Long): Long {
+  /** Match the compositor's nearest retained source sample; a tie selects the earlier one. */
+  fun videoFrame(file: File, requestedUs: Long, startUs: Long, endUs: Long): Long {
+    val target = requestedUs.coerceIn(startUs, endUs - 1)
     val extractor = MediaExtractor()
     try {
       extractor.setDataSource(file.path)
@@ -93,16 +94,29 @@ internal object LocalMedia {
         extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
       }
       extractor.selectTrack(track)
-      extractor.seekTo((endUs - 1).coerceAtLeast(0), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-      var last = -1L
+      extractor.seekTo(target, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+      var best = -1L
+      var distance = Long.MAX_VALUE
+      var followingSync = false
       while (extractor.sampleTime >= 0) {
-        val time = extractor.sampleTime
-        if (time < endUs) last = maxOf(last, time)
-        else if (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) break
+        val pts = extractor.sampleTime
+        if (pts in startUs until endUs) {
+          val difference = kotlin.math.abs(pts - target)
+          if (difference < distance || difference == distance && pts < best) {
+            best = pts
+            distance = difference
+            if (difference == 0L) break
+          }
+        }
+        if (pts > target && extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) {
+          // Read through the first following GOP for reordered B-frame timestamps.
+          if (followingSync) break
+          followingSync = true
+        }
         if (!extractor.advance()) break
       }
-      require(last >= 0) { "No video frame precedes this trim boundary." }
-      return last
+      require(best >= 0) { "The trim contains no playable video frame." }
+      return best
     } finally {
       extractor.release()
     }

@@ -185,7 +185,7 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
         return until
       }
       // A following cut or a transform during the hold needs timestamped frames of its own.
-      val last = LocalMedia.lastVideoFrameBefore(asset, end)
+      val last = LocalMedia.videoFrame(asset, end - 1, start, end)
       val key = listOf("held-v2", asset.path, asset.length(), asset.lastModified(), last,
         layer.getString("fit"), layer.getJSONObject("cropPx"), outputWidth, outputHeight).joinToString("|")
       val still = stillFile(key) {
