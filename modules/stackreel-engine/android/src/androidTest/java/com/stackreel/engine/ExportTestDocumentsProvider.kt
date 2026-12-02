@@ -19,6 +19,7 @@ class ExportTestDocumentsProvider : DocumentsProvider() {
     private set
   var canDeleteNewDocuments = true
   var keepsMimeOnRename = false
+  var nameAssignedOnRename: String? = null
   var writeOpens = 0
     private set
   var renames = 0
@@ -35,6 +36,7 @@ class ExportTestDocumentsProvider : DocumentsProvider() {
     renames = 0
     canDeleteNewDocuments = true
     keepsMimeOnRename = false
+    nameAssignedOnRename = null
   }
 
   override fun isChildDocument(parentDocumentId: String, documentId: String) =
@@ -92,8 +94,9 @@ class ExportTestDocumentsProvider : DocumentsProvider() {
     val old = document(documentId)
     val newId = UUID.randomUUID().toString()
     documents.remove(documentId)
-    val mime = if (!keepsMimeOnRename && displayName.endsWith(".mp4")) "video/mp4" else old.mime
-    documents[newId] = old.copy(id = newId, name = displayName, mime = mime)
+    val actualName = nameAssignedOnRename ?: displayName
+    val mime = if (!keepsMimeOnRename && actualName.endsWith(".mp4")) "video/mp4" else old.mime
+    documents[newId] = old.copy(id = newId, name = actualName, mime = mime)
     renames++
     return newId
   }

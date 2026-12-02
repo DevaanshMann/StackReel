@@ -55,6 +55,24 @@ class ScopedExportFileTest {
     assertArrayEquals(originalBytes, provider.document(existing).file.readBytes())
   }
 
+  @Test fun providerAdjustedMovieNamePublishesNewIdAndPreservesExistingFile() {
+    val originalId = provider.createDocument(provider.rootId, "video/mp4", "Original.mp4")
+    val originalBytes = byteArrayOf(7, 5, 3, 1)
+    provider.document(originalId).file.writeBytes(originalBytes)
+    provider.nameAssignedOnRename = "Export (1).mp4"
+
+    val savedId = DocumentsContract.getDocumentId(Uri.parse(save()))
+
+    val saved = provider.document(savedId)
+    assertEquals(setOf(originalId, savedId), provider.documents.keys)
+    assertEquals(1, provider.renames)
+    assertEquals("Export (1).mp4", saved.name)
+    assertEquals("video/mp4", saved.mime)
+    assertArrayEquals(source.readBytes(), saved.file.readBytes())
+    assertEquals("Original.mp4", provider.document(originalId).name)
+    assertArrayEquals(originalBytes, provider.document(originalId).file.readBytes())
+  }
+
   @Test fun renameWithoutDeleteIsRejectedBeforeStreamingAndLaterCapableSaveWorks() {
     provider.canDeleteNewDocuments = false
 

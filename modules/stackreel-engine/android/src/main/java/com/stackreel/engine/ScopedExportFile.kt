@@ -43,11 +43,13 @@ internal object ScopedExportFile {
     val prefs = context.getSharedPreferences("stackreel-pending-folder-exports", Context.MODE_PRIVATE)
     val nameKey = "$tree/name"
     val uriKey = "$tree/uri"
+    val rejectedKey = "$tree/rejectedName"
+    fun clearReceipt() = prefs.edit().remove(uriKey).remove(nameKey).remove(rejectedKey).apply()
     val previousUri = prefs.getString(uriKey, null)
     val previousName = prefs.getString(nameKey, null)
     if (previousUri != null && previousName != null) {
-      deleteIfNamed(resolver, Uri.parse(previousUri), previousName, recovering = true)
-      prefs.edit().remove(uriKey).remove(nameKey).apply()
+      deleteIfNamed(resolver, Uri.parse(previousUri), previousName, prefs.getBoolean(rejectedKey, false), recovering = true)
+      clearReceipt()
     }
 
     val requested = "StackReel-${UUID.randomUUID()}.partial"
@@ -81,8 +83,9 @@ internal object ScopedExportFile {
     }
     var cleanupUri = temp
     var cleanupName = entry.name
+    var rejectedName = false
     try {
-      check(prefs.edit().putString(uriKey, temp.toString()).putString(nameKey, entry.name).commit()) {
+      check(prefs.edit().putString(uriKey, temp.toString()).putString(nameKey, entry.name).remove(rejectedKey).commit()) {
         "Could not record the pending export."
       }
       val copied = source.inputStream().use { input ->
@@ -95,30 +98,42 @@ internal object ScopedExportFile {
       val name = availableName(beforeRename.values, baseName)
       val published = DocumentsContract.renameDocument(resolver, temp, name)
         ?: throw IOException("The folder could not publish the MP4.")
-      val publishedId = childId(context, tree, published)
-      if (publishedId == null || (publishedId != tempId && publishedId in beforeRename) ||
-        childNames(resolver, children)[publishedId] != name) {
+      val publishedId = childId(context, tree, published) ?: throw IOException("The provider returned a different folder.")
+      val afterRename = childNames(resolver, children)
+      val assigned = afterRename[publishedId]
+      if (assigned == null || (publishedId != tempId && (publishedId in beforeRename || tempId in afterRename))) {
         throw IOException("The provider did not return the expected export. Choose another folder.")
       }
-      // A rename can return a new ID. Record it before inspecting the published MIME.
+      // If an existing namesake disappeared, the provider may have replaced it. Leave that URI untouched.
+      val namesakes = beforeRename.filter { (id, oldName) -> id != tempId && oldName.equals(assigned, ignoreCase = true) }
+      if (namesakes.any { (id, oldName) -> afterRename[id] != oldName }) {
+        throw IOException("The provider changed an existing file. Choose another folder.")
+      }
+      val duplicate = namesakes.isNotEmpty() || afterRename.any { (id, other) ->
+        id != publishedId && other.equals(assigned, ignoreCase = true)
+      }
+      // Stash the returned child ID and the provider's actual display name, including any suffix it allocated.
       cleanupUri = published
-      cleanupName = name
-      check(prefs.edit().putString(uriKey, published.toString()).putString(nameKey, name).commit()) {
+      cleanupName = assigned
+      rejectedName = duplicate || !assigned.endsWith(".mp4", ignoreCase = true) || assigned.dropLast(4).isBlank() ||
+        assigned.any { it.isISOControl() || it == '/' || it == '\\' }
+      check(prefs.edit().putString(uriKey, published.toString()).putString(nameKey, assigned)
+        .putBoolean(rejectedKey, rejectedName).commit()) {
         "Could not record the published export."
       }
       val actual = entry(resolver, published)
-      if (actual == null || actual.id != publishedId || actual.name != name || actual.mime == Document.MIME_TYPE_DIR) {
+      if (actual == null || actual.id != publishedId || actual.name != assigned || actual.mime == Document.MIME_TYPE_DIR || rejectedName) {
         throw IOException("The provider did not return the expected export. Choose another folder.")
       }
       if (!actual.mime.equals("video/mp4", ignoreCase = true)) {
         throw IOException("The provider did not recognize the published file as an MP4. Choose another folder.")
       }
-      prefs.edit().remove(uriKey).remove(nameKey).apply()
+      clearReceipt()
       return published.toString()
     } catch (failure: Exception) {
       try {
-        deleteIfNamed(resolver, cleanupUri, cleanupName)
-        prefs.edit().remove(uriKey).remove(nameKey).apply()
+        deleteIfNamed(resolver, cleanupUri, cleanupName, rejectedName)
+        clearReceipt()
       } catch (cleanup: Exception) {
         throw IOException("The provider could not remove the unfinished export. Choose another folder.", failure)
           .also { it.addSuppressed(cleanup) }
@@ -144,14 +159,14 @@ internal object ScopedExportFile {
     }
   }
 
-  private fun deleteIfNamed(resolver: ContentResolver, uri: Uri, name: String, recovering: Boolean = false) {
+  private fun deleteIfNamed(resolver: ContentResolver, uri: Uri, name: String, rejectedName: Boolean, recovering: Boolean = false) {
     // Some providers keep the same document ID after rename. Preserve already-published exports.
     val current = entry(resolver, uri) ?: return
     if (current.id != DocumentsContract.getDocumentId(uri) || current.name != name || current.mime == Document.MIME_TYPE_DIR) return
     val finalName = name.endsWith(".mp4", ignoreCase = true)
-    if (finalName && current.mime.equals("video/mp4", ignoreCase = true)) return
+    if (finalName && !rejectedName && current.mime.equals("video/mp4", ignoreCase = true)) return
     val canDelete = current.flags and Document.FLAG_SUPPORTS_DELETE != 0
-    if (recovering && !canDelete && !finalName) return
+    if (recovering && !canDelete && !finalName && !rejectedName) return
     if (!canDelete || !DocumentsContract.deleteDocument(resolver, uri)) {
       throw IOException("The folder could not remove the interrupted export. Choose another folder.")
     }
