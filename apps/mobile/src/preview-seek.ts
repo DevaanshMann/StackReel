@@ -1,6 +1,13 @@
 type ScrubPhase = "start" | "change" | "complete";
 type PreviewSeek = { seconds: number; held: boolean; playing?: boolean };
 
+// TalkBack suppresses the next scroll action when an integer range reports an endpoint.
+export function accessiblePlayheadPercent(fraction: number): number {
+  if (fraction <= 0) return 0;
+  if (fraction >= 1) return 100;
+  return Math.max(1, Math.min(99, Math.round(fraction * 100)));
+}
+
 export function createPreviewSeeker({
   seek,
   onTarget,

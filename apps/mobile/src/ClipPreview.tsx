@@ -15,7 +15,7 @@ import { SafeZoneOverlay } from "./SafeZoneOverlay";
 import { Action, textStyles } from "./Screen";
 import type { CaptionBounds } from "./preview-captions";
 import { captionsAtTime, getPreviewCaptionLayers } from "./preview-captions";
-import { createPreviewSeeker } from "./preview-seek";
+import { accessiblePlayheadPercent, createPreviewSeeker } from "./preview-seek";
 import { fitPreviewCanvas } from "./template-safe-zones";
 import type { SafeZoneGuide } from "./template-safe-zones";
 import { getShotAtTime } from "./template-storyboard";
@@ -359,7 +359,9 @@ export function ClipPreview({
       accessibilityRole="adjustable"
       accessibilityLabel="Video position"
       accessibilityValue={{
-        ...(Platform.OS === "android" && duration > 0 ? { min: 0, max: 100, now: Math.round(fraction * 100) } : {}),
+        ...(Platform.OS === "android" && duration > 0
+          ? { min: 0, max: 100, now: accessiblePlayheadPercent(fraction) }
+          : {}),
         text: gapLabel ? `${positionLabel}. ${gapLabel}` : positionLabel,
       }}
       accessibilityState={{ disabled: seekDisabled }}

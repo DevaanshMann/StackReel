@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createPreviewSeeker } from "../src/preview-seek";
+import { accessiblePlayheadPercent, createPreviewSeeker } from "../src/preview-seek";
 
 function setup() {
   const pending: { resolve: () => void; reject: (error: Error) => void }[] = [];
@@ -21,6 +21,11 @@ function setup() {
 }
 
 describe("preview seeking", () => {
+  it("keeps both TalkBack directions available until the exact playhead endpoints", () => {
+    const positions = [0, 1 / 240, 0.5, 239 / 240, 1];
+    expect(positions.map(accessiblePlayheadPercent)).toEqual([0, 1, 50, 99, 100]);
+  });
+
   it("shows the latest drag target immediately and seeks to the release position after a rapid reversal", async () => {
     const { seeker, seek, onTarget, onReached, onError, finish } = setup();
     seeker.scrub("start", 0.1, 10);
