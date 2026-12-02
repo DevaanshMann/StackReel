@@ -19,8 +19,7 @@
       },
       "blockedPermissions": [
         "android.permission.READ_EXTERNAL_STORAGE",
-        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
-        "android.permission.WRITE_EXTERNAL_STORAGE"
+        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"
       ]
     },
     "plugins": [
@@ -39,7 +38,8 @@
           "savePhotosPermission": "Allow StackReel to save exported videos to Photos.",
           "granularPermissions": []
         }
-      ]
+      ],
+      "./plugins/with-legacy-library-save.cjs"
     ],
     "web": {
       "bundler": "metro"
