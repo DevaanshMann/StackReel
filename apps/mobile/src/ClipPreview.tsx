@@ -9,6 +9,7 @@ import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 
 import type { ViewProps, ViewStyle } from "react-native";
 import { useSafeAreaFrame, useSafeAreaInsets } from "react-native-safe-area-context";
 import { PreviewEditTargets } from "./PreviewEditTargets";
+import type { trimOutAudition } from "./trim-filmstrip";
 import { ReelTimeline } from "./ReelTimeline";
 import { SafeZoneOverlay } from "./SafeZoneOverlay";
 import { Action, textStyles } from "./Screen";
@@ -86,7 +87,7 @@ export function ClipPreview({
   onEditCaption,
   onEditShot,
   editableCaptionIds,
-  trimEndStillUs,
+  trimOut,
   initialPositionUs,
   roughCut,
   safeZoneGuide,
@@ -113,16 +114,16 @@ export function ClipPreview({
   /** Cue the paused preview relative to this source and play from that position. */
   initialPositionUs?: number;
   /** Show the last retained frame after an Out edit, then play the cut from its beginning. */
-  trimEndStillUs?: number | undefined;
+  trimOut?: ReturnType<typeof trimOutAudition> | undefined;
   roughCut?: { gaps: readonly RoughCutGap[]; ready: number; total: number; durationUs: number } | undefined;
   viewport?: { maxWidth: number; props: ViewProps; videoStyle: ViewStyle; overlay?: ReactNode };
   safeZoneGuide?: SafeZoneGuide | null;
   fullScreen?: { active: boolean; disabled: boolean; onChange: (expanded: boolean) => void };
 }) {
   const preview = useRef<StackReelPreviewViewRef>(null);
-  const initialCueUs = trimEndStillUs ?? initialPositionUs;
+  const initialCueUs = trimOut?.stillUs ?? initialPositionUs;
   const cueBeforeReady = useRef<number | null>(initialCueUs === undefined ? null : initialCueUs / US_PER_SECOND);
-  const replayFromStart = useRef(trimEndStillUs !== undefined);
+  const replayFromUs = useRef(trimOut?.playFromUs);
   const [duration, setDuration] = useState(0);
   const [position, setPosition] = useState(0);
   const [scrubPosition, setScrubPosition] = useState<number | null>(null);
@@ -145,7 +146,7 @@ export function ClipPreview({
         setPosition(seconds);
         if (held) return;
         if (nextPlaying !== undefined) setPlaying(nextPlaying);
-        if (nextPlaying) replayFromStart.current = false;
+        if (nextPlaying) replayFromUs.current = undefined;
         setScrubPosition(null);
       },
       onError(cause, lastReachedSeconds) {
@@ -208,7 +209,7 @@ export function ClipPreview({
       setPlaying(false);
     },
     cueShot(timeUs) {
-      replayFromStart.current = false;
+      replayFromUs.current = undefined;
       setPlaying(false);
       const seconds = timeUs / US_PER_SECOND;
       if (duration > 0 && !suspended) seeker.jump(seconds, duration, false);
@@ -225,13 +226,13 @@ export function ClipPreview({
   }, [duration, seeker, suspended]);
 
   function scrub(phase: "start" | "change" | "complete", fraction: number) {
-    if (!suspended && seeker.scrub(phase, fraction, duration)) replayFromStart.current = false;
+    if (!suspended && seeker.scrub(phase, fraction, duration)) replayFromUs.current = undefined;
   }
 
   function togglePlayback() {
     if (suspended || seeker.dragging || seeker.targetSeconds !== null) return;
-    if (!playing && replayFromStart.current) {
-      seeker.jump(0, duration, true);
+    if (!playing && replayFromUs.current !== undefined) {
+      seeker.jump(replayFromUs.current / US_PER_SECOND, duration, true);
       return;
     }
     setPlaying((wasPlaying) => !wasPlaying);
@@ -359,7 +360,7 @@ export function ClipPreview({
         if (seekDisabled || seeker.dragging || (actionName !== "increment" && actionName !== "decrement")) return;
         const step = Math.min(5, duration / 10);
         const from = seeker.targetSeconds ?? position;
-        replayFromStart.current = false;
+        replayFromUs.current = undefined;
         seeker.jump(from + (actionName === "increment" ? step : -step), duration);
       }}
     >

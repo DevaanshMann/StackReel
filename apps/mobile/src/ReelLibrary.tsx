@@ -1,5 +1,6 @@
 import { darkColors, fontSize, MIN_HIT_TARGET, radius, space } from "@stackreel/ui";
 import { Image, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import type { FootageProgress } from "./footage-import";
 import samplePoster from "../assets/samples/balcony-after.jpg";
 import { CoverFrame } from "./ProjectCard";
 import type { RecentProject } from "./recent-project";
@@ -15,6 +16,7 @@ type Props = {
   onOpenRecent: () => void;
   busy: boolean;
   preparingSample: boolean;
+  importing?: (FootageProgress & { cancel: () => void }) | undefined;
   sampleError: string | undefined;
   onEditSample: (template: MobileTemplate, slots: TemplateVideoSlot[]) => void;
   onWatchExample: (template: MobileTemplate, source: number) => void;
@@ -27,6 +29,7 @@ export function ReelLibrary({
   onOpenRecent,
   busy,
   preparingSample,
+  importing,
   sampleError,
   onEditSample,
   onWatchExample,
@@ -36,6 +39,8 @@ export function ReelLibrary({
   const { width, fontScale } = useWindowDimensions();
   const largeType = fontScale > 1.35 || width < 350;
   const openSample = () => onEditSample(sample.template, sample.slots);
+  const progress = importing?.kind === "importing" ? importing : undefined;
+  const progressLabel = progress ? `Importing clip ${progress.number} of ${progress.total}` : "Preparing footage";
   const cover = recentProject?.summary.cover;
   const featureTitle = recentProject?.label ?? "Balcony in bloom";
   const featureMeta = recentProject
@@ -69,6 +74,34 @@ export function ReelLibrary({
           <Text style={styles.createText}>New reel</Text>
         </Pressable>
       </View>
+      {importing && (
+        <View style={styles.importRow}>
+          <View
+            style={styles.featureCopy}
+            accessible
+            accessibilityRole="progressbar"
+            accessibilityLabel={progress ? `${progressLabel}, ${progress.filename}` : progressLabel}
+            accessibilityLiveRegion="polite"
+            accessibilityValue={progress ? { min: 0, max: progress.total, now: progress.number - 1 } : undefined}
+          >
+            <Text style={styles.importTitle}>{progressLabel}</Text>
+            {progress && (
+              <Text numberOfLines={2} style={styles.importName}>
+                {progress.filename}
+              </Text>
+            )}
+          </View>
+          <Pressable
+            testID="cancel-footage-import"
+            accessibilityRole="button"
+            accessibilityLabel="Cancel footage import"
+            onPress={importing.cancel}
+            style={styles.importCancel}
+          >
+            <Text style={styles.importTitle}>Cancel</Text>
+          </Pressable>
+        </View>
+      )}
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${recentProject ? "Continue editing" : "Edit sample reel"}, ${featureTitle}, ${featureMeta}`}
@@ -165,6 +198,24 @@ export function ReelLibrary({
 }
 
 const styles = StyleSheet.create({
+  importRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space[2],
+    padding: space[3],
+    backgroundColor: darkColors.surface,
+    borderRadius: radius.lg,
+  },
+  importTitle: { color: darkColors.text, fontWeight: "600", fontSize: fontSize.md },
+  importName: { color: darkColors.textMuted, fontSize: fontSize.sm },
+  importCancel: {
+    minHeight: MIN_HIT_TARGET,
+    minWidth: MIN_HIT_TARGET,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: space[2],
+  },
+
   heading: {
     flexDirection: "row",
     alignItems: "center",

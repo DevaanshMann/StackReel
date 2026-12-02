@@ -1,5 +1,6 @@
 import { File, Paths } from "expo-file-system";
 import type { DraftExportKey } from "./draft-export";
+import { footageFamily } from "./footage-reel";
 import { getDraftProjects } from "./draft-names";
 import { getSingleProjectSummary, getTemplateProjectSummary } from "./project-library";
 import type { ProjectSummary, SingleProjectDraft, TemplateProjectDraft } from "./project-library";
@@ -48,6 +49,7 @@ export function canResumeTemplate(draft: SavedTemplate) {
   return (
     !draft.loadError &&
     !!(
+      draft.footageShots?.length ||
       Object.keys(draft.clips).length ||
       draft.missingSlots.length ||
       draft.music ||
@@ -57,7 +59,7 @@ export function canResumeTemplate(draft: SavedTemplate) {
   );
 }
 
-const choices = mobileTemplates.map((template) => ({ template, slots: getVideoSlots(template) }));
+const choices = [...mobileTemplates, footageFamily].map((template) => ({ template, slots: getVideoSlots(template) }));
 
 export function getRecentProject(
   lastOpened: string | null,

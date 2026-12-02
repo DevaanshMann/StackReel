@@ -2,6 +2,7 @@ import { darkColors, fontSize, radius, space } from "@stackreel/ui";
 import { useState } from "react";
 import type { ReactNode } from "react";
 import { FlatList, StyleSheet, Text, TextInput, View } from "react-native";
+import { footageFamily } from "./footage-reel";
 import { getDraftProjects } from "./draft-names";
 import { ProjectCard } from "./ProjectCard";
 import { getSingleProjectSummary, getTemplateProjectSummary } from "./project-library";
@@ -15,7 +16,7 @@ import type { MobileTemplate, TemplateVideoSlot } from "./template-editor";
 import type { SlotImportError } from "./template-video-import";
 import type { VideoPickerSource } from "./video-picker";
 
-const choices = mobileTemplates.map((template) => ({ template, slots: getVideoSlots(template) }));
+const choices = [...mobileTemplates, footageFamily].map((template) => ({ template, slots: getVideoSlots(template) }));
 type ProjectDrafts = Readonly<Record<string, Readonly<Record<string, TemplateProjectDraft>>>>;
 
 export function TemplateProjects({
@@ -303,11 +304,13 @@ export function TemplateVideoSlots({
               </Text>
             </>
           )}
-          <Text style={textStyles.muted}>
-            At least {secondsLabel(slot.minDurationUs)}
-            {slot.minDurationUs < slot.trimDurationUs &&
-              `. Clips under ${secondsLabel(slot.trimDurationUs)} hold their final frame.`}
-          </Text>
+          {!slot.freeTrim && (
+            <Text style={textStyles.muted}>
+              At least {secondsLabel(slot.minDurationUs)}
+              {slot.minDurationUs < slot.trimDurationUs &&
+                `. Clips under ${secondsLabel(slot.trimDurationUs)} hold their final frame.`}
+            </Text>
+          )}
           {missing && (
             <Text accessibilityRole="alert" style={textStyles.error}>
               {recoverableName !== undefined

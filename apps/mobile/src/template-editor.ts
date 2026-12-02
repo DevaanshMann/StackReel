@@ -18,10 +18,18 @@ import { defaultClipReframe, getClipCrop, isValidSize, normalizeClipReframe, sam
 import type { ClipReframe } from "./clip-reframe";
 import { getVolumeGainDb as getTemplateGainDb, validateVolumePercent } from "./volume";
 
+import { footageFamilyId } from "./footage-reel";
+
 export { getTemplateGainDb };
 export { maxClipReframeZoom as maxTemplateReframeZoom } from "./clip-reframe";
 export type MobileTemplate = Project["template"];
-export type TemplateVideoSlot = { id: string; label: string; minDurationUs: number; trimDurationUs: number };
+export type TemplateVideoSlot = {
+  id: string;
+  label: string;
+  minDurationUs: number;
+  trimDurationUs: number;
+  freeTrim?: boolean;
+};
 export type TemplateTextField = { id: string; label: string; defaultText: string; maxChars?: number; cueUs: number };
 export type TemplateTextOverrides = Readonly<Record<string, string>>;
 export type TemplateReframe = ClipReframe;
@@ -245,6 +253,7 @@ export function getVideoSlots(template: MobileTemplate): TemplateVideoSlot[] {
       return {
         id,
         label,
+        ...(template.id === footageFamilyId && { freeTrim: true }),
         minDurationUs: frameToUs(minimumFrames, fps),
         trimDurationUs: frameToUs(Math.max(timelineFrames, minimumFrames), fps),
       };
@@ -277,7 +286,9 @@ function getTrimBounds(slot: TemplateVideoSlot, clip: Omit<TemplateClip, "trimIn
   const sourceEndFrame = usToFrame(sourceEndUs, fps, "floor");
   const availableFrames = sourceEndFrame - firstFrame;
   if (availableFrames < usToFrame(slot.minDurationUs, fps, "ceil")) throw shortClipError(slot);
-  const durationFrames = Math.min(availableFrames, usToFrame(slot.trimDurationUs, fps));
+  const durationFrames = slot.freeTrim
+    ? availableFrames
+    : Math.min(availableFrames, usToFrame(slot.trimDurationUs, fps));
   const lastStartFrame = sourceEndFrame - durationFrames;
   return { firstFrame, lastStartFrame, sourceEndFrame, durationFrames };
 }
@@ -297,13 +308,14 @@ export function getTemplateTrimWindow(
   const endFrame = usToFrame(trimOutUs, fps, "floor");
   if (endFrame - startFrame < usToFrame(slot.minDurationUs, fps, "ceil")) throw shortClipError(slot);
   if (
-    endFrame - startFrame !== bounds.durationFrames ||
+    (!slot.freeTrim && endFrame - startFrame !== bounds.durationFrames) ||
     trimInUs !== frameToUs(startFrame, fps) ||
     trimOutUs !== frameToUs(endFrame, fps)
   ) {
     throw new Error(invalidVideo);
   }
-  return { ...bounds, startFrame };
+  const durationFrames = endFrame - startFrame;
+  return { ...bounds, startFrame, durationFrames, lastStartFrame: bounds.sourceEndFrame - durationFrames };
 }
 
 export function setTemplateClipTrim(slot: TemplateVideoSlot, clip: TemplateClip, startFrame: number): TemplateClip {

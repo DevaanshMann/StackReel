@@ -10,6 +10,7 @@ import {
   trimBoundaryPreviewUs,
   trimHandleAt,
   trimOutPreviewUs,
+  trimOutAudition,
   trimTimecode,
 } from "../src/trim-filmstrip";
 
@@ -150,4 +151,10 @@ it("formats source frame timecode across second, minute and hour boundaries", ()
   expect(trimTimecode(30, 30)).toBe("00:00:01:00");
   expect(trimTimecode(3600 * 30 - 1, 30)).toBe("00:59:59:29");
   expect(trimTimecode(3600 * 30, 30)).toBe("01:00:00:00");
+});
+
+it("replays a later shot from its own In after holding on the provisional Out", () => {
+  const selection = { startFrame: 30, endFrame: 90 };
+  expect(trimOutAudition(selection, 30, 6_000_000)).toEqual({ stillUs: 7_983_333, playFromUs: 6_000_000 });
+  expect(trimOutAudition(selection, 30, 0)).toEqual({ stillUs: 1_983_333, playFromUs: 0 });
 });

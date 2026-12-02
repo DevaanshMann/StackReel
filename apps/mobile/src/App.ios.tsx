@@ -7,7 +7,17 @@ import { Asset, requestPermissionsAsync } from "expo-media-library";
 import { isAvailableAsync, shareAsync } from "expo-sharing";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComponentRef } from "react";
-import { AccessibilityInfo, Alert, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import {
+  AccessibilityInfo,
+  ActionSheetIOS,
+  Alert,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { ArrangeClipsSheet } from "./ArrangeClipsSheet";
 import { ClipPreview, PreviewFrame, errorMessage, tryPreviewSource } from "./ClipPreview";
 import type { ClipPreviewRef } from "./ClipPreview";
@@ -36,6 +46,10 @@ import { canvas as singleClipCanvas, exportCanvases } from "./clip-source";
 import type { ClipFrameRange, SingleClipFit, SingleClipResolution } from "./clip-source";
 import { clearDraftExport, restoreDraftExport, retainDraftExport } from "./draft-export";
 import { discardPickerCopy } from "./draft-files";
+import { FootageTrim } from "./FootageTrim";
+import type { FootageProgress } from "./footage-import";
+import { startFootageDraft } from "./footage-import";
+import { arrangeFootage, footageFamily, footageTemplate, mapFootagePlayhead } from "./footage-reel";
 import { getNamedDrafts, nextDraftName } from "./draft-names";
 import {
   canResumeTemplate,
@@ -68,6 +82,7 @@ import {
   clearTemplateMusic,
   clearTemplateVideoSlot,
   createTemplateDraftSession,
+  createDraftSource,
   deleteTemplateDraft,
   duplicateTemplateDraft,
   listTemplateDraftIds,
@@ -77,7 +92,7 @@ import {
 import type { TemplateDraftEdits, TemplateDraftSession } from "./template-drafts";
 import {
   createTemplatePreviewSource,
-  createTemplateSource,
+  getVideoSlots,
   getEmptyVideoSlots,
   getTemplateGainDb,
   getTemplateTextFields,
@@ -170,6 +185,7 @@ type ExportSheetSession = { kind: "export-sheet" };
 type Operation =
   | ImportOperation
   | { kind: "sample" }
+  | { kind: "footage"; importing?: FootageProgress & { cancel: () => void } }
   | { kind: "example"; template: MobileTemplate; source: number }
   | { kind: "fullscreen" }
   | ExportSheetSession
@@ -269,6 +285,28 @@ function getSlotPreviewTemplateGainDb(template: MobileTemplate, slotId: string) 
   return undefined;
 }
 
+function chooseFootageSource(): Promise<VideoPickerSource | null> {
+  return new Promise((resolve) => {
+    const sources = ["Photos", "Files"] as const;
+    if (Platform.OS === "ios") {
+      ActionSheetIOS.showActionSheetWithOptions(
+        { title: "New reel", options: [...sources, "Cancel"], cancelButtonIndex: 2, userInterfaceStyle: "dark" },
+        (index) => resolve(sources[index] ?? null),
+      );
+    } else {
+      Alert.alert(
+        "New reel",
+        undefined,
+        [
+          ...sources.map((source) => ({ text: source, onPress: () => resolve(source) })),
+          { text: "Cancel", style: "cancel", onPress: () => resolve(null) },
+        ],
+        { cancelable: true, onDismiss: () => resolve(null) },
+      );
+    }
+  });
+}
+
 export default function App() {
   const mounted = useRef(false);
   const editorScreenRef = useRef<ScreenRef>(null);
@@ -285,7 +323,7 @@ export default function App() {
   const currentDraftSession = useRef<ReturnType<typeof openDraftSession>>(null);
   const [discoveryErrors, setDiscoveryErrors] = useState<string[]>([]);
   const [lastOpened, setLastOpened] = useState(readLastOpened);
-  const [editor, setEditor] = useState<Editor>(firstScreen);
+  const [route, setEditor] = useState<Editor>(firstScreen);
   const [selectedSlotId, setSelectedSlotId] = useState<string>();
   const [activity, setActivity] = useState<Activity | null>(null);
   const [singleDrafts, setSingleDrafts] = useState<SingleDrafts>({});
@@ -297,11 +335,17 @@ export default function App() {
   }, [feedback]);
   const [historyLabels, setHistoryLabels] = useState(emptyHistoryLabels);
 
+  const templateDraft = getEditorDraft(templateDrafts, route);
+  const footageShots = templateDraft.footageShots;
+  const editor = useMemo<Editor>(() => {
+    if (route.kind !== "template" || !footageShots) return route;
+    const template = footageTemplate(footageShots);
+    return { ...route, template, slots: getVideoSlots(template) };
+  }, [route, footageShots]);
   const template = editor.kind === "template" ? editor.template : null;
   const cueTimes = useMemo(() => (template ? getStoryboardCueTimes(template) : {}), [template]);
   const textFields = useMemo(() => (template ? getTemplateTextFields(template) : []), [template]);
   const editableCaptionIds = useMemo(() => textFields.map(({ id }) => id), [textFields]);
-  const templateDraft = getEditorDraft(templateDrafts, editor);
   const shots = useMemo(
     () =>
       editor.kind === "template"
@@ -379,7 +423,7 @@ export default function App() {
       if (draft) singles[id] = draft;
     }
     storeSingleDrafts(singles);
-    for (const template of mobileTemplates) {
+    for (const template of [...mobileTemplates, footageFamily]) {
       const siblings: Record<string, TemplateDraft> = {};
       drafts[template.id] = siblings;
       let ids: string[];
@@ -394,7 +438,7 @@ export default function App() {
         try {
           const saved = loadTemplateDraft(template, draftId);
           if (saved) {
-            const source = createTemplateSource(template, saved.clips, saved.textOverrides, saved.music);
+            const source = createDraftSource(template, saved);
             siblings[draftId] = { ...saved, source, outputUri: null };
           }
         } catch {
@@ -434,7 +478,7 @@ export default function App() {
   }, []);
 
   function isCurrentScreen() {
-    if (!mounted.current || currentEditor.current !== editor) return false;
+    if (!mounted.current || currentEditor.current !== route) return false;
     // Ignore queued handlers from before a synchronous commit or a change to the Projects list.
     if (editor.kind === "home")
       return currentTemplateDrafts.current === templateDrafts && currentSingleDrafts.current === singleDrafts;
@@ -470,7 +514,7 @@ export default function App() {
   }
 
   function navigate(next: Editor) {
-    if (!mounted.current || activeOperation.current || currentEditor.current !== editor) return;
+    if (!mounted.current || activeOperation.current || currentEditor.current !== route) return;
     resetDraftSession(next);
     currentEditor.current = next;
     setSelectedSlotId(undefined);
@@ -520,6 +564,43 @@ export default function App() {
       initialDraft: { ...emptyTemplateDraft, name },
       home: editor,
     });
+  }
+
+  async function startWithFootage() {
+    const operation = { kind: "footage" } as const;
+    if (editor.kind !== "home" || !begin(operation)) return;
+    try {
+      const draftId = createSingleClipDraftId();
+      const source = await chooseFootageSource();
+      if (!source || !isCurrentOperation(operation)) return;
+      const result = await startFootageDraft(
+        draftId,
+        source,
+        () => isCurrentOperation(operation),
+        templateDrafts?.[footageFamily.id],
+        (progress) => {
+          if (isCurrentOperation(operation))
+            setActivity({ ...operation, importing: { ...progress, cancel: () => finish(operation) } });
+        },
+      );
+      if (!result || !isCurrentOperation(operation)) return;
+      if (result.kind === "single") {
+        storeSingleDraft(draftId, { clip: result.clip, outputUri: null });
+        finish(operation);
+        navigate({ kind: "single", draftId, home: editor });
+        return;
+      }
+      const draft = result.draft;
+      const template = footageTemplate(draft.footageShots);
+      storeTemplateDraft({ template, draftId }, draft);
+      finish(operation);
+      navigate({ kind: "template", template, slots: getVideoSlots(template), draftId, home: editor });
+    } catch (cause) {
+      if (isCurrentOperation(operation))
+        Alert.alert("Couldn’t import footage", errorMessage("Try selecting the clips again.", cause));
+    } finally {
+      finish(operation);
+    }
   }
 
   async function editSampleReel(template: MobileTemplate, slots: TemplateVideoSlot[]) {
@@ -637,7 +718,9 @@ export default function App() {
       throw new Error(draft.loadError ?? "The draft editor is closed.");
     const edits = { ...draft, name: draft.name ?? editor.template.name };
     const saved = session.history.commit(edits, label);
-    publishDraftEdit(editor, { ...edits, ...saved }, draft.outputUri, session.history);
+    const updated = { ...edits, ...saved };
+    publishDraftEdit(editor, updated, draft.outputUri, session.history);
+    return updated;
   }
 
   function applyDraftHistory(direction: HistoryDirection) {
@@ -664,7 +747,7 @@ export default function App() {
         const restored = session.history[direction]({ source: readySource, outputUri });
         if (!restored) return;
         publishDraftEdit(editor, restored, outputUri, session.history);
-        pendingEditCueUs.current = cueUs;
+        pendingEditCueUs.current = cueUs === undefined ? undefined : mapFootagePlayhead(templateDraft, restored, cueUs);
       }
       AccessibilityInfo.announceForAccessibilityWithOptions(
         direction === "undo" ? "Undo complete." : "Redo complete.",
@@ -759,11 +842,13 @@ export default function App() {
     }
 
     const updated = update(clip);
+    let returnUs = operation.cueUs;
     if (updated !== clip) {
       const clips = { ...draft.clips, [slot.id]: updated };
-      commitDraftEdit(editor, { ...draft, clips }, slotEditLabels[operation.kind]);
+      const saved = commitDraftEdit(editor, { ...draft, clips }, slotEditLabels[operation.kind]);
+      returnUs = mapFootagePlayhead(draft, saved, returnUs);
     }
-    finishPlayheadEdit(operation);
+    finishPlayheadEdit(operation, returnUs);
   }
 
   function openArranger() {
@@ -774,7 +859,9 @@ export default function App() {
   function openTextEdit(fieldId?: string, previewCueUs?: number) {
     if (editor.kind !== "template" || !textFields.length) return;
     const cueUs = reelPreviewRef.current?.positionUs() ?? 0;
-    const targetId = fieldId ?? reelPreviewRef.current?.visibleCaptionId();
+    const targetId =
+      fieldId ??
+      (footageShots && selectedShot ? `caption-${selectedShot.slot.id}/0` : reelPreviewRef.current?.visibleCaptionId());
     const field = targetId
       ? textFields.find((item) => item.id === targetId)
       : textFields.reduce((best, next) => (Math.abs(next.cueUs - cueUs) < Math.abs(best.cueUs - cueUs) ? next : best));
@@ -785,7 +872,7 @@ export default function App() {
         editor,
         textOverrides: templateDraft.textOverrides,
         fieldId: field.id,
-        showLayerPicker: !fieldId,
+        showLayerPicker: !fieldId && !footageShots,
         cueUs,
         previewCueUs: previewCueUs ?? (targetId ? cueUs : field.cueUs),
       })
@@ -897,15 +984,6 @@ export default function App() {
     if (draft) drafts[draftId] = draft;
     else delete drafts[draftId];
     storeSingleDrafts(drafts);
-  }
-
-  function newSingleDraft() {
-    if (editor.kind !== "home" || activeOperation.current || !isCurrentScreen()) return;
-    try {
-      navigate({ kind: "single", draftId: createSingleClipDraftId(), home: editor });
-    } catch {
-      Alert.alert("Couldn’t start the draft", "Try again from Studio.");
-    }
   }
 
   function openSingleDraft(draftId: string) {
@@ -1282,11 +1360,12 @@ export default function App() {
             }}
             busy={busy}
             preparingSample={activity?.kind === "sample"}
+            importing={activity?.kind === "footage" ? activity.importing : undefined}
             sampleError={feedback?.kind === "error" ? feedback.message : undefined}
             onEditSample={editSampleReel}
             onWatchExample={(template, source) => begin({ kind: "example", template, source })}
             onNewDraft={createDraft}
-            onStartWithFootage={newSingleDraft}
+            onStartWithFootage={startWithFootage}
           />
         )}
         {activity?.kind === "example" && (
@@ -1640,7 +1719,24 @@ export default function App() {
           onCancel={() => cancelPlayheadEdit(activity)}
         />
       )}
-      {trimming && (
+      {trimming && activity.slot.freeTrim && (
+        <FootageTrim
+          slotId={activity.slot.id}
+          clip={activity.clip}
+          draft={templateDraft}
+          timelineStartUs={shotRanges.find(({ slotId }) => slotId === activity.slot.id)?.startUs ?? 0}
+          initialPositionUs={activity.previewCueUs}
+          onApply={({ startFrame, endFrame }) =>
+            applySlotEdit(activity, (clip) => ({
+              ...clip,
+              trimInUs: frameToUs(startFrame, 30),
+              trimOutUs: frameToUs(endFrame, 30),
+            }))
+          }
+          onCancel={() => cancelPlayheadEdit(activity)}
+        />
+      )}
+      {trimming && !activity.slot.freeTrim && (
         <TemplateTrim
           template={activity.editor.template}
           slot={activity.slot}
@@ -1890,11 +1986,20 @@ export default function App() {
           shots={shots}
           onApply={(order) => {
             if (!isCurrentOperation(activity)) return;
-            const clips = reorderTemplateClips(templateDraft.clips, readySlots, order);
-            if (clips !== templateDraft.clips) {
-              commitDraftEdit(editor, { ...templateDraft, clips }, "clip order");
+            let returnUs = activity.cueUs;
+            if (templateDraft.footageShots) {
+              const footageShots = arrangeFootage(
+                templateDraft.footageShots,
+                readySlots.map(({ id }) => id),
+                order,
+              );
+              const saved = commitDraftEdit(editor, { ...templateDraft, footageShots }, "clip order");
+              returnUs = mapFootagePlayhead(templateDraft, saved, returnUs);
+            } else {
+              const clips = reorderTemplateClips(templateDraft.clips, readySlots, order);
+              if (clips !== templateDraft.clips) commitDraftEdit(editor, { ...templateDraft, clips }, "clip order");
             }
-            finishPlayheadEdit(activity);
+            finishPlayheadEdit(activity, returnUs);
           }}
           onCancel={() => cancelPlayheadEdit(activity)}
         />
