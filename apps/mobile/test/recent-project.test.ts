@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { File } from "expo-file-system";
 import { storage } from "./draft-filesystem-fixture";
 import { getRecentProject, readLastOpened, rememberLastOpened } from "../src/recent-project";
+import { footageFamily } from "../src/footage-reel";
 import { getVideoSlots, mobileTemplates } from "../src/template-editor";
 
 vi.mock("expo-file-system", () => import("./draft-filesystem-fixture"));
@@ -66,6 +67,24 @@ describe("resume a reel from home", () => {
     rememberLastOpened("deleted or damaged");
     storage.modificationTimes.set(`${singleDirectory}/draft-5.json`, 400);
     expect(home()?.label).toBe("Garden");
+  });
+
+  it("continues a saved footage timeline after every video has been cleared", () => {
+    const cleared = {
+      ...partial,
+      missingSlots: [],
+      footageShots: [
+        { id: "shot-1", frames: 180 },
+        { id: "shot-2", frames: 105 },
+      ],
+    };
+    const key = `template/${footageFamily.id}/${id}`;
+    expect(getRecentProject(key, { [footageFamily.id]: { [id]: cleared } }, [single])).toMatchObject({
+      id: key,
+      label: "Balcony",
+      summary: { status: "Needs footage", detail: "0 of 2 shots" },
+      target: { kind: "template", draftId: id },
+    });
   });
 
   it("keeps the last project when a fresh template or footage import has no saved edits", () => {

@@ -49,6 +49,7 @@ export function canResumeTemplate(draft: SavedTemplate) {
   return (
     !draft.loadError &&
     !!(
+      draft.footageShots?.length ||
       Object.keys(draft.clips).length ||
       draft.missingSlots.length ||
       draft.music ||

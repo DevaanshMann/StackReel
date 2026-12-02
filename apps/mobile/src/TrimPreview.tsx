@@ -90,6 +90,7 @@ export function TrimPreview({
   playbackRevision,
   previewRef,
   monitorSource,
+  monitorOffsetUs = 0,
   sourceStartFrame,
   drag,
   endStillUs,
@@ -102,6 +103,7 @@ export function TrimPreview({
   playbackRevision: number;
   previewRef?: Ref<ClipPreviewRef>;
   monitorSource: string | null;
+  monitorOffsetUs?: number;
   sourceStartFrame: number;
   drag: { boundary: keyof ClipFrameRange; frame: number; label?: string } | null;
   endStillUs?: number | undefined;
@@ -111,7 +113,9 @@ export function TrimPreview({
   const { height } = useWindowDimensions();
   const maxWidth = Math.min(180, (height * 0.41 * canvas.width) / canvas.height);
   const monitoring = monitorSource !== null && drag !== null;
-  const monitorTimeUs = drag ? trimBoundaryPreviewUs(sourceStartFrame, drag.boundary, drag.frame, canvas.fps) : null;
+  const monitorTimeUs = drag
+    ? monitorOffsetUs + trimBoundaryPreviewUs(sourceStartFrame, drag.boundary, drag.frame, canvas.fps)
+    : null;
   const isOut = drag?.boundary === "endFrame";
   return (
     <View>

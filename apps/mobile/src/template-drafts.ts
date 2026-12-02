@@ -1,4 +1,4 @@
-import { usToFrame } from "@stackreel/core";
+import { frameToUs, usToFrame } from "@stackreel/core";
 import { Id } from "@stackreel/template-schema";
 import { randomUUID } from "expo-crypto";
 import { Directory, File, Paths } from "expo-file-system";
@@ -15,6 +15,7 @@ import {
 import {
   createTemplateMusic,
   createTemplateSource,
+  createTemplatePreviewSource,
   getTemplateCrop,
   getTemplateMusicStartRange,
   getTemplateTextFields,
@@ -34,6 +35,7 @@ import type {
 } from "./template-editor";
 
 import { footageFamilyId, footageTemplate, readFootageShots, updateFootageLengths } from "./footage-reel";
+import type { ClipFrameRange } from "./clip-source";
 import type { FootageShot } from "./footage-reel";
 
 export type TemplateDraftEdits = {
@@ -314,6 +316,30 @@ function fitFootageTimeline<T extends TemplateDraftEdits>(draft: T): T {
     if (music.startFrame > maxFrame) music = setTemplateMusicStart(fromStart, maxFrame, durationUs);
   }
   return { ...draft, footageShots, music };
+}
+
+/** The open inspector auditions the provisional timeline, including its music mix and other shots. */
+export function createFootageTrimPreview(draft: TemplateDraftEdits, slotId: string, selection: ClipFrameRange) {
+  const clip = draft.clips[slotId];
+  if (!draft.footageShots || !clip) throw new Error("The shot is unavailable.");
+  const updated = {
+    ...clip,
+    trimInUs: frameToUs(selection.startFrame, 30),
+    trimOutUs: frameToUs(selection.endFrame, 30),
+  };
+  const next = fitFootageTimeline({
+    ...draft,
+    footageShots: draft.footageShots,
+    clips: { ...draft.clips, [slotId]: updated },
+  });
+  const source = createTemplatePreviewSource(
+    footageTemplate(next.footageShots),
+    next.clips,
+    next.textOverrides,
+    next.music,
+  );
+  if (!source) throw new Error("The footage preview is unavailable.");
+  return source;
 }
 
 export function createDraftSource(template: MobileTemplate, draft: TemplateDraftEdits) {

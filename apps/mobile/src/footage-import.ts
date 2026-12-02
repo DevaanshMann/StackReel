@@ -11,20 +11,36 @@ import { importSingleClipDraft } from "./single-clip-draft";
 import type { VideoPickerSource } from "./video-picker";
 import { pickOrderedVideos } from "./video-picker";
 
+export type FootageProgress = { number: number; total: number; filename: string };
+
 export async function startFootageDraft(
   draftId: string,
   source: VideoPickerSource,
   isCurrent: () => boolean,
   siblings: Readonly<Record<string, { name?: string | null }>> = {},
+  onProgress?: (progress: FootageProgress) => void,
 ) {
   const videos = await pickOrderedVideos(0, source);
   if (!videos?.length) return null;
+  const selection = videos;
+  async function importItem<T>(index: number, run: () => Promise<T>): Promise<T> {
+    const { name } = selection[index]!;
+    onProgress?.({ number: index + 1, total: selection.length, filename: name });
+    try {
+      return await run();
+    } catch (cause) {
+      const detail = cause instanceof Error ? cause.message : "The video could not be read.";
+      throw new Error(`Clip ${index + 1} of ${selection.length}, “${name}”: ${detail}`, { cause });
+    }
+  }
   try {
     if (!isCurrent()) return null;
     if (videos.length === 1) {
       const asset = videos[0]!;
-      const media = await probeVideo(asset.uri);
-      const clip = await importSingleClipDraft(asset, media, isCurrent, draftId);
+      const clip = await importItem(0, async () => {
+        const media = await probeVideo(asset.uri);
+        return importSingleClipDraft(asset, media, isCurrent, draftId);
+      });
       return clip ? { kind: "single" as const, clip } : null;
     }
     return await withNewTemplateDraft(footageFamily, draftId, async (directory) => {
@@ -33,13 +49,16 @@ export async function startFootageDraft(
       const lastUse = new Map(videos.map(({ uri }, index) => [uri, index]));
       for (const [index, asset] of videos.entries()) {
         const id = `shot-${index + 1}`;
-        const metadata = await probeVideo(asset.uri);
-        if (!isCurrent()) return null;
-        const target = allocateDraftMedia(directory, asset.draftFileName);
-        const slot = { id, label: `Clip ${index + 1}`, minDurationUs: 1, trimDurationUs: 1, freeTrim: true };
-        const clip = createTemplateClip(slot, target.uri, asset.name, metadata);
-        await copyPickedVideo(asset.uri, target, lastUse.get(asset.uri) !== index);
-        if (!isCurrent()) return null;
+        const clip = await importItem(index, async () => {
+          const metadata = await probeVideo(asset.uri);
+          if (!isCurrent()) return null;
+          const target = allocateDraftMedia(directory, asset.draftFileName);
+          const slot = { id, label: `Clip ${index + 1}`, minDurationUs: 1, trimDurationUs: 1, freeTrim: true };
+          const staged = createTemplateClip(slot, target.uri, asset.name, metadata);
+          await copyPickedVideo(asset.uri, target, lastUse.get(asset.uri) !== index);
+          return staged;
+        });
+        if (!clip || !isCurrent()) return null;
         clips[id] = clip;
         footageShots.push({ id, frames: clipFrames(clip) });
       }

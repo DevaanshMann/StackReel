@@ -7,7 +7,17 @@ import { Asset, requestPermissionsAsync } from "expo-media-library";
 import { isAvailableAsync, shareAsync } from "expo-sharing";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComponentRef } from "react";
-import { AccessibilityInfo, ActionSheetIOS, Alert, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import {
+  AccessibilityInfo,
+  ActionSheetIOS,
+  Alert,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { ArrangeClipsSheet } from "./ArrangeClipsSheet";
 import { ClipPreview, PreviewFrame, errorMessage, tryPreviewSource } from "./ClipPreview";
 import type { ClipPreviewRef } from "./ClipPreview";
@@ -37,8 +47,9 @@ import type { ClipFrameRange, SingleClipFit, SingleClipResolution } from "./clip
 import { clearDraftExport, restoreDraftExport, retainDraftExport } from "./draft-export";
 import { discardPickerCopy } from "./draft-files";
 import { FootageTrim } from "./FootageTrim";
+import type { FootageProgress } from "./footage-import";
 import { startFootageDraft } from "./footage-import";
-import { arrangeFootage, footageFamily, footageTemplate } from "./footage-reel";
+import { arrangeFootage, footageFamily, footageTemplate, mapFootagePlayhead } from "./footage-reel";
 import { getNamedDrafts, nextDraftName } from "./draft-names";
 import {
   canResumeTemplate,
@@ -173,7 +184,8 @@ type ExportJob = { kind: "export"; id: string; cancelling: boolean };
 type ExportSheetSession = { kind: "export-sheet" };
 type Operation =
   | ImportOperation
-  | { kind: "sample" | "footage" }
+  | { kind: "sample" }
+  | { kind: "footage"; importing?: FootageProgress & { cancel: () => void } }
   | { kind: "example"; template: MobileTemplate; source: number }
   | { kind: "fullscreen" }
   | ExportSheetSession
@@ -566,6 +578,10 @@ export default function App() {
         source,
         () => isCurrentOperation(operation),
         templateDrafts?.[footageFamily.id],
+        (progress) => {
+          if (isCurrentOperation(operation))
+            setActivity({ ...operation, importing: { ...progress, cancel: () => finish(operation) } });
+        },
       );
       if (!result || !isCurrentOperation(operation)) return;
       if (result.kind === "single") {
@@ -702,7 +718,9 @@ export default function App() {
       throw new Error(draft.loadError ?? "The draft editor is closed.");
     const edits = { ...draft, name: draft.name ?? editor.template.name };
     const saved = session.history.commit(edits, label);
-    publishDraftEdit(editor, { ...edits, ...saved }, draft.outputUri, session.history);
+    const updated = { ...edits, ...saved };
+    publishDraftEdit(editor, updated, draft.outputUri, session.history);
+    return updated;
   }
 
   function applyDraftHistory(direction: HistoryDirection) {
@@ -729,7 +747,7 @@ export default function App() {
         const restored = session.history[direction]({ source: readySource, outputUri });
         if (!restored) return;
         publishDraftEdit(editor, restored, outputUri, session.history);
-        pendingEditCueUs.current = cueUs;
+        pendingEditCueUs.current = cueUs === undefined ? undefined : mapFootagePlayhead(templateDraft, restored, cueUs);
       }
       AccessibilityInfo.announceForAccessibilityWithOptions(
         direction === "undo" ? "Undo complete." : "Redo complete.",
@@ -824,11 +842,13 @@ export default function App() {
     }
 
     const updated = update(clip);
+    let returnUs = operation.cueUs;
     if (updated !== clip) {
       const clips = { ...draft.clips, [slot.id]: updated };
-      commitDraftEdit(editor, { ...draft, clips }, slotEditLabels[operation.kind]);
+      const saved = commitDraftEdit(editor, { ...draft, clips }, slotEditLabels[operation.kind]);
+      returnUs = mapFootagePlayhead(draft, saved, returnUs);
     }
-    finishPlayheadEdit(operation);
+    finishPlayheadEdit(operation, returnUs);
   }
 
   function openArranger() {
@@ -1340,6 +1360,7 @@ export default function App() {
             }}
             busy={busy}
             preparingSample={activity?.kind === "sample"}
+            importing={activity?.kind === "footage" ? activity.importing : undefined}
             sampleError={feedback?.kind === "error" ? feedback.message : undefined}
             onEditSample={editSampleReel}
             onWatchExample={(template, source) => begin({ kind: "example", template, source })}
@@ -1702,7 +1723,8 @@ export default function App() {
         <FootageTrim
           slotId={activity.slot.id}
           clip={activity.clip}
-          caption={templateDraft.textOverrides[`caption-${activity.slot.id}/0`]}
+          draft={templateDraft}
+          timelineStartUs={shotRanges.find(({ slotId }) => slotId === activity.slot.id)?.startUs ?? 0}
           initialPositionUs={activity.previewCueUs}
           onApply={({ startFrame, endFrame }) =>
             applySlotEdit(activity, (clip) => ({
@@ -1964,18 +1986,20 @@ export default function App() {
           shots={shots}
           onApply={(order) => {
             if (!isCurrentOperation(activity)) return;
+            let returnUs = activity.cueUs;
             if (templateDraft.footageShots) {
               const footageShots = arrangeFootage(
                 templateDraft.footageShots,
                 readySlots.map(({ id }) => id),
                 order,
               );
-              commitDraftEdit(editor, { ...templateDraft, footageShots }, "clip order");
+              const saved = commitDraftEdit(editor, { ...templateDraft, footageShots }, "clip order");
+              returnUs = mapFootagePlayhead(templateDraft, saved, returnUs);
             } else {
               const clips = reorderTemplateClips(templateDraft.clips, readySlots, order);
               if (clips !== templateDraft.clips) commitDraftEdit(editor, { ...templateDraft, clips }, "clip order");
             }
-            finishPlayheadEdit(activity);
+            finishPlayheadEdit(activity, returnUs);
           }}
           onCancel={() => cancelPlayheadEdit(activity)}
         />

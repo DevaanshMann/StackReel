@@ -1,22 +1,24 @@
-import { frameToUs } from "@stackreel/core";
 import { useMemo } from "react";
 import type { ClipFrameRange } from "./clip-source";
-import { footageSelection, footageTemplate } from "./footage-reel";
+import { footageSelection } from "./footage-reel";
 import { SingleClipTrim } from "./SingleClipTrim";
-import { createTemplateSource } from "./template-editor";
+import { createFootageTrimPreview } from "./template-drafts";
+import type { TemplateDraftEdits } from "./template-drafts";
 import type { TemplateClip } from "./template-editor";
 
 export function FootageTrim({
   slotId,
   clip,
-  caption,
+  draft,
+  timelineStartUs,
   initialPositionUs,
   onApply,
   onCancel,
 }: {
   slotId: string;
   clip: TemplateClip;
-  caption: string | undefined;
+  draft: TemplateDraftEdits;
+  timelineStartUs: number;
   initialPositionUs: number;
   onApply: (selection: ClipFrameRange) => void;
   onCancel: () => void;
@@ -39,27 +41,13 @@ export function FootageTrim({
     [clip],
   );
   const createPreview = useMemo(
-    () => (selection: ClipFrameRange) => {
-      // Retain the shot's composited crop and caption while the handles inspect its source.
-      const template = footageTemplate([{ id: slotId, frames: selection.endFrame - selection.startFrame }]);
-      const selected = {
-        ...clip,
-        trimInUs: frameToUs(selection.startFrame, 30),
-        trimOutUs: frameToUs(selection.endFrame, 30),
-      };
-      const source = createTemplateSource(
-        template,
-        { [slotId]: selected },
-        caption ? { [`caption-${slotId}/0`]: caption } : {},
-      );
-      if (!source) throw new Error("The shot is unavailable.");
-      return source;
-    },
-    [clip, slotId, caption],
+    () => (range: ClipFrameRange) => createFootageTrimPreview(draft, slotId, range),
+    [draft, slotId],
   );
   return (
     <SingleClipTrim
       clip={input}
+      timelineStartUs={timelineStartUs}
       initialPositionUs={initialPositionUs}
       createPreview={createPreview}
       onApply={onApply}

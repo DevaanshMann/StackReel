@@ -113,3 +113,33 @@ export function arrangeFootage(shots: readonly FootageShot[], ready: readonly st
   let index = 0;
   return shots.map((shot) => (selected.has(shot.id) ? byId.get(order[index++]!)! : shot));
 }
+
+type FootageDraft = { footageShots?: readonly FootageShot[]; clips: Readonly<Record<string, TemplateClip>> };
+
+/** Follow a source frame through split-length changes or moves; clamp a removed frame to the surviving cut. */
+export function mapFootagePlayhead(before: FootageDraft, after: FootageDraft, cueUs: number) {
+  if (!before.footageShots || !after.footageShots) return cueUs;
+  const frame = usToFrame(Math.max(0, cueUs), fps);
+  let start = 0;
+  for (const [index, shot] of before.footageShots.entries()) {
+    if (frame < start + shot.frames || index === before.footageShots.length - 1) {
+      let newStart = 0;
+      for (const next of after.footageShots) {
+        if (next.id === shot.id) {
+          const oldClip = before.clips[shot.id],
+            newClip = after.clips[shot.id];
+          const shift =
+            oldClip && newClip && oldClip.uri === newClip.uri
+              ? footageSelection(oldClip).startFrame - footageSelection(newClip).startFrame
+              : 0;
+          const local = Math.min(shot.frames - 1, frame - start) + shift;
+          return frameToUs(newStart + Math.max(0, Math.min(next.frames - 1, local)), fps);
+        }
+        newStart += next.frames;
+      }
+      break;
+    }
+    start += shot.frames;
+  }
+  return cueUs;
+}

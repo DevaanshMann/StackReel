@@ -208,6 +208,8 @@ start a new reel from **Templates** or delete the unreadable draft from **Projec
 
 Choose **New reel**, then **Photos** or **Files**. Selecting one video opens the single-clip editor. Selecting several creates a 720p vertical reel with each video’s full playable range in picker order. In **Arrange**, move a shot with its trimmed footage, caption, and audio level. Changing either trim handle moves the later cuts. The reel is saved in **Projects** as soon as the import finishes.
 
+![Multi-clip import, trim, arrange and export on iPhone](../../docs/ios-footage-reels.jpg)
+
 ## Run on iOS
 
 Use macOS with Xcode, an iOS Simulator or a connected device, CocoaPods, and the repository’s Node and pnpm versions.

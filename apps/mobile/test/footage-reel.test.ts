@@ -4,13 +4,21 @@ import { probeVideo } from "@stackreel/engine";
 import { validate } from "@stackreel/template-schema";
 import { beforeEach, expect, it, vi } from "vitest";
 import { startFootageDraft } from "../src/footage-import";
-import { arrangeFootage, footageFamily, footageTemplate, updateFootageLengths } from "../src/footage-reel";
+import {
+  arrangeFootage,
+  footageFamily,
+  footageTemplate,
+  mapFootagePlayhead,
+  updateFootageLengths,
+} from "../src/footage-reel";
 import {
   createDraftSource,
+  createFootageTrimPreview,
   createTemplateDraftSession,
   listTemplateDraftIds,
   loadTemplateDraft,
 } from "../src/template-drafts";
+import { readLastOpened, rememberLastOpened } from "../src/recent-project";
 import { createTemplatePreviewSource } from "../src/template-editor";
 import { pickOrderedVideos } from "../src/video-picker";
 import { loadSingleClipDraft } from "../src/single-clip-draft";
@@ -110,10 +118,90 @@ it("leaves no partial project after a failed import or a cancelled picker", asyn
   vi.mocked(probeVideo)
     .mockImplementationOnce(async () => ({ width: 720, height: 1280, startUs: 0, durationUs: 1_000_000 }))
     .mockRejectedValueOnce(new Error("Unreadable footage"));
-  await expect(startFootageDraft(draftId, "Photos", () => true)).rejects.toThrow("Unreadable footage");
+  await expect(startFootageDraft(draftId, "Photos", () => true)).rejects.toThrow(
+    "Clip 2 of 2, “flowers.mp4”: Unreadable footage",
+  );
   expect(listTemplateDraftIds(footageFamily)).toEqual([]);
   expect([...storage.files.keys()].some((path) => path.includes(draftId))).toBe(false);
   vi.mocked(pickOrderedVideos).mockResolvedValue(null);
   expect(await startFootageDraft(draftId, "Photos", () => true)).toBeNull();
   expect(listTemplateDraftIds(footageFamily)).toEqual([]);
+});
+
+it("keeps the same source frame when a four-second head trim is applied, undone, redone or reordered", async () => {
+  const result = await startFootageDraft(draftId, "Photos", () => true, { earlier: { name: "Garden" } });
+  if (result?.kind !== "template") throw new Error("Expected a multi-clip draft.");
+  const original = result.draft;
+  expect(original.name).toBe("garden 2");
+  const history = createTemplateDraftSession(footageFamily, draftId);
+  const clips = { ...original.clips, "shot-1": { ...original.clips["shot-1"]!, trimInUs: 4_000_000 } };
+  const trimmed = { ...original, clips, ...history.commit({ ...original, clips }, "trim") };
+  expect(mapFootagePlayhead(original, trimmed, 5_000_000)).toBe(1_000_000);
+  expect(mapFootagePlayhead(original, trimmed, 3_000_000)).toBe(0);
+  expect(mapFootagePlayhead(original, trimmed, 6_500_000)).toBe(2_500_000);
+  const undone = history.undo(trimmed)!;
+  expect(mapFootagePlayhead(trimmed, undone, 1_000_000)).toBe(5_000_000);
+  const redone = history.redo(undone)!;
+  expect(mapFootagePlayhead(undone, redone, 5_000_000)).toBe(1_000_000);
+  const arranged = { ...original, footageShots: [...original.footageShots].reverse() };
+  expect(mapFootagePlayhead(original, arranged, 5_000_000)).toBe(8_500_000);
+  expect(mapFootagePlayhead(original, arranged, 6_000_000)).toBe(0);
+  history.close();
+});
+
+it("auditions the same soundtrack passage, captions and mixed clip levels as the applied cut", async () => {
+  const result = await startFootageDraft(draftId, "Photos", () => true);
+  if (result?.kind !== "template") throw new Error("Expected a multi-clip draft.");
+  const draft = {
+    ...result.draft,
+    music: {
+      uri: "file:///music.m4a",
+      name: "Garden track",
+      sourceStartUs: 0,
+      sourceEndUs: 20_000_000,
+      startFrame: 45,
+      volumePercent: 50,
+    },
+    textOverrides: { "caption-shot-2/0": "In bloom" },
+  };
+  const range = { startFrame: 15, endFrame: 90 };
+  const preview = createFootageTrimPreview(draft, "shot-2", range);
+  const clips = { ...draft.clips, "shot-2": { ...draft.clips["shot-2"]!, trimInUs: 500_000, trimOutUs: 3_000_000 } };
+  const applied = { ...draft, clips, footageShots: updateFootageLengths(draft.footageShots, clips) };
+  expect(preview).toBe(createDraftSource(footageFamily, applied));
+  const { plan, assets } = JSON.parse(preview) as { plan: RenderPlan; assets: Record<string, string> };
+  expect(assets["slot:music"]).toBe(draft.music.uri);
+  expect(plan.audio.find((entry) => entry.kind === "music")).toMatchObject({
+    startUs: 0,
+    endUs: 8_500_000,
+    source: { sourceStartUs: 1_500_000 },
+  });
+  expect(plan.layers.find((layer) => layer.kind === "text" && layer.text === "In bloom")).toMatchObject({
+    startUs: 6_000_000,
+    endUs: 8_500_000,
+  });
+});
+
+it("cancels during a later import, rolls back previously staged footage and preserves the previous recent reel", async () => {
+  const previousId = "22222222-2222-4222-8222-222222222222";
+  const previous = await startFootageDraft(previousId, "Photos", () => true);
+  if (previous?.kind !== "template") throw new Error("Expected a previous reel.");
+  const key = `template/${footageFamily.id}/${previousId}`;
+  rememberLastOpened(key);
+  storage.files.set(first, "first clip");
+  storage.files.set(second, "second clip");
+  let current = true;
+  const progress = vi.fn(({ number }: { number: number }) => {
+    if (number === 2) current = false;
+  });
+  const cancelled = await startFootageDraft(draftId, "Photos", () => current, {}, progress);
+  expect(cancelled).toBeNull();
+  expect(progress.mock.calls.map(([event]) => event)).toEqual([
+    { number: 1, total: 2, filename: "garden.mp4" },
+    { number: 2, total: 2, filename: "flowers.mp4" },
+  ]);
+  expect(listTemplateDraftIds(footageFamily)).toEqual([previousId]);
+  expect(readLastOpened()).toBe(key);
+  expect([...storage.files.keys()].some((path) => path.includes(draftId))).toBe(false);
+  expect(createDraftSource(footageFamily, loadTemplateDraft(footageFamily, previousId)!)).toBe(previous.draft.source);
 });
