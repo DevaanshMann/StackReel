@@ -98,6 +98,19 @@ describe("pickOrderedVideos", () => {
     expect(files).not.toHaveBeenCalled();
   });
 
+  it("imports multiple Files selections in the returned order", async () => {
+    const assets = ["Second.mov", "First.mov"].map((name) => ({
+      uri: `file:///Caches/DocumentPicker/${name}`,
+      name,
+      lastModified: 0,
+    }));
+    files.mockResolvedValueOnce({ canceled: false, assets });
+    const selected = await pickOrderedVideos(0, "Files");
+    expect(files).toHaveBeenCalledWith({ type: "video/*", multiple: true, copyToCacheDirectory: true });
+    expect(selected?.map((file) => file.name)).toEqual(["Second.mov", "First.mov"]);
+    expect(photos).not.toHaveBeenCalled();
+  });
+
   it("returns no selection when canceled", async () => {
     photos.mockResolvedValueOnce({ canceled: true, assets: null });
     await expect(pickOrderedVideos(2)).resolves.toBeNull();

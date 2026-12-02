@@ -20,7 +20,14 @@ const photoVideoOptions = {
   preferredAssetRepresentationMode: UIImagePickerPreferredAssetRepresentationMode.Current,
 } satisfies ImagePickerOptions;
 
-export async function pickOrderedVideos(selectionLimit: number): Promise<PickedVideo[] | null> {
+export async function pickOrderedVideos(
+  selectionLimit: number,
+  source: VideoPickerSource = "Photos",
+): Promise<PickedVideo[] | null> {
+  if (source === "Files") {
+    const result = await getDocumentAsync({ type: "video/*", multiple: true, copyToCacheDirectory: true });
+    return result.canceled ? null : result.assets.map(({ uri, name }) => ({ uri, name, draftFileName: name }));
+  }
   const result = await launchImageLibraryAsync({
     ...photoVideoOptions,
     allowsMultipleSelection: true,

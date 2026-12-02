@@ -1,4 +1,7 @@
 import { frameToUs } from "@stackreel/core";
+import { footageTemplate } from "./footage-reel";
+import type { FootageShot } from "./footage-reel";
+import { getVideoSlots } from "./template-editor";
 import { canvas } from "./clip-source";
 import type { ReelFilmstripSample } from "./reel-filmstrip";
 import type { SingleClip, SingleClipRecovery } from "./single-clip-draft";
@@ -6,6 +9,7 @@ import type { TemplateClip, TemplateVideoSlot } from "./template-editor";
 import { getStoryboardShots } from "./template-storyboard";
 
 export type TemplateProjectDraft = {
+  footageShots?: readonly FootageShot[];
   name?: string | null;
   clips: Readonly<Record<string, TemplateClip>>;
   missingSlots: readonly string[];
@@ -32,6 +36,7 @@ export function getTemplateProjectSummary(
 ): ProjectSummary {
   if (draft.loadError) return { cover: null, status: "Unavailable", tone: "warning", detail: draft.loadError };
 
+  if (draft.footageShots) slots = getVideoSlots(footageTemplate(draft.footageShots));
   const ready = getStoryboardShots(slots, draft.clips, draft.missingSlots).filter((shot) => shot.status === "Ready");
   const first = ready[0];
   const cover =

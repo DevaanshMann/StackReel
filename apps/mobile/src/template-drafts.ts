@@ -33,7 +33,11 @@ import type {
   TemplateVideoSlot,
 } from "./template-editor";
 
+import { footageFamilyId, footageTemplate, readFootageShots, updateFootageLengths } from "./footage-reel";
+import type { FootageShot } from "./footage-reel";
+
 export type TemplateDraftEdits = {
+  footageShots?: readonly FootageShot[];
   name?: string | null;
   clips: Readonly<Record<string, TemplateClip>>;
   textOverrides: TemplateTextOverrides;
@@ -203,8 +207,8 @@ export async function duplicateTemplateDraft(template: MobileTemplate, sourceId:
       const file = new File(original, basename);
       if (file.exists) await file.copy(new File(destination, basename));
     }
-    const draft = restoreDraftEdits(template, destination, { ...manifest, saved });
-    const source = createTemplateSource(template, draft.clips, draft.textOverrides, draft.music);
+    const draft = restoreDraftEdits(destination, { ...manifest, saved });
+    const source = createDraftSource(template, draft);
     commitDraftManifest(destination, 0, saved);
     return { draftId, draft, source };
   });
@@ -223,7 +227,7 @@ function currentManifest(template: MobileTemplate, directory: Directory) {
 
 function buildDraftManifest(
   directory: Directory,
-  { name, clips, textOverrides, music, missingSlots = [], missingMusic = false }: TemplateDraftEdits,
+  { name, clips, textOverrides, music, footageShots, missingSlots = [], missingMusic = false }: TemplateDraftEdits,
   previous: Manifest | null,
 ) {
   function storeAsset(asset: TemplateClip | TemplateMusic, original: unknown) {
@@ -264,6 +268,7 @@ function buildDraftManifest(
   return {
     ...previous?.saved,
     version: 1,
+    ...(footageShots && { footageShots }),
     name: name ?? undefined,
     clips: Object.fromEntries(storedClips),
     textOverrides,
@@ -292,12 +297,36 @@ function publishManifest(directory: Directory, revision: number, saved: Record<s
 export function saveTemplateDraft(template: MobileTemplate, edits: TemplateDraftEdits, draftId = template.id) {
   const directory = draftDirectory(template, draftId);
   const { revision, manifest } = currentManifest(template, directory);
-  const keep = publishManifest(directory, revision, buildDraftManifest(directory, edits, manifest));
+  const next = fitFootageTimeline(edits);
+  const keep = publishManifest(directory, revision, buildDraftManifest(directory, next, manifest));
   pruneDraftFiles(directory, keep);
 }
 
+function fitFootageTimeline<T extends TemplateDraftEdits>(draft: T): T {
+  if (!draft.footageShots) return draft;
+  const footageShots = updateFootageLengths(draft.footageShots, draft.clips);
+  let music = draft.music;
+  if (music?.startFrame) {
+    // A lengthened reel can push an existing music start beyond the last whole window.
+    const durationUs = footageTemplate(footageShots).durationUs;
+    const fromStart = { ...music, startFrame: 0 };
+    const { maxFrame } = getTemplateMusicStartRange(fromStart, durationUs);
+    if (music.startFrame > maxFrame) music = setTemplateMusicStart(fromStart, maxFrame, durationUs);
+  }
+  return { ...draft, footageShots, music };
+}
+
+export function createDraftSource(template: MobileTemplate, draft: TemplateDraftEdits) {
+  return createTemplateSource(
+    draft.footageShots ? footageTemplate(draft.footageShots) : template,
+    draft.clips,
+    draft.textOverrides,
+    draft.music,
+  );
+}
+
 function renderDraftUpdate(template: MobileTemplate, draft: TemplateDraftEdits, current: RenderState) {
-  const source = createTemplateSource(template, draft.clips, draft.textOverrides, draft.music);
+  const source = createDraftSource(template, draft);
   return { source, outputUri: source === current.source ? current.outputUri : null };
 }
 
@@ -306,9 +335,10 @@ export function commitTemplateDraftUpdate(
   draft: TemplateDraftEdits & RenderState,
   draftId = template.id,
 ) {
+  draft = fitFootageTimeline(draft);
   const render = renderDraftUpdate(template, draft, draft);
   saveTemplateDraft(template, draft, draftId);
-  return render;
+  return draft.footageShots ? { ...render, footageShots: draft.footageShots, music: draft.music } : render;
 }
 
 // Object key order can change when clips are swapped or restored from a missing slot.
@@ -352,7 +382,7 @@ export function createTemplateDraftSession(template: MobileTemplate, draftId = t
 
   function missingSlot(slotId: string) {
     const { revision, manifest } = current();
-    const slot = getVideoSlots(template).find(({ id }) => id === slotId);
+    const slot = manifest && getVideoSlots(manifest.template).find(({ id }) => id === slotId);
     const original = manifest?.clips[slotId];
     if (!manifest || !slot || !hasDraftMediaFile(original))
       throw new Error("The saved slot is unavailable for relinking.");
@@ -366,7 +396,7 @@ export function createTemplateDraftSession(template: MobileTemplate, draftId = t
     const original = manifest?.saved.music;
     if (!manifest || !hasDraftMediaFile(original))
       throw new Error("The saved soundtrack is unavailable for relinking.");
-    const savedMusic = readMusicSettings(template, original, directory);
+    const savedMusic = readMusicSettings(manifest.template, original, directory);
     if (hasReadableMedia(new File(savedMusic.uri))) throw new Error("The saved soundtrack is already available.");
     if (!musicRecoveryInfo(original, savedMusic)) throw new Error("The saved soundtrack settings are unsupported.");
     return { revision, manifest, original, savedMusic };
@@ -409,10 +439,10 @@ export function createTemplateDraftSession(template: MobileTemplate, draftId = t
     if (!entry) return null;
     const { revision, manifest } = current();
     if (!manifest) throw new Error("The saved draft is unavailable.");
-    const edits = restoreDraftEdits(template, directory, entry.manifest);
+    const edits = restoreDraftEdits(directory, entry.manifest);
     const restored = { ...edits, ...renderDraftUpdate(template, edits, render) };
     const inverse = { label: entry.label, manifest };
-    const degraded = isDegraded(edits) || isDegraded(restoreDraftEdits(template, directory, manifest));
+    const degraded = isDegraded(edits) || isDegraded(restoreDraftEdits(directory, manifest));
     if (direction === "undo")
       publish(revision, entry.manifest.saved, past.slice(0, -1), [...future, inverse], degraded);
     else publish(revision, entry.manifest.saved, [...past, inverse], future.slice(0, -1), degraded);
@@ -428,6 +458,7 @@ export function createTemplateDraftSession(template: MobileTemplate, draftId = t
     },
     commit(draft: TemplateDraftEdits & RenderState, label: string) {
       const { revision, manifest } = current();
+      draft = fitFootageTimeline(draft);
       const render = renderDraftUpdate(template, draft, draft);
       const saved = buildDraftManifest(directory, draft, manifest);
       // A first edit can undo to an ordinary, named empty draft without deleting the project.
@@ -436,11 +467,12 @@ export function createTemplateDraftSession(template: MobileTemplate, draftId = t
         parseDraftManifest(template, {
           version: 1,
           name: draft.name ?? undefined,
+          ...(draft.footageShots && { footageShots: draft.footageShots }),
           clips: {},
           textOverrides: {},
           music: null,
         });
-      const priorEdits = restoreDraftEdits(template, directory, baseline);
+      const priorEdits = restoreDraftEdits(directory, baseline);
       // A legacy encoding of the same edits (e.g. an omitted music field) is a no-op.
       const comparable = buildDraftManifest(directory, priorEdits, baseline);
       if (comparableManifest(comparable) !== comparableManifest(saved)) {
@@ -454,7 +486,7 @@ export function createTemplateDraftSession(template: MobileTemplate, draftId = t
       } else if (!manifest) {
         publish(revision, saved, past, future, false);
       }
-      return render;
+      return draft.footageShots ? { ...render, footageShots: draft.footageShots, music: draft.music } : render;
     },
     prepareRelink(slotId: string) {
       const { slot, savedClip, revision } = missingSlot(slotId);
@@ -473,7 +505,7 @@ export function createTemplateDraftSession(template: MobileTemplate, draftId = t
         sourceEndUs: imported.sourceEndUs,
       };
       const saved = { ...manifest.saved, clips: { ...manifest.clips, [slotId]: binding } };
-      const edits = restoreDraftEdits(template, directory, parseDraftManifest(template, saved));
+      const edits = restoreDraftEdits(directory, parseDraftManifest(template, saved));
       if (!edits.clips[slotId]) throw new Error("Couldn’t restore the saved video edits.");
       const restored = { ...edits, ...renderDraftUpdate(template, edits, render) };
       // Undo can start with the next edit without bringing back the missing file.
@@ -499,7 +531,7 @@ export function createTemplateDraftSession(template: MobileTemplate, draftId = t
         sourceEndUs: imported.sourceEndUs,
       };
       const saved = { ...manifest.saved, music };
-      const edits = restoreDraftEdits(template, directory, parseDraftManifest(template, saved));
+      const edits = restoreDraftEdits(directory, parseDraftManifest(template, saved));
       if (!edits.music) throw new Error("Couldn’t restore the saved soundtrack edits.");
       const restored = { ...edits, ...renderDraftUpdate(template, edits, render) };
       publish(revision, saved, [], [], isDegraded(edits));
@@ -557,6 +589,8 @@ function parseDraftManifest(template: MobileTemplate, saved: unknown) {
   if (!record(saved) || saved.version !== 1 || !record(saved.clips) || !record(saved.textOverrides)) {
     throw new Error("The saved draft has an unsupported format.");
   }
+  const footageShots = template.id === footageFamilyId ? readFootageShots(saved.footageShots) : undefined;
+  if (footageShots) template = footageTemplate(footageShots);
   const videoSlotIds = new Set(template.slots.filter((slot) => slot.kind === "video").map((slot) => slot.id));
   if (Object.keys(saved.clips).some((id) => !videoSlotIds.has(id))) {
     throw new Error("The saved draft references a video slot that is unavailable in this template.");
@@ -572,7 +606,7 @@ function parseDraftManifest(template: MobileTemplate, saved: unknown) {
     // A saved override remains explicit even when a newer template has the same default.
     textOverrides[id] = normalizeTemplateText(field, value);
   }
-  return { saved, clips: saved.clips, textOverrides };
+  return { saved, clips: saved.clips, textOverrides, template, footageShots };
 }
 
 function readAssetSettings(value: unknown, directory: Directory) {
@@ -703,7 +737,7 @@ function readTemplateDraft(template: MobileTemplate, directory: Directory, clean
   }
   keep.add(snapshot.file.name);
   const manifest = readDraftManifest(template, snapshot.file);
-  const draft = restoreDraftEdits(template, directory, manifest);
+  const draft = restoreDraftEdits(directory, manifest);
   if (cleanup) {
     const session = activeSessionFiles.get(directory.uri);
     const degraded = isDegraded(draft);
@@ -717,11 +751,9 @@ function readTemplateDraft(template: MobileTemplate, directory: Directory, clean
   return draft;
 }
 
-function restoreDraftEdits(
-  template: MobileTemplate,
-  directory: Directory,
-  { saved, clips: savedClips, textOverrides }: ReturnType<typeof readDraftManifest>,
-) {
+function restoreDraftEdits(directory: Directory, manifest: ReturnType<typeof readDraftManifest>) {
+  const { saved, clips: savedClips, textOverrides, footageShots } = manifest;
+  const template = manifest.template;
   const name = typeof saved.name === "string" ? saved.name.trim() || null : null;
 
   const clips: Record<string, TemplateClip> = {};
@@ -758,5 +790,15 @@ function restoreDraftEdits(
     }
   }
 
-  return { name, clips, textOverrides, music, missingSlots, recoverableSlots, missingMusic, recoverableMusic };
+  return {
+    ...(footageShots && { footageShots }),
+    name,
+    clips,
+    textOverrides,
+    music,
+    missingSlots,
+    recoverableSlots,
+    missingMusic,
+    recoverableMusic,
+  };
 }

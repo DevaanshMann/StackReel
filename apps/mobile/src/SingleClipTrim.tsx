@@ -25,10 +25,12 @@ function timeAtFrame(frame: number) {
 export function SingleClipTrim({
   clip,
   initialPositionUs,
+  createPreview,
   onApply,
   onCancel,
 }: {
-  clip: SingleClip;
+  clip: Omit<SingleClip, "source" | "draftId" | "exportResolution">;
+  createPreview?: (selection: ClipFrameRange) => string;
   initialPositionUs?: number | undefined;
   onApply: (selection: ClipFrameRange) => void;
   onCancel: () => void;
@@ -45,10 +47,14 @@ export function SingleClipTrim({
   const [error, setError] = useState<string | null>(null);
   const { fontScale } = useWindowDimensions();
   const shown = drag ? { ...selection, [drag.boundary]: drag.frame } : selection;
-  const previewSource = useMemo(() => createSingleClipSource({ ...clip, selection }), [clip, selection]);
+  const makeSource = useMemo(
+    () => createPreview ?? ((range: ClipFrameRange) => createSingleClipSource({ ...clip, selection: range })),
+    [clip, createPreview],
+  );
+  const previewSource = useMemo(() => makeSource(selection), [makeSource, selection]);
   const monitorSource = useMemo(
-    () => (bounds.endFrame - bounds.startFrame > 1 ? createSingleClipSource({ ...clip, selection: bounds }) : null),
-    [clip, bounds],
+    () => (bounds.endFrame - bounds.startFrame > 1 ? makeSource(bounds) : null),
+    [makeSource, bounds],
   );
 
   function select(next: ClipFrameRange, handle?: Boundary) {

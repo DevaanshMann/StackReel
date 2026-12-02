@@ -19,6 +19,15 @@ export function removeCachedFile(uri: string | null | undefined) {
   }
 }
 
+/** Keep the original picker file until every selection that refers to it has been imported. */
+export async function copyPickedVideo(uri: string, target: File, neededAgain: boolean) {
+  const file = new File(uri);
+  const bytes = file.size;
+  if (isPickerCacheFile(file) && !neededAgain) await file.move(target);
+  else await file.copy(target);
+  if (readableSize(target) !== bytes) throw new Error("The imported video is incomplete.");
+}
+
 export class SlotImportError extends Error {
   constructor(
     readonly slot: TemplateVideoSlot,
@@ -99,12 +108,8 @@ export async function importTemplateVideos({
       try {
         const target = createDraftMediaFile(template, asset.draftFileName, draftId);
         staged.push(target);
-        const file = new File(asset.uri);
-        const bytes = file.size;
-        if (isPickerCacheFile(file) && !laterUris.has(asset.uri)) await file.move(target);
-        else await file.copy(target);
+        await copyPickedVideo(asset.uri, target, laterUris.has(asset.uri));
         if (!isCurrent()) return;
-        if (readableSize(target) !== bytes) throw new Error("The imported video is incomplete.");
         clips[slot.id] = { ...clip, uri: target.uri };
       } catch (cause) {
         throw new SlotImportError(slot, cause);
