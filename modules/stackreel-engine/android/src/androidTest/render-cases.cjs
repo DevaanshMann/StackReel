@@ -128,19 +128,18 @@ const highRate = createTrimmedClipSource(
   { startFrame: 45, endFrame: 75 },
 );
 writeFileSync(path.join(destination, "shifted-60fps.json"), highRate);
-writeFileSync(
-  path.join(destination, "short-before-source.json"),
-  createTrimmedClipSource(
-    "balcony-before.mp4",
-    { width: 720, height: 1280, startUs: 0, durationUs: 6_000_000 },
-    { startFrame: 0, endFrame: 105 },
-  ),
-);
-writeFileSync(
-  path.join(destination, "winner-source.json"),
-  createTrimmedClipSource(
-    "balcony-before.mp4",
-    { width: 720, height: 1280, startUs: 0, durationUs: 6_000_000 },
-    { startFrame: 0, endFrame: 120 },
-  ),
-);
+for (const [name, shot, frames] of [
+  ["short-before-source", "before", 105],
+  ["winner-source", "before", 120],
+  ["gapped-source", "before", 150],
+  ["tone-source", "after", 90],
+]) {
+  writeFileSync(
+    path.join(destination, `${name}.json`),
+    createTrimmedClipSource(
+      `balcony-${shot}.mp4`,
+      { width: 720, height: 1280, startUs: 0, durationUs: shot === "before" ? 6_000_000 : 7_000_000 },
+      { startFrame: 0, endFrame: frames },
+    ),
+  );
+}

@@ -264,11 +264,15 @@ class GalleryRenderTest {
     val stills = ReelStill(context, reel("held-dissolve", 270))
     fun paused(time: Long) = runBlocking { stills.render(time) }
 
+    // The normal moving shot makes frame 104 distinguishable from 105. The short shot deliberately
+    // holds identical pixels across this boundary, when the incoming frame still has zero opacity.
+    val moving = ReelStill(context, reel("before-after", 270))
+    fun movingFrame(time: Long) = runBlocking { moving.render(time) }
     for ((request, shown, next) in listOf(Triple(50_000L, 33_334L, 66_667L), Triple(3_490_000L, 3_466_667L, 3_500_000L))) {
-      val correct = paused(shown)
-      assertTrue("Neighboring frames must differ at $shown", !correct.sameAs(paused(next)))
-      assertTrue("Paused $request should still display the frame at $shown", correct.sameAs(paused(request)))
-      assertTrue("Paused and exported frames differ at $request", distance(correct, frame(rendered, shown)) < 12)
+      val correct = movingFrame(shown)
+      assertTrue("Neighboring frames must differ at $shown", !correct.sameAs(movingFrame(next)))
+      assertTrue("Paused $request should still display the frame at $shown", correct.sameAs(movingFrame(request)))
+      assertTrue("Paused and exported frames differ at $request", distance(paused(request), frame(rendered, shown)) < 12)
     }
 
     val held = frame(outgoing, 3_466_667)
@@ -299,18 +303,28 @@ class GalleryRenderTest {
       return encode(Composition.Builder(listOf(audio)).build(), "$name.m4a")
     }
     val first = File(directory, "gapped.mp4")
-    makeAudibleSource(asset("samples/balcony-before.mp4"), tone("first"), first, 5_000_000, audioStartUs = 1_000_000)
+    val firstVideo = encode(reel("gapped-source").build(), "first-video.mp4")
+    makeAudibleSource(firstVideo, tone("first"), first, 5_000_000, audioStartUs = 1_000_000)
+    verifyCadence(first, 150)
     val next = File(directory, "tone.mp4")
-    makeAudibleSource(asset("samples/balcony-after.mp4"), tone("second"), next, 3_000_000)
+    val nextVideo = encode(reel("tone-source").build(), "next-video.mp4")
+    makeAudibleSource(nextVideo, tone("second"), next, 3_000_000)
+    verifyCadence(next, 90)
     val audio = LocalMedia.probe(first, false)
     assertEquals(1_000_000.0, audio.getValue("startUs"), 50_000.0)
     assertEquals(2_000_000.0, audio.getValue("durationUs"), 90_000.0)
     val rendered = export(reel("gapped-audio"))
     verifyCadence(rendered, 240)
-    val levels = audioPeaks(rendered, 250_000L..750_000L, 1_300_000L..2_700_000L,
+    val levels = readAudio(rendered, intArrayOf(110, 440, 880), 250_000L..750_000L, 1_300_000L..2_700_000L,
       3_400_000L..4_700_000L, 5_300_000L..7_700_000L)
-    // Only the 110 Hz music bed fills the first shot's gaps. Each loudness band identifies its own tone.
-    assertTrue("Background, 440 Hz first shot, background, 880 Hz second shot: ${levels.toList()}",
-      levels[0] in 0.025..0.055 && levels[1] in 0.35..0.47 && levels[2] in 0.025..0.055 && levels[3] in 0.15..0.24)
+    for ((i, reading) in levels.withIndex()) {
+      val music = reading.amplitude(110)
+      val firstTone = reading.amplitude(440)
+      val nextTone = reading.amplitude(880)
+      assertTrue("Window $i amplitudes: music $music, first shot $firstTone, next shot $nextTone",
+        music in 0.025..0.055 &&
+          firstTone in (if (i == 1) 0.32..0.46 else 0.0..0.01) &&
+          nextTone in (if (i == 3) 0.13..0.22 else 0.0..0.01))
+    }
   }
 }

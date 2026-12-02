@@ -8,8 +8,12 @@ import android.media.MediaMuxer
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.sin
 
 /** Preserve actual camera samples and music while controlling track start, frame cadence, and length. */
 internal fun makeAudibleSource(
@@ -24,13 +28,20 @@ internal fun makeAudibleSource(
       val prefix = if (index == 0) "video/" else "audio/"
       val track = (0 until input.trackCount).first { input.getTrackFormat(it).getString(MediaFormat.KEY_MIME)!!.startsWith(prefix) }
       input.selectTrack(track)
-      muxer.addTrack(input.getTrackFormat(track))
+      val format = input.getTrackFormat(track)
+      if (index == 0 && format.containsKey(MediaFormat.KEY_ROTATION)) muxer.setOrientationHint(format.getInteger(MediaFormat.KEY_ROTATION))
+      muxer.addTrack(format)
     }
     muxer.start()
     val buffer = ByteBuffer.allocateDirect(1 shl 20)
     for ((index, input) in sources.withIndex()) {
       val info = MediaCodec.BufferInfo()
-      while (input.sampleTime in 0L until durationUs) {
+      while (input.sampleTrackIndex >= 0 && input.sampleTime < durationUs) {
+        // The AAC encoder can emit negative timestamps for its priming samples.
+        if (input.sampleTime < 0) {
+          input.advance()
+          continue
+        }
         val size = input.readSampleData(buffer, 0)
         if (size < 0) break
         val flags = if (input.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
@@ -47,8 +58,35 @@ internal fun makeAudibleSource(
   }
 }
 
-/** Decode peaks in the requested intervals. A track ending before a window represents silence. */
-internal fun audioPeaks(file: File, vararg windows: LongRange): DoubleArray {
+/** Measure a sample window's peak and the amplitudes of its known test tones by quadrature correlation. */
+internal class AudioReading(private val frequencies: IntArray) {
+  private val real = DoubleArray(frequencies.size)
+  private val imaginary = DoubleArray(frequencies.size)
+  private var count = 0
+  var peak = 0.0
+    private set
+
+  fun add(sample: Double, seconds: Double) {
+    peak = max(peak, abs(sample))
+    count++
+    for (i in frequencies.indices) {
+      val phase = 2 * PI * frequencies[i] * seconds
+      real[i] += sample * cos(phase)
+      imaginary[i] += sample * sin(phase)
+    }
+  }
+
+  fun amplitude(frequency: Int): Double {
+    val i = frequencies.indexOf(frequency)
+    return if (count == 0) 0.0 else 2 * hypot(real[i], imaginary[i]) / count
+  }
+}
+
+internal fun audioPeaks(file: File, vararg windows: LongRange): List<Double> =
+  readAudio(file, intArrayOf(), *windows).map { it.peak }
+
+/** A track ending before a window represents silence. */
+internal fun readAudio(file: File, frequencies: IntArray, vararg windows: LongRange): List<AudioReading> {
   val input = MediaExtractor()
   var codec: MediaCodec? = null
   try {
@@ -63,7 +101,7 @@ internal fun audioPeaks(file: File, vararg windows: LongRange): DoubleArray {
     decoder.start()
     val info = MediaCodec.BufferInfo()
     var eof = false
-    val peaks = DoubleArray(windows.size)
+    val readings = windows.map { AudioReading(frequencies) }
     val deadline = android.os.SystemClock.elapsedRealtime() + 30_000
     while (android.os.SystemClock.elapsedRealtime() < deadline) {
       if (!eof) {
@@ -78,21 +116,26 @@ internal fun audioPeaks(file: File, vararg windows: LongRange): DoubleArray {
       }
       val id = decoder.dequeueOutputBuffer(info, 10_000)
       if (id < 0) continue
-      if (info.size > 0) {
+      val window = windows.indexOfFirst { info.presentationTimeUs in it }
+      if (window >= 0 && info.size > 0) {
         val bytes = decoder.getOutputBuffer(id)!!.order(ByteOrder.nativeOrder())
         val outputFormat = decoder.outputFormat
         val floating = outputFormat.containsKey(MediaFormat.KEY_PCM_ENCODING) &&
           outputFormat.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT
-        var peak = 0.0
+        val channels = outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+        val rate = outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+        var sampleIndex = 0
         while (bytes.remaining() >= if (floating) 4 else 2) {
-          peak = max(peak, if (floating) abs(bytes.float.toDouble()) else abs(bytes.short.toDouble()) / 32768.0)
-        }
-        for ((w, window) in windows.withIndex()) {
-          if (info.presentationTimeUs in window) peaks[w] = max(peaks[w], peak)
+          val sample = if (floating) bytes.float.toDouble() else bytes.short.toDouble() / 32768.0
+          if (sampleIndex % channels == 0) {
+            val seconds = info.presentationTimeUs / 1_000_000.0 + (sampleIndex / channels).toDouble() / rate
+            readings[window].add(sample, seconds)
+          }
+          sampleIndex++
         }
       }
       decoder.releaseOutputBuffer(id, false)
-      if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0 || info.presentationTimeUs > windows.last().last) return peaks
+      if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0 || info.presentationTimeUs > windows.last().last) return readings
     }
     error("Timed out decoding audio windows from ${file.name}")
   } finally {
