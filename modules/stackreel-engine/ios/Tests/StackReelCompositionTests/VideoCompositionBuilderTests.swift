@@ -131,8 +131,11 @@ final class VideoCompositionBuilderTests: XCTestCase {
         })
       let sourceTracks = try await AVURLAsset(url: movie).loadTracks(withMediaType: .video)
       let sourceTrack = try XCTUnwrap(sourceTracks.first)
-      let sourceRange = try await sourceTrack.load(.timeRange)
-      XCTAssertEqual(sourceRange.start, CMTime(value: Int64(origin), timescale: 30))
+      // The fixture has a leading empty movie edit when its first playable sample is delayed.
+      let segments = try await sourceTrack.load(.segments)
+      let firstMedia = try XCTUnwrap(segments.first { !$0.isEmpty })
+      XCTAssertEqual(
+        firstMedia.timeMapping.target.start, CMTime(value: Int64(origin), timescale: 30))
       let count = 6
       let duration = us(leadFrames + count)
       let layer = clip(
