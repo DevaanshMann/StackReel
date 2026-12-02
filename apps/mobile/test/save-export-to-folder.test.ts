@@ -1,60 +1,33 @@
 import { beforeEach, expect, it, vi } from "vitest";
+import { saveExportToDirectory } from "@stackreel/engine";
+import { Directory } from "expo-file-system";
 import { saveExportToFolder } from "../src/save-export-to-folder";
 
-const files = vi.hoisted(() => ({
-  pick: vi.fn(),
-  create: vi.fn(),
-  read: vi.fn(),
-  write: vi.fn(),
-  closeSource: vi.fn(),
-  closeDestination: vi.fn(),
-  deleteDestination: vi.fn(),
-}));
+vi.mock("@stackreel/engine", () => ({ saveExportToDirectory: vi.fn() }));
+vi.mock("expo-file-system", () => ({ Directory: { pickDirectoryAsync: vi.fn() } }));
 
-vi.mock("expo-file-system", () => ({
-  Directory: { pickDirectoryAsync: files.pick },
-  FileMode: { ReadOnly: "r", WriteOnly: "w" },
-  File: class {
-    open() {
-      return { readBytes: files.read, close: files.closeSource };
-    }
-  },
-}));
-
-const save = () => saveExportToFolder("file:///cache/export-1.mp4", "Balcony / terrace.mp4", () => true);
+const folder = { uri: "content://provider/tree/selected-folder" } as Directory;
+const cached = "file:///cache/export-1.mp4";
+const save = () => saveExportToFolder(cached, "Balcony / terrace.mp4", () => true);
 
 beforeEach(() => {
   vi.resetAllMocks();
-  files.pick.mockResolvedValue({ createFile: files.create });
-  files.create.mockReturnValue({
-    open: () => ({ writeBytes: files.write, close: files.closeDestination }),
-    delete: files.deleteDestination,
-  });
+  vi.mocked(Directory.pickDirectoryAsync).mockResolvedValue(folder);
 });
 
-it("writes the MP4 in chunks to a new document in the chosen folder", async () => {
-  const first = Uint8Array.of(1, 2);
-  const second = Uint8Array.of(3);
-  files.read.mockResolvedValueOnce(first).mockResolvedValueOnce(second).mockResolvedValueOnce(new Uint8Array());
+it("saves the cached export to the user-selected tree with a valid filename", async () => {
   await expect(save()).resolves.toBe(true);
-  expect(files.create).toHaveBeenCalledWith("Balcony - terrace.mp4", "video/mp4");
-  expect(files.write.mock.calls).toEqual([[first], [second]]);
-  expect(files.closeDestination).toHaveBeenCalledOnce();
-  expect(files.closeSource).toHaveBeenCalledOnce();
+  expect(saveExportToDirectory).toHaveBeenCalledWith(cached, folder.uri, "Balcony - terrace");
 });
 
-it("leaves the folder untouched when the system picker is cancelled or the draft closes", async () => {
-  files.pick.mockRejectedValueOnce({ code: "ERR_PICKER_CANCELLED" });
+it("leaves the folder untouched if the picker is cancelled or the draft closes", async () => {
+  vi.mocked(Directory.pickDirectoryAsync).mockRejectedValueOnce({ code: "ERR_PICKER_CANCELLED" });
   await expect(save()).resolves.toBe(false);
-  await expect(saveExportToFolder("file:///cache/export-1.mp4", "Balcony", () => false)).resolves.toBe(false);
-  expect(files.create).not.toHaveBeenCalled();
+  await expect(saveExportToFolder(cached, "Balcony", () => false)).resolves.toBe(false);
+  expect(saveExportToDirectory).not.toHaveBeenCalled();
 });
 
-it("closes both files and removes the new partial document when the provider fails", async () => {
-  files.read.mockResolvedValueOnce(Uint8Array.of(1));
-  files.write.mockRejectedValueOnce(new Error("No space left"));
+it("passes document-provider failures back to the export sheet", async () => {
+  vi.mocked(saveExportToDirectory).mockRejectedValueOnce(new Error("No space left"));
   await expect(save()).rejects.toThrow("No space left");
-  expect(files.closeSource).toHaveBeenCalledOnce();
-  expect(files.closeDestination).toHaveBeenCalledOnce();
-  expect(files.deleteDestination).toHaveBeenCalledOnce();
 });

@@ -10,6 +10,7 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import expo.modules.kotlin.Promise
+import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -43,6 +44,10 @@ class StackReelEngineModule : Module() {
     }
     AsyncFunction("probeVideo") { uri: String -> LocalMedia.probe(LocalMedia.file(uri), true) }
     AsyncFunction("probeAudio") { uri: String -> LocalMedia.probe(LocalMedia.file(uri), false) }
+    AsyncFunction("saveExportToDirectory") Coroutine { sourceUri: String, treeUri: String, baseName: String ->
+      val context = requireNotNull(appContext.reactContext).applicationContext
+      runInterruptible(Dispatchers.IO) { ScopedExportFile.save(context, sourceUri, treeUri, baseName) }
+    }
     AsyncFunction("getVideoThumbnails") { uri: String, timesUs: List<Double> ->
       LocalMedia.thumbnails(LocalMedia.file(uri), timesUs)
     }
