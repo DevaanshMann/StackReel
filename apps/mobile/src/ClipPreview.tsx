@@ -358,7 +358,10 @@ export function ClipPreview({
       accessible
       accessibilityRole="adjustable"
       accessibilityLabel="Video position"
-      accessibilityValue={{ text: gapLabel ? `${positionLabel}. ${gapLabel}` : positionLabel }}
+      accessibilityValue={{
+        ...(Platform.OS === "android" && duration > 0 ? { min: 0, max: 100, now: Math.round(fraction * 100) } : {}),
+        text: gapLabel ? `${positionLabel}. ${gapLabel}` : positionLabel,
+      }}
       accessibilityState={{ disabled: seekDisabled }}
       accessibilityActions={Platform.OS === "ios" ? undefined : [{ name: "increment" }, { name: "decrement" }]}
       onAccessibilityAction={({ nativeEvent: { actionName } }) => {
