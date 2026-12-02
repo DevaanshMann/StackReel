@@ -19,6 +19,8 @@ import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
@@ -57,7 +59,7 @@ class GalleryRenderTest {
     for (key in bindings.keys().asSequence().toList()) {
       val name = bindings.getString(key)
       val input = when {
-        name in setOf("short-before.mp4", "gapped.mp4", "tone.mp4", "shifted-60fps.mp4") -> File(directory, name)
+        name in setOf("short-before.mp4", "gapped.mp4", "tone.mp4", "shifted-60fps.mp4", "numbered.mp4") -> File(directory, name)
         key == "slot:item1" -> File(directory, "winner.mp4").also {
           val picture = encode(reel("winner-source").build(), "winner-picture.mp4")
           verifyCadence(picture, 120)
@@ -126,7 +128,7 @@ class GalleryRenderTest {
     return Color.alpha(c) > 200 && minOf(Color.red(c), Color.green(c), Color.blue(c)) > 205
   }
 
-  private fun verifyCadence(file: File, frameCount: Int) {
+  private fun verifyCadence(file: File, frameCount: Int, fps: Int = 30) {
     val extractor = MediaExtractor()
     try {
       extractor.setDataSource(file.path)
@@ -138,9 +140,9 @@ class GalleryRenderTest {
         times.add(extractor.sampleTime)
         extractor.advance()
       }
-      assertEquals("Expected every frame on the 30 fps timeline", frameCount, times.size)
+      assertEquals("Expected every frame on the $fps fps timeline", frameCount, times.size)
       for ((index, time) in times.sorted().withIndex()) {
-        assertTrue("Unexpected PTS $time for frame $index", abs(time - index * 1_000_000L / 30) < 1_000)
+        assertTrue("Unexpected PTS $time for frame $index", abs(time - index * 1_000_000L / fps) < 1_000)
       }
     } finally {
       extractor.release()
@@ -216,7 +218,7 @@ class GalleryRenderTest {
     val held = frame(rendered, 23_000_000)
     val nearEnd = frame(rendered, 24_500_000)
     val winnerFile = File(directory, "winner.mp4")
-    val retainedTime = LocalMedia.lastVideoFrameBefore(winnerFile, 4_000_000)
+    val retainedTime = LocalMedia.videoFrame(winnerFile, 3_999_999, 0, 4_000_000)
     assertTrue("Trim excludes the frame at 4 s, last included PTS was $retainedTime", abs(retainedTime - 3_966_667) < 100)
     val winner = frame(winnerFile, 3_966_667)
     val previous = frame(winnerFile, 3_933_333)
@@ -273,6 +275,30 @@ class GalleryRenderTest {
     val moving = ReelStill(context, reel("before-after", 270))
     val (earlier, later) = runBlocking { moving.render(3_466_667) to moving.render(3_500_000) }
     assertTrue("Consecutive source frames at 3.466667 and 3.500000 s collapsed into one", !earlier.sameAs(later))
+  }
+
+  @Test fun twentyFourFpsFootageUsesTheSameSourceFrameOnEveryThirtyFpsPreviewAndExportTick() {
+    val source = File(directory, "numbered.mp4")
+    writeNumberedVideo(source)
+    verifyCadence(source, 24, 24)
+    val reel = reel("numbered-24fps", 270)
+    val stills = ReelStill(context, reel)
+    val rendered = export(reel)
+    verifyCadence(rendered, 30)
+    for (n in 0 until 24) {
+      assertEquals("Physical fixture frame $n", n, sourceFrameNumber(frame(source, (n * 1_000_000.0 / 24).roundToLong())))
+    }
+    val expected = (0 until 30).map { (it * 24.0 / 30).roundToInt().coerceAtMost(23) }
+    val previewFrames = mutableListOf<Int>()
+    val exportFrames = mutableListOf<Int>()
+    for (n in expected.indices) {
+      val time = (n * 1_000_000.0 / 30).roundToLong()
+      previewFrames.add(sourceFrameNumber(runBlocking { stills.render(time) }))
+      exportFrames.add(sourceFrameNumber(frame(rendered, time)))
+    }
+    File(directory, "frame-numbers.txt").writeText("Source $expected\nExport $exportFrames\nPaused $previewFrames\n")
+    assertEquals("Decoded source indices on the 30 fps export", expected, exportFrames)
+    assertEquals("Decoded paused and exported indices on all 30 ticks", exportFrames, previewFrames)
   }
 
   @Test fun pausedPreviewCanLeaveAMissingShotAndShowHealthyFootageAgain() {
