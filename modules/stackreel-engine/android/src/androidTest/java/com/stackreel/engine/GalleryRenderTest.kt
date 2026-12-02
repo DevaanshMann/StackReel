@@ -1,0 +1,638 @@
+package com.stackreel.engine
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import androidx.media3.common.MediaItem
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.EditedMediaItemSequence
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.Transformer
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class GalleryRenderTest {
+  private val instrumentation = InstrumentationRegistry.getInstrumentation()
+  private val context = instrumentation.targetContext
+  private val directory = File.createTempFile("gallery-render", "", context.cacheDir).let {
+    check(it.delete() && it.mkdir())
+    it
+  }
+
+  @After fun cleanUp() {
+    if (InstrumentationRegistry.getArguments().getString("keepRenders") == "true") {
+      android.util.Log.i("GalleryRenderTest", "Retained test videos and sources in ${directory.path}")
+    } else {
+      directory.deleteRecursively()
+    }
+  }
+
+  private fun asset(path: String): File {
+    val target = File(directory, path.substringAfterLast('/'))
+    if (!target.isFile) instrumentation.context.assets.open(path).use { input ->
+      target.outputStream().use { output -> input.copyTo(output) }
+    }
+    return target
+  }
+
+  private fun reel(id: String, outputWidth: Int? = null, inputs: Map<String, File> = emptyMap()): ReelComposition {
+    val source = JSONObject(asset("$id.json").readText())
+    val bindings = source.getJSONObject("assets")
+    for (key in bindings.keys().asSequence().toList()) {
+      val name = bindings.getString(key)
+      val input = inputs[name] ?: when {
+        name in setOf("short-before.mp4", "gapped.mp4", "tone.mp4", "shifted-60fps.mp4", "numbered.mp4") -> File(directory, name)
+        key == "slot:item1" -> File(directory, "winner.mp4").also {
+          val picture = encode(reel("winner-source").build(), "winner-picture.mp4")
+          verifyCadence(picture, 120)
+          makeAudibleSource(picture, asset("music/daybreak.m4a"), it, 4_000_000)
+        }
+        key == "slot:before" -> File(directory, "audible-$name").also {
+          makeAudibleSource(asset("samples/$name"), asset("music/daybreak.m4a"), it, 6_000_000)
+        }
+        key == "slot:music" -> asset(name)
+        else -> asset("samples/$name")
+      }
+      bindings.put(key, Uri.fromFile(input).toString())
+    }
+    return ReelComposition(context, source.toString(), outputWidth)
+  }
+
+  private fun export(reel: ReelComposition) = encode(reel.build(), "render.mp4")
+
+  private fun encode(composition: Composition, name: String): File {
+    val target = File(directory, name)
+    val done = CountDownLatch(1)
+    var failure: Exception? = null
+    lateinit var encoder: Transformer
+    instrumentation.runOnMainSync {
+      encoder = reelEncoder(context)
+        .addListener(object : Transformer.Listener {
+          override fun onCompleted(composition: Composition, result: ExportResult) = done.countDown()
+          override fun onError(composition: Composition, result: ExportResult, error: ExportException) {
+            failure = error
+            done.countDown()
+          }
+        }).build()
+      encoder.start(composition, target.path)
+    }
+    if (!done.await(180, TimeUnit.SECONDS)) {
+      instrumentation.runOnMainSync { encoder.cancel() }
+      throw AssertionError("Timed out rendering $name")
+    }
+    failure?.let { throw AssertionError("Gallery export failed", it) }
+    return target
+  }
+
+  private fun sampleSize(original: Bitmap): Bitmap =
+    Bitmap.createScaledBitmap(original, 270, 480, true).also { result ->
+      if (result !== original) original.recycle()
+    }
+
+  private fun frame(file: File, timeUs: Long): Bitmap = LocalMedia.frames(file) {
+    sampleSize(requireNotNull(it.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)))
+  }
+
+  // Compare the unobstructed center of the footage, away from the caption and rank overlays.
+  private fun distance(a: Bitmap, b: Bitmap): Double {
+    var delta = 0L
+    var channels = 0
+    for (y in 182 until 258 step 2) for (x in 91 until 200 step 2) {
+      val left = a.getPixel(x, y)
+      val right = b.getPixel(x, y)
+      delta += abs(Color.red(left) - Color.red(right)) + abs(Color.green(left) - Color.green(right)) +
+        abs(Color.blue(left) - Color.blue(right))
+      channels += 3
+    }
+    return delta.toDouble() / channels
+  }
+
+  private fun meanLuma(frame: Bitmap): Double {
+    var sum = 0.0
+    var count = 0
+    for (y in 182 until 258 step 2) for (x in 91 until 200 step 2) {
+      val color = frame.getPixel(x, y)
+      sum += 0.2126 * Color.red(color) + 0.7152 * Color.green(color) + 0.0722 * Color.blue(color)
+      count++
+    }
+    return sum / count
+  }
+
+  private fun textureEnergy(frame: Bitmap): Double {
+    var change = 0L
+    var channels = 0
+    for (y in 182 until 258 step 2) for (x in 91 until 200 step 2) {
+      val center = frame.getPixel(x, y)
+      for (neighbor in listOf(frame.getPixel(x + 1, y), frame.getPixel(x, y + 1))) {
+        change += abs(Color.red(center) - Color.red(neighbor)) + abs(Color.green(center) - Color.green(neighbor)) +
+          abs(Color.blue(center) - Color.blue(neighbor))
+        channels += 3
+      }
+    }
+    return change.toDouble() / channels
+  }
+
+  private fun white(bitmap: Bitmap, x: Int, y: Int): Boolean {
+    val c = bitmap.getPixel(x, y)
+    return Color.alpha(c) > 200 && minOf(Color.red(c), Color.green(c), Color.blue(c)) > 205
+  }
+
+  private fun videoTimes(file: File): List<Long> {
+    val extractor = MediaExtractor()
+    try {
+      extractor.setDataSource(file.path)
+      extractor.selectTrack((0 until extractor.trackCount).first {
+        extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
+      })
+      val times = mutableListOf<Long>()
+      while (extractor.sampleTime >= 0) {
+        times.add(extractor.sampleTime)
+        extractor.advance()
+      }
+      return times.sorted()
+    } finally {
+      extractor.release()
+    }
+  }
+
+  private fun verifyCadence(file: File, frameCount: Int, fps: Int = 30) {
+    val times = videoTimes(file)
+    assertEquals("Expected every frame on the $fps fps timeline", frameCount, times.size)
+    for ((index, time) in times.withIndex()) {
+      assertTrue("Unexpected PTS $time for frame $index", abs(time - index * 1_000_000L / fps) < 1_000)
+    }
+  }
+
+  @Test fun balconyExportUsesTheEditedTrimCrossfadeAndBottomCaption() {
+    val output = export(reel("before-after"))
+    verifyCadence(output, 240)
+    val before = asset("samples/balcony-before.mp4")
+    val after = asset("samples/balcony-after.mp4")
+    val first = frame(output, 3_400_000)
+    val firstSource = frame(before, 3_400_000)
+    assertTrue("Footage immediately before the cut changed", distance(first, firstSource) < 12)
+
+    // At 3.6333 s the 300 ms dissolve has substantial contributions from both moving shots.
+    val mid = frame(output, 3_633_333)
+    val outgoing = frame(before, 3_633_333)
+    val incoming = frame(after, 1_133_333)
+    val separation = distance(outgoing, incoming)
+    assertTrue("Fixture shots must be distinguishable", separation > 10)
+    assertTrue("Missing outgoing footage in dissolve", distance(mid, incoming) > separation * .16)
+    assertTrue("Missing incoming footage in dissolve", distance(mid, outgoing) > separation * .16)
+    val fromIncoming = distance(mid, incoming)
+    val fromOutgoing = distance(mid, outgoing)
+    assertTrue("Dissolve distances outgoing=$fromOutgoing incoming=$fromIncoming sources=$separation",
+      fromIncoming + fromOutgoing < separation + 14)
+
+    val later = frame(output, 5_000_000)
+    val selected = distance(later, frame(after, 2_500_000))
+    val untrimmed = distance(later, frame(after, 1_500_000))
+    assertTrue("Trimmed source error $selected vs untrimmed $untrimmed", selected < 12 && selected < untrimmed)
+
+    // The shipped Swift-rendered gallery example contains this same caption on the 5 s frame.
+    // A one-pixel neighborhood tolerates rasterizer/subpixel differences across platform fonts.
+    val reference = frame(asset("previews/before-after.mp4"), 5_000_000)
+    var expected = 0
+    var matched = 0
+    for (y in 350 until 385) for (x in 38 until 232) if (white(reference, x, y)) {
+      expected++
+      if ((y-1..y+1).any { row -> (x-1..x+1).any { col -> white(later, col, row) } }) matched++
+    }
+    assertTrue("Caption correspondence $matched of $expected", expected > 75 && matched > expected * .60)
+
+    val (beforeTone, tone, afterTone) = audioPeaks(output,
+      250_000L..750_000L, 1_250_000L..2_750_000L, 3_100_000L..3_400_000L)
+    // The half-amplitude input passes through the template's -5 dB music gain and the user's 50% level.
+    assertTrue("Expected muted clip and a half-level offset soundtrack, peaks $beforeTone, $tone, $afterTone",
+      beforeTone < 0.002 && tone in 0.11..0.17 && afterTone < 0.002)
+  }
+
+  @Test fun countdownTypesOneLineAtATimeAndHoldsTheLastIncludedFrame() {
+    val countdown = reel("top-5-countdown")
+    val overlay = ReelOverlay(context, countdown)
+    fun textFrame(time: Long) = Bitmap.createBitmap(270, 480, Bitmap.Config.ARGB_8888).also {
+      overlay.onDraw(Canvas(it), time)
+    }
+    try {
+      val early = textFrame(450_000)
+      val complete = textFrame(1_300_000)
+      val rows = (0 until complete.height).filter { y -> (0 until complete.width).any { x -> white(complete, x, y) } }
+      val middle = (rows.first() + rows.last()) / 2
+      fun count(image: Bitmap, ys: IntRange) = ys.sumOf { y -> (0 until image.width).count { x -> white(image, x, y) } }
+      assertTrue("The full title needs two lines of glyphs", count(complete, middle+1..rows.last()) > 25)
+      assertTrue("The first line should have begun", count(early, rows.first()..middle) > 10)
+      assertEquals("A partial first line must not reveal the second", 0, count(early, middle+1..rows.last()))
+    } finally {
+      overlay.release()
+    }
+
+    val rendered = export(countdown)
+    verifyCadence(rendered, 750)
+    val held = frame(rendered, 23_000_000)
+    val nearEnd = frame(rendered, 24_500_000)
+    val winnerFile = File(directory, "winner.mp4")
+    val retainedTime = LocalMedia.videoFrame(winnerFile, 3_999_999, 0, 4_000_000)
+    assertTrue("Trim excludes the frame at 4 s, last included PTS was $retainedTime", abs(retainedTime - 3_966_667) < 100)
+    val winner = frame(winnerFile, 3_966_667)
+    val previous = frame(winnerFile, 3_933_333)
+    val lastMoving = frame(rendered, 22_433_333)
+    val heldError = distance(held, winner)
+    val liveError = distance(lastMoving, previous)
+    val discontinuity = distance(lastMoving, held)
+    val sourceMotion = distance(previous, winner)
+    val drift = distance(held, nearEnd)
+    assertTrue("Live/source error $liveError, held/source error $heldError", liveError < 12 && heldError < 12 && heldError < liveError + 5)
+    assertTrue("Boundary change $discontinuity vs original footage $sourceMotion, hold drift $drift",
+      discontinuity < sourceMotion + 6 && drift < 2)
+    LocalMedia.frames(rendered) {
+      val durationMs = requireNotNull(it.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)).toLong()
+      assertTrue("Expected a 25 s countdown, got ${durationMs} ms", abs(durationMs - 25_000) <= 40)
+    }
+    val (playing, silent) = audioPeaks(rendered, 20_000_000L..22_300_000L, 22_650_000L..24_700_000L)
+    assertTrue("Expected audible winning footage then silence, got peaks $playing and $silent", playing > .01 && silent < .002)
+  }
+
+  @Test fun trimUsesAbsoluteSourceTimeAndTheProjectCadence() {
+    val original = asset("samples/balcony-before.mp4")
+    val shifted = File(directory, "shifted-60fps.mp4")
+    makeAudibleSource(original, asset("music/daybreak.m4a"), shifted, 6_000_000, videoStartUs = 1_000_000, videoSpeed = 2)
+    val metadata = LocalMedia.probe(shifted, true)
+    assertEquals("Video begins one second after audio", 1_000_000.0, metadata.getValue("startUs"), 1_000.0)
+    assertEquals("Three seconds of compressed 60 fps footage", 3_000_000.0, metadata.getValue("durationUs"), 20_000.0)
+    val exported = export(reel("shifted-60fps"))
+    verifyCadence(exported, 30)
+    // A 1.5 s absolute trim minus the 1 s origin is 0.5 s into a clip retimed at twice the source speed.
+    for (timeUs in listOf(200_000L, 600_000L)) {
+      val expected = frame(original, 2 * (500_000 + timeUs))
+      val wrongOrigin = frame(original, 2 * (1_500_000 + timeUs))
+      val actual = frame(exported, timeUs)
+      val error = distance(actual, expected)
+      assertTrue("Wrong frame at $timeUs, expected error $error vs shifted ${distance(actual, wrongOrigin)}",
+        error < 12 && error < distance(actual, wrongOrigin))
+    }
+  }
+
+  @Test fun pausedSeeksStayOnTheDisplayedFrameUntilTheNextCut() {
+    val cuts = reel("fractional-cuts", 270)
+    val stills = ReelStill(context, cuts)
+    val rendered = export(cuts)
+    fun paused(time: Long) = runBlocking { stills.render(time) }
+    val before = asset("samples/balcony-before.mp4")
+    val after = asset("samples/balcony-after.mp4")
+    val errors = mutableListOf<String>()
+    // The last two samples preceding each cut must retain the outgoing shot. Source sample zero
+    // from the incoming shot may first appear exactly on the cut, at output sample 2 or 105.
+    for ((outputIndex, sourceIndex) in listOf(0 to 0, 1 to 1, 2 to 0, 103 to 101, 104 to 102, 105 to 0)) {
+      val middle = outputIndex in 2 until 105
+      val expected = frame(if (middle) after else before, (sourceIndex * 1_000_000.0 / 30).roundToLong())
+      val otherShot = frame(if (middle) before else after, 0)
+      val tick = (outputIndex * 1_000_000.0 / 30).roundToLong()
+      for ((label, image) in listOf("export" to frame(rendered, tick), "paused" to paused(tick))) {
+        val correct = distance(image, expected)
+        val wrong = distance(image, otherShot)
+        if (correct >= 18 || correct >= 0.5 * wrong) errors.add("$label frame $outputIndex: source $sourceIndex error $correct, other shot $wrong")
+      }
+    }
+    assertTrue("Cut frame mismatches ${errors.joinToString()}", errors.isEmpty())
+    for ((request, shown, next) in listOf(Triple(50_000L, 33_334L, 66_667L), Triple(3_490_000L, 3_466_667L, 3_500_000L))) {
+      val expected = paused(shown)
+      assertTrue("The cut following $shown must change the image", distance(expected, paused(next)) > 20)
+      assertTrue("Paused $request should still display the frame at $shown", expected.sameAs(paused(request)))
+      val output = frame(rendered, shown)
+      val source = if (request < 66_667) frame(before, shown) else frame(after, shown - 66_667)
+      val delta = distance(expected, output)
+      // Compare with normally encoded moving footage in the same shot. Downsampling the detailed
+      // planted balcony already yields roughly 12–14 RGB levels of error before the cut repair.
+      val controlTime = if (request < 66_667) 0L else 3_300_000L
+      val livePreview = paused(controlTime)
+      val liveOutput = frame(rendered, controlTime)
+      val liveDelta = distance(livePreview, liveOutput)
+      val liveLumaDelta = abs(meanLuma(livePreview) - meanLuma(liveOutput))
+      val lumaDelta = abs(meanLuma(expected) - meanLuma(output))
+      if (InstrumentationRegistry.getArguments().getString("keepRenders") == "true") {
+        for ((name, bitmap) in listOf("paused" to expected, "export" to output, "source" to source,
+          "live-paused" to livePreview, "live-export" to liveOutput)) {
+          File(directory, "$request-$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+      }
+      assertTrue("At $request us RGB $delta, live $liveDelta, luma $lumaDelta, live $liveLumaDelta, source error ${distance(output, source)}",
+        delta < 18 && delta <= liveDelta + 3 && lumaDelta <= liveLumaDelta + 3)
+    }
+    // The source also has two distinct adjacent frames on continuous camera footage at these times.
+    // Their PTS straddle a millisecond boundary in Media3's still-image extraction API.
+    val moving = ReelStill(context, reel("before-after", 270))
+    val (earlier, later) = runBlocking { moving.render(3_466_667) to moving.render(3_500_000) }
+    assertTrue("Consecutive source frames at 3.466667 and 3.500000 s collapsed into one", !earlier.sameAs(later))
+  }
+
+  @Test fun twentyFourFpsFootageUsesTheSameSourceFrameOnEveryThirtyFpsPreviewAndExportTick() {
+    val source = File(directory, "numbered.mp4")
+    writeNumberedVideo(source)
+    verifyCadence(source, 24, 24)
+    val reel = reel("numbered-24fps", 270)
+    val stills = ReelStill(context, reel)
+    val rendered = export(reel)
+    verifyCadence(rendered, 30)
+    for (n in 0 until 24) {
+      assertEquals("Physical fixture frame $n", n, sourceFrameNumber(frame(source, (n * 1_000_000.0 / 24).roundToLong())))
+    }
+    val expected = (0 until 30).map { (it * 24.0 / 30).roundToInt().coerceAtMost(23) }
+    val previewFrames = mutableListOf<Int>()
+    val exportFrames = mutableListOf<Int>()
+    for (n in expected.indices) {
+      val time = (n * 1_000_000.0 / 30).roundToLong()
+      previewFrames.add(sourceFrameNumber(runBlocking { stills.render(time) }))
+      exportFrames.add(sourceFrameNumber(frame(rendered, time)))
+    }
+    File(directory, "frame-numbers.txt").writeText("Source $expected\nExport $exportFrames\nPaused $previewFrames\n")
+    assertEquals("Decoded source indices on the 30 fps export", expected, exportFrames)
+    assertEquals("Decoded paused and exported indices on all 30 ticks", exportFrames, previewFrames)
+  }
+
+  @Test fun productionResolutionMaintainsColorAndTextureOnBothSidesOfCuts() {
+    val full = reel("fractional-cuts")
+    assertEquals(720, full.outputWidth)
+    val preview = ReelStill(context, full)
+    val rendered = export(full)
+    verifyCadence(rendered, 120)
+    val before = asset("samples/balcony-before.mp4")
+    val after = asset("samples/balcony-after.mp4")
+    val rows = mutableListOf("output_frame,source_frame,paused_source_rgb,export_source_rgb,paused_export_rgb,luma_bias,source_texture,paused_texture,export_texture")
+    val failures = mutableListOf<String>()
+    var liveRgb = 0.0
+    var liveLuma = 0.0
+    var liveTextureRatio = 0.0
+    for (n in listOf(0, 1, 2, 99, 103, 104, 105)) {
+      val middle = n in 2 until 105
+      val sourceIndex = if (middle) n - 2 else if (n == 105) 0 else n
+      val time = (n * 1_000_000.0 / 30).roundToLong()
+      val source = frame(if (middle) after else before, (sourceIndex * 1_000_000.0 / 30).roundToLong())
+      val other = frame(if (middle) before else after, 0)
+      // All three arms use the same bilinear Android downsample from their 720 px images.
+      val still = sampleSize(runBlocking { preview.render(time) })
+      val output = frame(rendered, time)
+      val rgb = distance(still, output)
+      val luma = meanLuma(output) - meanLuma(still)
+      val inputTexture = textureEnergy(source)
+      val outputTexture = textureEnergy(output)
+      val ratio = outputTexture / inputTexture
+      rows.add(listOf(n, sourceIndex, distance(still, source), distance(output, source), rgb, luma,
+        inputTexture, textureEnergy(still), outputTexture).joinToString(","))
+      if (distance(output, source) >= distance(output, other) * 0.5) failures.add("wrong source at tick $n")
+      // Frame 0 and the normally encoded moving frame 99 control the repaired ends for each shot.
+      if (n == 0 || n == 99) {
+        liveRgb = rgb
+        liveLuma = luma
+        liveTextureRatio = ratio
+      } else if (n == 1 || n == 103 || n == 104) {
+        if (rgb > liveRgb + 3 || abs(luma - liveLuma) > 3 || abs(ratio - liveTextureRatio) > 0.15) {
+          failures.add("tick $n RGB $rgb vs $liveRgb, luma $luma vs $liveLuma, edge ratio $ratio vs $liveTextureRatio")
+        }
+      }
+      if (InstrumentationRegistry.getArguments().getString("keepRenders") == "true" && n in listOf(99, 103, 104)) {
+        for ((name, bitmap) in listOf("source" to source, "paused" to still, "export" to output)) {
+          File(directory, "720p-$n-$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+      }
+    }
+    File(directory, "720p-cut-values.csv").writeText(rows.joinToString("\n", postfix = "\n"))
+    assertTrue("720p cut variation ${failures.joinToString()}", failures.isEmpty())
+  }
+
+  @Test fun quarterSpeedReorderedFootageRemainsVisibleThroughItsLastOutputTick() {
+    val slow = reel("slow-tail", 270)
+    val stills = ReelStill(context, slow)
+    val rendered = export(slow)
+    verifyCadence(rendered, 18)
+    val before = asset("samples/balcony-before.mp4")
+    val after = asset("samples/balcony-after.mp4")
+    val errors = mutableListOf<String>()
+    for (n in 0 until 18) {
+      val outgoing = n < 12
+      val time = (n * 1_000_000.0 / 30).roundToLong()
+      val sourceIndex = if (outgoing) (n / 4.0).roundToInt().coerceAtMost(2) else n - 12
+      val sourceTime = (sourceIndex * 1_000_000.0 / 30).roundToLong()
+      val expected = frame(if (outgoing) before else after, sourceTime)
+      val other = frame(if (outgoing) after else before, 0)
+      val preview = runBlocking { stills.render(time) }
+      val output = frame(rendered, time)
+      val delta = distance(preview, output)
+      if (delta >= 12) errors.add("tick $n paused/export RGB error $delta")
+      for ((label, sample) in listOf("paused" to preview, "export" to output)) {
+        val correct = distance(sample, expected)
+        val wrong = distance(sample, other)
+        if (correct >= 18 || correct >= 0.5 * wrong) errors.add("$label tick $n expected source $sourceIndex, error $correct, other $wrong")
+      }
+    }
+    assertTrue("Quarter-speed cut mismatches ${errors.joinToString()}", errors.isEmpty())
+  }
+
+  @Test fun oneTimelineFrameBetweenSourceSamplesUsesTheFrameVisibleAtTrimIn() {
+    val source = File(directory, "numbered.mp4")
+    writeNumberedVideo(source)
+    assertEquals(11, sourceFrameNumber(frame(source, 458_333)))
+    assertEquals(12, sourceFrameNumber(frame(source, 500_000)))
+    val selection = reel("numbered-between-samples", 270)
+    val output = export(selection)
+    verifyCadence(output, 1)
+    val exported = sourceFrameNumber(frame(output, 0))
+    val paused = sourceFrameNumber(runBlocking { ReelStill(context, selection).render(0) })
+    assertEquals("The selected 466,667–500,000 us interval ends before physical frame 12", 11, exported)
+    assertEquals("Paused selection should match its one-frame export", exported, paused)
+  }
+
+  @Test fun halfSpeedFootageKeepsItsMovingFramesAndEmbeddedAudioCueInTime() {
+    val video = File(directory, "counting.mp4")
+    writeNumberedVideo(video)
+    val cue = MediaItem.fromUri(Uri.fromFile(asset("speed-cue.wav")))
+    val audio = EditedMediaItemSequence.withAudioFrom(listOf(EditedMediaItem.Builder(cue).setRemoveVideo(true).build()))
+    val sound = encode(Composition.Builder(listOf(audio)).build(), "cue.m4a")
+    val source = File(directory, "numbered.mp4")
+    makeAudibleSource(video, sound, source, 1_000_000)
+    val original = audioPeaks(source, 100_000L..200_000L, 380_000L..520_000L, 750_000L..900_000L)
+    assertTrue("Original cue is audible only in the middle of its source: $original",
+      original[0] < .02 && original[1] > .2 && original[2] < .02)
+
+    val plan = reel("half-speed", 270)
+    val stills = ReelStill(context, plan)
+    val rendered = export(plan)
+    verifyCadence(rendered, 60)
+    val differences = mutableListOf<String>()
+    for (tick in 0 until 60) {
+      val time = (tick * 1_000_000.0 / 30).roundToLong()
+      val expected = (tick * 24.0 / 60).roundToInt().coerceAtMost(23)
+      val paused = sourceFrameNumber(runBlocking { stills.render(time) })
+      val exported = sourceFrameNumber(frame(rendered, time))
+      if (paused != expected || exported != expected) {
+        differences.add("tick $tick expected $expected, paused $paused, exported $exported")
+      }
+    }
+    val levels = audioPeaks(rendered, 350_000L..480_000L, 760_000L..1_030_000L, 1_400_000L..1_650_000L)
+    assertTrue("Source cue at 0.3–0.6 s should play at 0.6–1.2 s at half speed: $levels",
+      levels[0] < .02 && levels[1] > .2 && levels[2] < .02)
+    assertTrue("Half-speed source identities disagree: ${differences.joinToString()}", differences.isEmpty())
+
+    val faded = encode(reel("half-speed-fade", 270).build(), "faded.mp4")
+    val windows = arrayOf(740_000L..810_000L, 1_000_000L..1_070_000L)
+    val baseline = audioPeaks(rendered, *windows)
+    val ramped = audioPeaks(faded, *windows)
+    val ratios = ramped.zip(baseline) { withFade, withoutFade -> withFade / withoutFade }
+    assertTrue("A 1.6 s gain ramp should reach half volume near 0.8 s and two thirds at 1.07 s: $ratios",
+      ratios[0] in .44..0.56 && ratios[1] in .59..0.73)
+  }
+
+  @Test fun changingTrimInSelectsTheCorrectSourceInBothPreviewCacheOrders() {
+    val first = File(directory, "numbered.mp4")
+    writeNumberedVideo(first)
+    val second = first.copyTo(File(directory, "same-footage-at-another-path.mp4"))
+    assertEquals(2, sourceFrameNumber(frame(first, 83_333)))
+    assertEquals(3, sourceFrameNumber(frame(first, 125_000)))
+    val full = encode(reel("numbered-24fps", 270).build(), "full.mp4")
+    val trimmed = encode(reel("numbered-from-100ms", 270).build(), "trimmed.mp4")
+    assertEquals(2, sourceFrameNumber(frame(full, 100_000)))
+    assertEquals(3, sourceFrameNumber(frame(trimmed, 0)))
+
+    fun read(source: File, trimmedFirst: Boolean): List<Int> {
+      val input = mapOf("numbered.mp4" to source)
+      val fullStill = ReelStill(context, reel("numbered-24fps", 270, input))
+      val trimStill = ReelStill(context, reel("numbered-from-100ms", 270, input))
+      return runBlocking {
+        if (trimmedFirst) listOf(sourceFrameNumber(trimStill.render(0)), sourceFrameNumber(fullStill.render(100_000)))
+        else listOf(sourceFrameNumber(fullStill.render(100_000)), sourceFrameNumber(trimStill.render(0)))
+      }
+    }
+    val fullFirst = read(first, false)
+    val trimFirst = read(second, true)
+    assertEquals("Full then trimmed", listOf(2, 3), fullFirst)
+    assertEquals("Trimmed then full", listOf(3, 2), trimFirst)
+  }
+
+  @Test fun offGridQuarterSpeedTrimKeepsItsOriginalFrameClockThroughTheNextCut() {
+    val numbered = File(directory, "numbered.mp4")
+    writeNumberedVideo(numbered)
+    val plan = reel("off-grid-speed", 270)
+    val stills = ReelStill(context, plan)
+    val rendered = export(plan)
+    verifyCadence(rendered, 54)
+    val retained = videoTimes(numbered).filter { it in 100_000L until 500_000L }
+      .associateWith { sourceFrameNumber(frame(numbered, it)) }
+    assertEquals((3..11).toList(), retained.values.toList())
+    val rows = mutableListOf("tick,output_us,source_us,retained_pts,original_id,paused_id,export_id")
+    val mismatches = mutableListOf<Int>()
+    for (tick in 0 until 48) {
+      val time = (tick * 1_000_000.0 / 30).roundToLong()
+      val target = 100_000 + (time * 0.25).roundToLong()
+      // The keys are sorted, so exactly equidistant retained samples choose the earlier picture.
+      val chosen = retained.keys.minBy { abs(it - target) }
+      val original = retained.getValue(chosen)
+      val paused = sourceFrameNumber(runBlocking { stills.render(time) })
+      val produced = sourceFrameNumber(frame(rendered, time))
+      rows.add("$tick,$time,$target,$chosen,$original,$paused,$produced")
+      if (tick == 5) assertEquals(3, original)
+      if (original != paused || original != produced) mismatches.add(tick)
+    }
+    File(directory, "off-grid-counters.csv").writeText(rows.joinToString("\n", postfix = "\n"))
+    val after = asset("samples/balcony-after.mp4")
+    for (tick in 48 until 54) {
+      val time = (tick * 1_000_000.0 / 30).roundToLong()
+      val reference = frame(after, time - 1_600_000)
+      assertTrue("Footage after the cut at tick $tick", distance(frame(rendered, time), reference) < 18)
+      assertTrue("Paused shot after the cut at tick $tick", distance(runBlocking { stills.render(time) }, reference) < 18)
+    }
+    assertTrue("Off-grid counters differ at $mismatches; actual source, paused and exported rows: $rows", mismatches.isEmpty())
+  }
+
+  @Test fun pausedPreviewCanLeaveAMissingShotAndShowHealthyFootageAgain() {
+    val stills = ReelStill(context, reel("fractional-cuts", 270))
+    fun paused(time: Long) = runBlocking { stills.render(time) }
+    val first = paused(0)
+    val after = File(directory, "balcony-after.mp4")
+    val backup = File(directory, "after-restorable.mp4")
+    check(after.renameTo(backup))
+    val failure = assertThrows(IllegalArgumentException::class.java) { paused(1_000_000) }
+    assertTrue(failure.message.orEmpty().contains("missing", ignoreCase = true))
+    assertTrue("The opening shot should remain available after the failed seek", first.sameAs(paused(0)))
+    check(backup.renameTo(after))
+    assertTrue("The restored second shot must decode its own footage", distance(first, paused(1_000_000)) > 20)
+  }
+
+  @Test fun shortOutgoingClipHoldsThroughTheDissolve() {
+    val outgoing = encode(reel("short-before-source").build(), "short-before.mp4")
+    verifyCadence(outgoing, 105)
+    val rendered = export(reel("held-dissolve"))
+    verifyCadence(rendered, 240)
+    val stills = ReelStill(context, reel("held-dissolve", 270))
+    fun paused(time: Long) = runBlocking { stills.render(time) }
+
+    val held = frame(outgoing, 3_466_667)
+    val after = asset("samples/balcony-after.mp4")
+    for (time in listOf(3_600_000L, 3_700_000L)) {
+      val incoming = frame(after, time - 2_500_000)
+      val separation = distance(held, incoming)
+      val fraction = (time - 3_500_000) / 300_000.0
+      val picture = frame(rendered, time)
+      val preview = paused(time)
+      assertTrue("Fixture sources must differ at $time", separation > 20)
+      for (image in listOf(picture, preview)) {
+        val fromHeld = distance(image, held)
+        val fromIncoming = distance(image, incoming)
+        assertTrue("Missing a dissolve input at $time: held $fromHeld, incoming $fromIncoming, separation $separation",
+          fromHeld > separation * fraction * .55 && fromIncoming > separation * (1 - fraction) * .55 &&
+            fromHeld + fromIncoming < separation + 14)
+      }
+      assertTrue("Paused dissolve differs from the exported frame at $time", distance(preview, picture) < 12)
+    }
+  }
+
+  @Test fun shortEmbeddedAudioKeepsItsPlacementAcrossTheNextShotAndMusic() {
+    fun tone(name: String): File {
+      val media = MediaItem.fromUri(Uri.fromFile(asset("$name.wav")))
+      val item = EditedMediaItem.Builder(media).setRemoveVideo(true).build()
+      val audio = EditedMediaItemSequence.withAudioFrom(listOf(item))
+      return encode(Composition.Builder(listOf(audio)).build(), "$name.m4a")
+    }
+    val first = File(directory, "gapped.mp4")
+    val firstVideo = encode(reel("gapped-source").build(), "first-video.mp4")
+    makeAudibleSource(firstVideo, tone("first"), first, 5_000_000, audioStartUs = 1_000_000)
+    verifyCadence(first, 150)
+    val next = File(directory, "tone.mp4")
+    val nextVideo = encode(reel("tone-source").build(), "next-video.mp4")
+    makeAudibleSource(nextVideo, tone("second"), next, 3_000_000)
+    verifyCadence(next, 90)
+    val audio = LocalMedia.probe(first, false)
+    assertEquals(1_000_000.0, audio.getValue("startUs"), 50_000.0)
+    assertEquals(2_000_000.0, audio.getValue("durationUs"), 90_000.0)
+    val rendered = export(reel("gapped-audio"))
+    verifyCadence(rendered, 240)
+    val levels = readAudio(rendered, intArrayOf(110, 440, 880), 250_000L..750_000L, 1_300_000L..2_700_000L,
+      3_400_000L..4_700_000L, 5_300_000L..7_700_000L)
+    for ((i, reading) in levels.withIndex()) {
+      val music = reading.amplitude(110)
+      val firstTone = reading.amplitude(440)
+      val nextTone = reading.amplitude(880)
+      assertTrue("Window $i amplitudes: music $music, first shot $firstTone, next shot $nextTone",
+        music in 0.025..0.055 &&
+          firstTone in (if (i == 1) 0.32..0.46 else 0.0..0.01) &&
+          nextTone in (if (i == 3) 0.13..0.22 else 0.0..0.01))
+    }
+  }
+}

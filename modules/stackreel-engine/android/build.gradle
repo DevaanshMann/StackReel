@@ -1,0 +1,37 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.stackreel.engine'
+version = '0.0.0'
+
+android {
+  namespace 'com.stackreel.engine'
+  sourceSets.main.assets.srcDir '../ios/Sources/StackReelComposition/Resources/Fonts'
+  defaultConfig.testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+  sourceSets.androidTest.assets.srcDir '../../../apps/mobile/assets'
+}
+
+def repo = file('../../..')
+def renderCases = layout.buildDirectory.dir('generated/androidTest/renderCases')
+def generateRenderCases = tasks.register('generateReelRenderCases', Exec) {
+  inputs.files(file('src/androidTest/render-cases.cjs'), fileTree("${repo}/templates/examples"),
+    fileTree("${repo}/apps/mobile/src") { include '**/*.ts' },
+    fileTree("${repo}/packages/core/dist"), fileTree("${repo}/packages/template-schema/dist"))
+  outputs.dir(renderCases)
+  commandLine 'node', '--conditions=import', file('src/androidTest/render-cases.cjs'), renderCases.get().asFile
+}
+android.sourceSets.androidTest.assets.srcDir(renderCases.get().asFile)
+tasks.matching { it.name.startsWith('merge') && it.name.endsWith('AndroidTestAssets') }.configureEach {
+  dependsOn generateRenderCases
+}
+
+dependencies {
+  // Keep the Media3 pipeline aligned with expo-video in the mobile app.
+  implementation 'androidx.media3:media3-transformer:1.9.1'
+  implementation 'androidx.media3:media3-effect:1.9.1'
+  implementation 'androidx.media3:media3-inspector:1.9.1'
+  androidTestImplementation 'androidx.test:runner:1.6.2'
+  androidTestImplementation 'junit:junit:4.13.2'
+}

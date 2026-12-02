@@ -23,7 +23,7 @@ export function SingleClipFramePanel({
   onClose: () => void;
   error?: string | undefined;
 }) {
-  const { height } = useWindowDimensions();
+  const { height, fontScale } = useWindowDimensions();
   const heading = useRef<ComponentRef<typeof Text>>(null);
   const focusedOnOpen = useRef(false);
 
@@ -34,14 +34,8 @@ export function SingleClipFramePanel({
     }
   }
 
-  return (
-    <ScrollView
-      testID="single-frame-panel"
-      style={[styles.panel, { maxHeight: height * 0.42 }]}
-      contentContainerStyle={styles.content}
-      onAccessibilityEscape={onClose}
-      alwaysBounceVertical={false}
-    >
+  const controls = (
+    <View style={styles.content}>
       <View style={styles.headingRow}>
         <Text ref={heading} accessible accessibilityRole="header" onLayout={focusHeadingOnOpen} style={styles.heading}>
           Clip framing
@@ -67,6 +61,25 @@ export function SingleClipFramePanel({
           {error}
         </Text>
       )}
+    </View>
+  );
+
+  // The editor already scrolls its tools with the footage at accessibility sizes.
+  if (fontScale > 1.5) {
+    return (
+      <View testID="single-frame-panel" style={styles.panel} onAccessibilityEscape={onClose}>
+        {controls}
+      </View>
+    );
+  }
+  return (
+    <ScrollView
+      testID="single-frame-panel"
+      style={[styles.panel, { maxHeight: height * 0.42 }]}
+      onAccessibilityEscape={onClose}
+      alwaysBounceVertical={false}
+    >
+      {controls}
     </ScrollView>
   );
 }

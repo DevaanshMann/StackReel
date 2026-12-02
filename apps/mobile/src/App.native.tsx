@@ -11,6 +11,7 @@ import {
   AccessibilityInfo,
   ActionSheetIOS,
   Alert,
+  BackHandler,
   Platform,
   Pressable,
   StyleSheet,
@@ -46,6 +47,7 @@ import { canvas as singleClipCanvas, exportCanvases } from "./clip-source";
 import type { ClipFrameRange, SingleClipFit, SingleClipResolution } from "./clip-source";
 import { clearDraftExport, restoreDraftExport, retainDraftExport } from "./draft-export";
 import { discardPickerCopy } from "./draft-files";
+import { saveExportToFolder } from "./save-export-to-folder";
 import { FootageTrim } from "./FootageTrim";
 import type { FootageProgress } from "./footage-import";
 import { startFootageDraft } from "./footage-import";
@@ -197,7 +199,7 @@ type Operation =
   | { kind: HistoryDirection }
   | { kind: "duplicate"; templateId: string; draftId: string }
   | { kind: "import-music"; source: MusicSource; relink: boolean }
-  | { kind: "clear-video" | "remove-music" | "share" | "save-photos" | "delete" }
+  | { kind: "clear-video" | "remove-music" | "share" | "save" | "delete" }
   | ExportJob;
 type Activity =
   | Exclude<Operation, ExportJob | ImportOperation>
@@ -1272,7 +1274,7 @@ export default function App() {
     try {
       if (!hasExportFile(outputUri)) return;
       if (!(await isAvailableAsync())) throw new Error("Sharing is unavailable on this device.");
-      if (isCurrentOperation(operation)) await shareAsync(outputUri, { UTI: "public.mpeg-4" });
+      if (isCurrentOperation(operation)) await shareAsync(outputUri, { UTI: "public.mpeg-4", mimeType: "video/mp4" });
     } catch (cause) {
       if (isCurrentOperation(operation)) {
         setFeedback({ kind: "error", message: errorMessage("Couldn’t share the MP4.", cause) });
@@ -1282,8 +1284,10 @@ export default function App() {
     }
   }
 
-  async function saveVideoToPhotos() {
-    const operation = { kind: "save-photos" } as const;
+  const saveToFolder = Platform.OS === "android" && Platform.Version < 30;
+
+  async function saveVideo() {
+    const operation = { kind: "save" } as const;
     if (!outputUri || activity?.kind !== "export-sheet" || !begin(operation, activity)) return;
 
     function reportResult(kind: Feedback["kind"], message: string) {
@@ -1294,6 +1298,12 @@ export default function App() {
 
     try {
       if (!hasExportFile(outputUri)) return;
+      if (saveToFolder) {
+        if (await saveExportToFolder(outputUri, projectTitle, () => isCurrentOperation(operation))) {
+          reportResult("status", "Saved to the selected folder.");
+        }
+        return;
+      }
       const { granted, canAskAgain } = await requestPermissionsAsync(true);
       if (!isCurrentOperation(operation)) return;
       if (!granted) {
@@ -1308,11 +1318,42 @@ export default function App() {
       await Asset.create(outputUri);
       reportResult("status", "Saved to Photos.");
     } catch (cause) {
-      reportResult("error", errorMessage("Couldn’t save the MP4 to Photos.", cause));
+      reportResult(
+        "error",
+        errorMessage(saveToFolder ? "Couldn’t save the MP4 to the folder." : "Couldn’t save the MP4 to Photos.", cause),
+      );
     } finally {
       finish(operation, activity);
     }
   }
+
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      const operation = activeOperation.current;
+      if (operation?.kind === "fullscreen") {
+        finish(operation);
+      } else if (operation) {
+        // Native pickers and modal inspectors handle their own Back request.
+        return true;
+      } else if (frameOpen) {
+        setFrameOpen(false);
+      } else if (mediaPanel) {
+        setMediaPanel(null);
+        editorScreenRef.current?.scrollToTop();
+      } else if (editor.kind !== "home") {
+        navigate(editor.home);
+      } else if (editor.filter) {
+        selectHomeTab("projects");
+      } else if (editor.tab !== "templates") {
+        selectHomeTab("templates");
+      } else {
+        return false;
+      }
+      return true;
+    });
+    return () => subscription.remove();
+  });
 
   if (editor.kind === "home") {
     const homeTab = editor.tab;
@@ -1408,7 +1449,7 @@ export default function App() {
   const clip = singleDraft.clip;
   const exportOperation = exporting
     ? activity
-    : activity?.kind === "save-photos" || activity?.kind === "share"
+    : activity?.kind === "save" || activity?.kind === "share"
       ? { kind: activity.kind }
       : null;
   const isExportSheetOpen = activity?.kind === "export-sheet" || exportOperation !== null;
@@ -1965,7 +2006,8 @@ export default function App() {
           onCancelExport={() => {
             if (exporting) void requestCancel(activity.id);
           }}
-          onSave={saveVideoToPhotos}
+          saveToFolder={saveToFolder}
+          onSave={saveVideo}
           onShare={shareVideo}
         />
       )}

@@ -26,7 +26,7 @@ export interface StackReelPreviewViewProps extends ViewProps {
   looping?: boolean;
   onReady?: (event: { nativeEvent: { durationSeconds: number } }) => void;
   onPositionChange?: (event: { nativeEvent: { positionSeconds: number } }) => void;
-  onError?: (event: { nativeEvent: { message: string } }) => void;
+  onError?: (event: { nativeEvent: { message: string; recoverable?: boolean } }) => void;
 }
 
 export interface StackReelPreviewViewRef {
@@ -43,6 +43,7 @@ interface StackReelEngineModule extends InstanceType<typeof NativeModule<EngineE
   probeAudio(uri: string): Promise<AudioMetadata>;
   exportMP4(source: string, exportId: string): Promise<{ uri: string }>;
   cancelExport(exportId: string): Promise<void>;
+  saveExportToDirectory(sourceUri: string, treeUri: string, baseName: string): Promise<string>;
 }
 
 const engine = requireNativeModule<StackReelEngineModule>("StackReelEngine");
@@ -66,6 +67,11 @@ export function exportMP4(source: string, exportId: string): Promise<{ uri: stri
 
 export function cancelExport(exportId: string): Promise<void> {
   return engine.cancelExport(exportId);
+}
+
+/** Saves a cached MP4 through an Android document provider selected by the user. */
+export function saveExportToDirectory(sourceUri: string, treeUri: string, baseName: string): Promise<string> {
+  return engine.saveExportToDirectory(sourceUri, treeUri, baseName);
 }
 
 export function addExportProgressListener(listener: (event: ExportProgress) => void): { remove(): void } {

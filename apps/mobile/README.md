@@ -224,7 +224,18 @@ Add `--device` to select a specific simulator or connected device. The command b
 generates the iOS project, compiles the native development build, and starts Metro. After the first install, use
 `pnpm --filter @stackreel/mobile start` for JavaScript and TypeScript development. Rebuild after changing native dependencies.
 
-Expo Go cannot load the StackReel engine. Android and web display an unsupported-platform screen. The generated
+## Run on Android
+
+Use a phone or emulator with a working graphics backend, the Android SDK, and JDK 17 or later. Run these commands from the repository root.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm --filter @stackreel/mobile android
+```
+
+The command builds the shared packages and installs the native editor on the selected Android device. Use the same sample workflow above to exercise drafts, playback and MP4 sharing.
+
+Both mobile platforms use a native Expo build. Web displays an unsupported-platform screen. The generated
 `apps/mobile/ios` and `apps/mobile/android` projects are ignored. To generate iOS project files without building, run
 `pnpm --filter @stackreel/mobile exec expo prebuild --platform ios --no-install`.
 

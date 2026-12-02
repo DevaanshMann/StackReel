@@ -1,18 +1,18 @@
 # StackReel privacy policy
 
-Last updated November 26, 2026
+Last updated December 1, 2026
 
-StackReel collects no data about the reels you edit. The iOS editor previews and exports your reel on your device without sending us your clips, music, captions, or editing activity. You don’t need a StackReel account. This policy covers the current iOS development build.
+StackReel collects no data about the reels you edit. The iOS and Android editors preview and export your reel on your device. Your clips, music, captions and editing activity stay on your device unless you choose to share them or use a cloud provider. You don’t need a StackReel account.
 
 ## Media and drafts
 
-You choose which videos to import from Photos or Files and which music to import from Files. If a file is stored in the cloud, its provider may download it to your device. For a template draft, StackReel saves copies of that media along with the draft name, captions, trims, and framing in the app’s storage. For each single-clip draft, StackReel saves a copy of the imported video and its trim, framing, and volume settings in app storage. Depending on your settings, device backups can include drafts and their media.
+You choose which videos to import from Photos or Files and which music to import from Files. If a file is stored in the cloud, its provider may download it to your device. StackReel copies the media you select into app storage and saves the draft’s name, shot order, captions, trims, framing and audio settings there. Depending on your settings, device backups can include drafts and their media.
 
-To remove a template draft, open **Projects**, tap **Delete** beside the draft, and confirm. To remove a single-clip draft, open it, tap **Delete draft**, and confirm. StackReel removes the saved edits and cleans up the draft’s media copies. If cleanup is interrupted, some files may remain in app storage. Deleting a draft leaves your originals, other drafts, previous backups, and any exports you saved or shared intact.
+To remove a template or multi-clip draft, open **Projects**, tap **Delete** beside the draft, and confirm. To remove a single-clip draft, open it, tap **Delete draft**, and confirm. StackReel removes the saved edits and cleans up the draft’s media copies. If cleanup is interrupted, some files may remain in app storage. Deleting a draft leaves your originals, other drafts, previous backups, and any exports you saved or shared intact.
 
 ## Exports and sharing
 
-StackReel keeps the latest completed MP4 for each exported draft in the app’s local cache so you can reopen the draft and share it later. Editing the reel or deleting the draft clears its cached export. iOS may also clear cached files to free space. **Save to Photos** requests permission to add the video to your library. If you use iCloud Photos, Apple may sync that copy. **Share MP4** opens the iOS share sheet. The app or service you choose can receive and keep the video.
+StackReel keeps the latest completed MP4 for each exported draft in the app’s local cache so you can reopen the draft and share it later. Editing the reel or deleting the draft clears its cached export. The operating system may also clear cached files to free space. **Save to Photos** adds the video to your media library and requests permission where the system requires it. Your photo service may sync that copy according to your settings. On Android 10 and earlier, **Save to folder** lets you choose a destination with the system folder picker. **Share MP4** opens the system share sheet. The app or service you choose can receive and keep the video.
 
 ## Development builds
 

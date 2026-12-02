@@ -3,7 +3,7 @@
 | Platform | Scope                                               | Acceptance                                                                                                                             |
 | -------- | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | iOS      | Template and multi-clip footage editing             | Passed the sample, blank-template and original-footage journeys on iPhone 17. The measured runs and decoded files are described below. |
-| Android  | Shared editor and native preview, import and export | In testing in [#232](https://github.com/DevaanshMann/StackReel/issues/232).                                                            |
+| Android  | Shared editor and native preview, import and export | Passed sample, blank-template and original-footage first exports on Pixel 7. Android 10 folder saving has its own result below.        |
 
 ## Balcony in bloom
 
@@ -21,7 +21,7 @@ Start from a terminated app in portrait. Open **Balcony in bloom**, seek to **0:
 | Edited shot’s source range      | 1.07–5.57 s              | 1.03–5.53 s              |
 | Output                          | 8 s, 1080 × 1920, 30 fps | 8 s, 1080 × 1920, 30 fps |
 
-A workspace change counts entry into or return from the editor, an editing sheet or the export sheet. Both times include XCTest synchronization, screenshot capture and encoding. The baseline opened a fresh copy of the sample in an existing library. Studio started with an empty library. An earlier Studio build took 228.31 seconds during concurrent builds and media processing. After the rendering context was shared, the next result was 59.96 seconds. The final 48.08-second run also included the accessibility layout correction.
+A workspace change counts entry into or return from the editor, an editing sheet or the export sheet. Both times include XCTest synchronization, screenshot capture and encoding. The baseline opened a fresh copy of the sample in an existing library. Studio started with an empty library. An earlier Studio build took 228.31 seconds during concurrent builds and media processing. After the rendering context was shared, the next result was 59.96 seconds. The 48.08-second Studio run also included the accessibility layout correction. After the native trim and hold correction, a second clean iPhone completed the same nine-tap edit in 145.62 seconds, including 96.49 seconds of encoding. Both edits returned to 0:05.0. These are individual simulator runs with different host loads.
 
 VoiceOver announced the playhead and moved it from 0:00.0 to 0:00.8 and back. At the largest Dynamic Type size, the editor scrolls vertically through footage and full-width tools. On the simulator, selecting the second shot, adjusting its trim by a frame, opening its text controls and returning to the timeline all succeeded. The saved draft survived cold launch, both inspectors discarded cancelled edits, and Undo and Redo restored the captions and trim. Export was disabled with a missing shot and recovered after relinking the original through Photos. The system share sheet opened, and saving to Photos preserved the MP4 bytes.
 
@@ -36,6 +36,34 @@ VoiceOver announced the playhead and moved it from 0:00.0 to 0:00.8 and back. At
 
 The multi-clip export decoded all 269 frames at 720 × 1280 and 30 fps. The two shots ran for 210 and 59 frames in the selected order. Settled editor previews differed from the decoded cut frames by 1.17 and 0.81 RGB levels out of 255 on average. Both Apple Photos playback and decoded audio checks passed. At one and five seconds the soundtrack correlated with its Daybreak source above 0.998.
 
+A second original-footage test used numbered source frames. At the five-second cut, the iOS MP4 shows the first retained Harbor frame, 037, and its edited caption. All 233 frames matched the original source counters, and Photos saved a byte-identical copy. [Decoded first frame at the cut](ios-trimmed-cut.jpg)
+
 The filled template exported 240 frames at 1080 × 1920 and 30 fps. At frame 150 the decoded video showed “AFTER” and the edited words “Our balcony blooms.” The reopened project retained the export, and the native share sheet offered Save to Files.
 
 [Photos selection, editing and export](ios-footage-reels.jpg) · [Edited footage and Photos playback](ios-footage-playback.jpg) · [Blank template, preview and export](ios-template-first-export.jpg)
+
+## Android
+
+The original Android entry displayed an unsupported-platform screen. It had no sample editor or export to time.
+
+On a Pixel 7 emulator running API 36, a clean user profile opened Balcony in bloom from a terminated app. Tapping the painted words at five seconds opened the bottom caption. QA changed its text, advanced the second shot’s source trim by one frame, added Daybreak and produced a shareable MP4 in **95.32 seconds**, including **10.64 seconds** to encode it. The Android chooser received a video, and the media library contained the finished 8,885,229-byte file.
+
+All 240 H.264 frames decoded at 1080 × 1920 and 30 fps. The silent-source sample acquired an AAC track after Daybreak was added. Its decoded waveform correlated with the selected track at 0.9994. Both the reopened inline and expanded preview showed the edited After shot at five seconds, with luma correlation of 0.988 against the exported frame. Playback reached the final After frame and a second Play restarted the Before shot. In the editor audition, the unmuted recording matched Daybreak and the muted interval was silent.
+
+A full comparison paired all 240 presentation timestamps in the 360 × 640 playback movie with the 1080 × 1920 export. A higher playback bitrate reduced the mean RGB difference from 7.42 to 4.75 levels out of 255 and improved the worst-frame luma correlation from 0.888 to 0.947. Both audio tracks decoded to the same 353,216 stereo sample frames.
+
+A timed original-footage run reached a shareable MP4 in **119.90 seconds** from cold launch and opened the Android chooser at **123.28 seconds**. An earlier run took 192.37 seconds to the file and 195.59 to the chooser, including a first-use keyboard tutorial and re-entering the caption. Both runs included the system media picker, editing and encoding. A subsequent first launch on a fresh guest, including the Photos notice, trim, reorder, caption and Daybreak, reached MP4 ready in **97.97 seconds** and the system chooser in **100.98 seconds**.
+
+The original-footage run used two videos selected in the system picker. The editor moved the empty balcony before the planted one, trimmed one frame from the planted shot, added its caption and mixed Daybreak. All 389 exported frames matched the selected order and source trim. The MP4 cut from empty-balcony frame 179 to planted-balcony frame 1 at exactly six seconds. The 0:09.0 preview in the reopened draft showed the saved caption, and the MP4 retained its soundtrack.
+
+On the empty Before / After template, two separate Photos selections filled the blank shots. A cold run reached MP4 ready in **52.48 seconds** and opened the chooser at **55.26 seconds**. An earlier attempt included an Android system dialog and a guest reboot and reached the chooser at 244.54 seconds.
+
+A separately tested duplicate detected a missing clip, kept the warning when replacement was cancelled, and rejected a source too short for the saved range. Relinking the original preserved the trim through cold launch. Force-stopping a re-export during encoding also preserved the previous MP4 byte for byte.
+
+With TalkBack and touch exploration enabled, real swipes on the focused playhead moved it from 0:05.0 to 0:05.8 and back. At 2× font scale, the editor, trim controls and export actions remained reachable. Opening caption, trim and music controls and applying or cancelling at 0:05.0 preserved the visible moment.
+
+On Android 10, **Save to folder** used the selected directory with broad storage access denied. Force-stopping a 256 MiB copy left only a partial staging file. A retry removed it and published a byte-identical video without replacing existing movies. This legacy emulator rejected standalone H.264 encoding at 720p and 1080p, so the folder test used a retained Android-rendered MP4. The complete edit and encode runs above used API 36.
+
+The 720p hard-cut test checked both sides of each cut against the originals. All 120 frames showed the correct shot. The quarter-speed fixture retained the outgoing picture through output frame 11 and began the incoming shot on frame 12. A numbered 24 fps input also matched the paused frame on every tick of the 30 fps export.
+
+[Android Studio](android-studio-home.jpg) · [Paused Android editor](android-reel-editor.jpg) · [Android video chooser](android-share-reel.jpg)

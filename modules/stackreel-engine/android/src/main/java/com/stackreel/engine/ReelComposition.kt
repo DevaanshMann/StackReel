@@ -1,0 +1,475 @@
+package com.stackreel.engine
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.net.Uri
+import android.util.Pair as AndroidPair
+import androidx.media3.common.C
+import androidx.media3.common.Effect
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.MediaItem
+import androidx.media3.common.OverlaySettings
+import androidx.media3.common.VideoCompositorSettings
+import androidx.media3.common.util.Clock
+import androidx.media3.common.util.Size
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.GainProcessor
+import androidx.media3.common.audio.SpeedProvider
+import androidx.media3.effect.Crop
+import androidx.media3.effect.OverlayEffect
+import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.inspector.FrameExtractor
+import androidx.media3.effect.Presentation
+import androidx.media3.effect.SpeedChangeEffect
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultAssetLoaderFactory
+import androidx.media3.transformer.DefaultDecoderFactory
+import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.EditedMediaItemSequence
+import androidx.media3.transformer.Effects
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.security.MessageDigest
+import kotlin.math.abs
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
+
+internal fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
+internal val JSONObject.start get() = getLong("startUs")
+internal val JSONObject.end get() = getLong("endUs")
+internal fun JSONObject.f(key: String) = getDouble(key).toFloat()
+
+// The inspector returns SDR video code values. Media3's image loader interprets PNG
+// samples as sRGB, so convert through linear light before saving a retained picture.
+private val videoToSrgb = IntArray(256) { value ->
+  val signal = value / 255.0
+  val linear = if (signal < 0.0812) signal / 4.5 else ((signal + 0.099) / 1.099).pow(1.0 / 0.45)
+  val srgb = if (linear <= 0.0031308) 12.92 * linear else 1.055 * linear.pow(1.0 / 2.4) - 0.055
+  (srgb * 255).roundToInt().coerceIn(0, 255)
+}
+
+private fun forSrgbImage(frame: Bitmap): Bitmap {
+  val row = IntArray(frame.width)
+  for (y in 0 until frame.height) {
+    frame.getPixels(row, 0, row.size, 0, y, row.size, 1)
+    for (x in row.indices) {
+      val pixel = row[x]
+      val red = videoToSrgb[pixel ushr 16 and 255]
+      val green = videoToSrgb[pixel ushr 8 and 255]
+      val blue = videoToSrgb[pixel and 255]
+      row[x] = android.graphics.Color.argb(pixel ushr 24, red, green, blue)
+    }
+    frame.setPixels(row, 0, row.size, 0, y, row.size, 1)
+  }
+  return frame
+}
+
+internal fun reelEncoder(context: Context): Transformer.Builder {
+  val decoders = DefaultDecoderFactory.Builder(context).setEnableDecoderFallback(true).build()
+  return Transformer.Builder(context)
+    .setAssetLoaderFactory(DefaultAssetLoaderFactory(context, decoders, Clock.DEFAULT, null))
+    .setVideoMimeType(MimeTypes.VIDEO_H264).setAudioMimeType(MimeTypes.AUDIO_AAC)
+}
+
+/** Resolves a single timeline for paused frames, playback and MP4 export. */
+internal class ReelComposition(context: Context, source: String, maxOutputWidth: Int? = null) {
+  private val json = JSONObject(source)
+  private val plan = json.getJSONObject("plan")
+  private val assets = json.getJSONObject("assets")
+  private val canvas = plan.getJSONObject("canvas")
+  val width = canvas.getInt("width")
+  val height = canvas.getInt("height")
+  val outputWidth = minOf(width, maxOutputWidth ?: width)
+  val outputHeight = if (outputWidth == width) height else (outputWidth * height / width / 2) * 2
+  val durationUs = plan.getLong("durationUs")
+  val fps = canvas.getInt("fps")
+  val layers = plan.getJSONArray("layers").objects()
+  val videos = layers.filter { it.getString("kind") == "video" }.sortedBy { it.start }
+  val transitions = plan.getJSONArray("transitions").objects()
+  private val application = context.applicationContext
+
+  init {
+    require(plan.getInt("renderPlanVersion") == 1 && width > 0 && height > 0 && fps > 0 && durationUs > 0) {
+      "Unsupported render plan."
+    }
+    require(layers.all { it.getString("kind") in setOf("video", "text") }) { "Unsupported visual layer." }
+    require(videos.map { it.getString("trackId") }.distinct().size <= 1) {
+      "Layered video tracks are not supported by this editor."
+    }
+    require(transitions.all { it.getString("type") in setOf("slide", "crossfade") }) { "Unsupported transition." }
+  }
+
+  val videoLanes: List<List<JSONObject>> = run {
+    val videoLanes = mutableListOf<MutableList<JSONObject>>()
+    for (layer in videos) {
+      val lane = videoLanes.firstOrNull { it.last().end <= layer.start } ?: mutableListOf<JSONObject>().also(videoLanes::add)
+      lane.add(layer)
+    }
+    if (videoLanes.isEmpty()) videoLanes.add(mutableListOf())
+    videoLanes
+  }
+  val compositor = ShotCompositor(outputWidth, outputHeight, videoLanes, transitions)
+  val background: Int get() = reelColor(canvas.getString("background"))
+
+  fun file(layer: JSONObject): File = LocalMedia.file(assets.getString(layer.getJSONObject("source").getString("assetUri")))
+
+  private fun holdStart(layer: JSONObject): Long {
+    val source = layer.getJSONObject("source")
+    if (source.getString("afterEnd") != "hold") return layer.end
+    val playable = (source.getLong("sourceEndUs") - source.getLong("sourceStartUs")) / source.getDouble("rate")
+    return (layer.start + playable.roundToLong()).coerceAtMost(layer.end)
+  }
+
+  fun assetVersions(): String = assets.keys().asSequence().sorted().joinToString("|") { id ->
+    val path = Uri.parse(assets.getString(id)).path
+    val asset = path?.let(::File)
+    "$id:${asset?.length()}:${asset?.lastModified()}"
+  }
+
+  // Ordinary footage cuts can play straight from source, including long camera rolls.
+  val directPlayback = videoLanes.size == 1 && videos.isNotEmpty() && transitions.isEmpty() &&
+    videos.first().start == 0L && videos.last().end == durationUs &&
+    videos.zipWithNext().all { (a, b) -> a.end == b.start } &&
+    videos.all { holdStart(it) == it.end && it.getLong("fadeInUs") == 0L && it.getLong("fadeOutUs") == 0L && it.f("opacity") == 1f }
+
+  fun build(direct: Boolean = false): Composition {
+    // Media3 uses the primary stream for frame timestamps. A small invisible image supplies
+    // the authored cadence even when the other streams mix 24, 30, 60 or variable-rate footage.
+    val sequences = mutableListOf<EditedMediaItemSequence>()
+    if (!direct) {
+      val clock = stillFile("frame-clock") { Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888) }
+      sequences.add(EditedMediaItemSequence.withVideoFrom(listOf(imageItem(clock, durationUs, emptyList()))))
+    }
+    for (lane in videoLanes) {
+      val sequence = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_VIDEO))
+      var time = 0L
+      for (layer in lane) {
+        if (time < layer.start) addBlack(sequence, layer.start - time)
+        addMedia(sequence, layer, layer.end, true, directPlayback = direct)
+        time = layer.end
+      }
+      if (time < durationUs) addBlack(sequence, durationUs - time)
+      sequences.add(sequence.build())
+    }
+
+    // Allocate overlapping music and clip audio to separate sequences and reuse lanes across cuts.
+    data class Lane(val sequence: EditedMediaItemSequence.Builder, var end: Long)
+    val lanes = mutableListOf<Lane>()
+    val audioRanges = mutableMapOf<File, LongRange?>()
+    for (entry in plan.getJSONArray("audio").objects().sortedBy { it.start }) {
+      if (entry.getDouble("gainDb") <= -60) continue
+      val asset = file(entry)
+      if (!audioRanges.containsKey(asset)) {
+        audioRanges[asset] = runCatching {
+          val track = LocalMedia.probe(asset, false)
+          val first = track.getValue("startUs").toLong()
+          first until first + track.getValue("durationUs").toLong()
+        }.getOrNull()
+      }
+      val range = audioRanges[asset]
+      if (range == null) {
+        require(entry.getString("kind") == "video") { "This audio file has no playable track." }
+        continue
+      }
+      val lane = lanes.firstOrNull { it.end <= entry.start } ?: Lane(
+        EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO)), 0L
+      ).also { lanes.add(it) }
+      if (entry.start > lane.end) lane.sequence.addGap(entry.start - lane.end)
+      lane.end = addMedia(lane.sequence, entry, entry.end, false, range)
+    }
+    sequences.addAll(lanes.map { it.sequence.build() })
+
+    val captions = if (layers.any { it.getString("kind") == "text" }) listOf(OverlayEffect(listOf(ReelOverlay(application, this))))
+      else emptyList()
+    return Composition.Builder(sequences)
+      .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
+      .apply { if (!direct) setVideoCompositorSettings(compositor) }
+      .setEffects(Effects(emptyList(), captions))
+      .build()
+  }
+
+  private fun addMedia(sequence: EditedMediaItemSequence.Builder, layer: JSONObject, until: Long, video: Boolean,
+                       audioRange: LongRange? = null, directPlayback: Boolean = false): Long {
+    val source = layer.getJSONObject("source")
+    val asset = file(layer)
+    val start = source.getLong("sourceStartUs")
+    val end = source.getLong("sourceEndUs")
+    val rate = source.getDouble("rate")
+    require(rate.isFinite() && rate > 0 && end > start && until > layer.start) { "Invalid media timing." }
+    val cycle = ((end - start) / rate).roundToLong().coerceAtLeast(1)
+    val visualEffects = if (video) framing(layer) else emptyList()
+    val duration = until - layer.start
+    if (video) {
+      val first = LocalMedia.videoFrame(asset, start, start, end)
+      if (first < start) {
+        // Both trim boundaries fall between source timestamps. The compositor
+        // receives the picture already on screen for the exact authored duration.
+        val representative = retainedImage(asset, layer, first, visualEffects)
+        sequence.addItem(imageItem(representative, duration, emptyList()))
+        return until
+      }
+    }
+    if (video && source.getString("afterEnd") == "hold" && duration - cycle > 500) {
+      addVideo(sequence, layer, asset, start, end, rate, visualEffects, directPlayback)
+      val holdAt = layer.start + cycle
+      val id = layer.getString("id")
+      val animatedHold = layer.optLong("fadeOutUs") > 0 || holdAt - layer.start < layer.optLong("fadeInUs") ||
+        transitions.any { it.end > holdAt && (it.optString("toLayerId") == id || it.optString("fromLayerId") == id) }
+      if (until == durationUs && !animatedHold) {
+        // Media3 retains the last decoded secondary texture until its primary clock ends.
+        return until
+      }
+      // A following cut or a transform during the hold needs timestamped frames of its own.
+      val last = LocalMedia.videoFrame(asset, end - 1, start, end)
+      val still = retainedImage(asset, layer, last, visualEffects)
+      sequence.addItem(imageItem(still, duration - cycle, emptyList()))
+      return until
+    }
+
+    var time = layer.start
+    do {
+      if (Thread.currentThread().isInterrupted) throw InterruptedException("Composition preparation was cancelled.")
+      val length = minOf(cycle, until - time)
+      val cutEnd = minOf(end, start + (length * rate).roundToLong()).coerceAtLeast(start + 1)
+      val first = maxOf(start, audioRange?.first ?: start)
+      val last = minOf(cutEnd, audioRange?.let { it.last + 1 } ?: cutEnd)
+      if (last <= first) {
+        sequence.addGap(length)
+      } else {
+        val head = ((first - start) / rate).roundToLong()
+        val tail = ((cutEnd - last) / rate).roundToLong()
+        if (head > 0) sequence.addGap(head)
+        val audioEffects: List<AudioProcessor> = if (video) emptyList() else buildList {
+          val boostDb = layer.getDouble("gainDb")
+          if (boostDb > 0) add(ReelBoost(10.0.pow(boostDb.coerceAtMost(12.0) / 20)))
+          add(GainProcessor(ReelGain(layer, time + head)))
+        }
+        if (video) addVideo(sequence, layer, asset, first, last, rate, visualEffects, directPlayback)
+        else sequence.addItem(clippedItem(asset, first, last, rate, false, Effects(audioEffects, emptyList())))
+        if (tail > 0) sequence.addGap(tail)
+      }
+      time += length
+    } while (time < until && source.getString("afterEnd") == "loop")
+    return time
+  }
+
+  private fun addVideo(sequence: EditedMediaItemSequence.Builder, layer: JSONObject, asset: File,
+                       start: Long, end: Long, rate: Double, effects: List<Effect>, directPlayback: Boolean) {
+    val first = LocalMedia.videoFrame(asset, start, start, end)
+    val retimed = abs(rate - 1) > 0.0001
+    fun offset(pts: Long) = ((pts - start) / rate).roundToLong()
+    // The final partial repetition of a loop can fit between two source samples.
+    if (first < start) {
+      sequence.addItem(imageItem(retainedImage(asset, layer, first, effects), offset(end).coerceAtLeast(1), emptyList()))
+      return
+    }
+    val tail = LocalMedia.cutTail(asset, start, end, (rate * 1_000_000 / fps).roundToLong())
+    val prefixEnd = tail.firstOrNull() ?: end
+    // The speed effect anchors at its first decoded picture. When trim-in falls
+    // between samples, keep that picture visible through the scaled leading interval
+    // and stream from its actual timestamp, preserving the authored source clock.
+    val streamStart = if (retimed) first else start
+    val lead = offset(streamStart)
+    if (lead > 0) {
+      sequence.addItem(imageItem(retainedImage(asset, layer, first, effects), lead, emptyList()))
+    }
+    val hasPrefix = first < prefixEnd
+    if (hasPrefix) {
+      // A one-picture prefix has no motion to stream. Keep its authored interval.
+      val singleAtSpeed = retimed &&
+        LocalMedia.videoFrame(asset, prefixEnd - 1, streamStart, prefixEnd) == first
+      if (singleAtSpeed) {
+        val picture = retainedImage(asset, layer, first, effects)
+        sequence.addItem(imageItem(picture, (offset(prefixEnd) - lead).coerceAtLeast(1),
+          emptyList(), if (tail.isEmpty()) fps else 1))
+      } else {
+        // Transformer.setSpeed installs an A/V-synchronized effect that waits for
+        // audio callbacks. This video-only sequence has no audio processor to drive it.
+        // CompositionPlayer applies the speed on its media source during live playback.
+        val independentSpeed = !directPlayback && retimed
+        val videoEffects = if (independentSpeed) listOf(SpeedChangeEffect(rate.toFloat())) + effects else effects
+        sequence.addItem(clippedItem(asset, streamStart, prefixEnd, if (independentSpeed) 1.0 else rate,
+          true, Effects(emptyList(), videoEffects)))
+      }
+    }
+    // Restore only reordered pictures at the boundary from the unclipped decoder.
+    // Each keeps its original presentation timestamp relative to the trimmed source.
+    for ((index, pts) in tail.withIndex()) {
+      val at = if (index == 0 && !hasPrefix) lead else offset(pts)
+      val next = offset(tail.getOrNull(index + 1) ?: end)
+      if (next > at) {
+        val picture = retainedImage(asset, layer, pts, effects)
+        val frameRate = if (index == tail.lastIndex) fps else 1
+        sequence.addItem(imageItem(picture, next - at, emptyList(), frameRate))
+      }
+    }
+  }
+
+  private fun retainedImage(asset: File, layer: JSONObject, pts: Long, effects: List<Effect>): File {
+    val key = listOf("held-v3-srgb", asset.path, asset.length(), asset.lastModified(), pts,
+      layer.getString("fit"), layer.getJSONObject("cropPx"), outputWidth, outputHeight).joinToString("|")
+    return stillFile(key) {
+      FrameExtractor.Builder(application, MediaItem.fromUri(Uri.fromFile(asset)))
+        .setSeekParameters(SeekParameters.EXACT).setEffects(effects).build().use {
+          forSrgbImage(it.getFrame(pts / 1000).get().bitmap)
+        }
+    }
+  }
+
+  private fun clippedItem(asset: File, start: Long, end: Long, rate: Double, video: Boolean, effects: Effects): EditedMediaItem {
+    val clip = MediaItem.ClippingConfiguration.Builder().setStartPositionUs(start).setEndPositionUs(end).build()
+    val media = MediaItem.Builder().setUri(Uri.fromFile(asset)).setClippingConfiguration(clip).build()
+    val item = EditedMediaItem.Builder(media).setDurationUs(end)
+      .setRemoveAudio(video).setRemoveVideo(!video).setEffects(effects)
+    if (abs(rate - 1) > 0.0001) {
+      item.setSpeed(object : SpeedProvider {
+        override fun getSpeed(timeUs: Long) = rate.toFloat()
+        override fun getNextSpeedChangeTimeUs(timeUs: Long) = C.TIME_UNSET
+      })
+    }
+    return item.build()
+  }
+
+  fun framing(layer: JSONObject): List<Effect> {
+    val src = layer.getJSONObject("sourceSize")
+    val crop = layer.getJSONObject("cropPx")
+    val w = src.f("width")
+    val h = src.f("height")
+    val layout = when (layer.getString("fit")) {
+      "cover" -> Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
+      "contain" -> Presentation.LAYOUT_SCALE_TO_FIT
+      "fill" -> Presentation.LAYOUT_STRETCH_TO_FIT
+      else -> error("Unsupported footage fit.")
+    }
+    return listOf(
+      Crop(2 * crop.f("x") / w - 1, 2 * (crop.f("x") + crop.f("width")) / w - 1,
+        1 - 2 * (crop.f("y") + crop.f("height")) / h, 1 - 2 * crop.f("y") / h),
+      Presentation.createForWidthAndHeight(outputWidth, outputHeight, layout)
+    )
+  }
+
+  private fun imageItem(file: File, duration: Long, effects: List<Effect>, frameRate: Int = fps): EditedMediaItem {
+    val media = MediaItem.Builder().setUri(Uri.fromFile(file)).setImageDurationMs(((duration + 500) / 1000).coerceAtLeast(1)).build()
+    return EditedMediaItem.Builder(media).setDurationUs(duration).setFrameRate(frameRate).setRemoveAudio(true)
+      .setEffects(Effects(emptyList(), effects)).build()
+  }
+
+  private fun addBlack(sequence: EditedMediaItemSequence.Builder, duration: Long) {
+    val color = canvas.getString("background")
+    val file = stillFile(color) { Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).apply { eraseColor(reelColor(color)) } }
+    sequence.addItem(imageItem(file, duration, listOf(Presentation.createForWidthAndHeight(outputWidth, outputHeight,
+      Presentation.LAYOUT_STRETCH_TO_FIT))))
+  }
+
+  private fun stillFile(key: String, frame: () -> Bitmap): File {
+    val directory = File(application.cacheDir, "StackReelStills").apply { mkdirs() }
+    val name = MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).joinToString("") { "%02x".format(it) }
+    val target = File(directory, "$name.png")
+    if (target.isFile) return target
+    val temporary = File.createTempFile("frame", ".png", directory)
+    try {
+      val bitmap = frame()
+      try {
+        temporary.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+      } finally {
+        bitmap.recycle()
+      }
+      check(temporary.renameTo(target) || target.isFile)
+    } finally {
+      temporary.delete()
+    }
+    return target
+  }
+}
+
+internal class ShotCompositor(
+  private val width: Int, private val height: Int,
+  private val lanes: List<List<JSONObject>>, private val transitions: List<JSONObject>
+) : VideoCompositorSettings {
+  private val hidden = object : OverlaySettings { override fun getAlphaScale() = 0f }
+  private val opaque = object : OverlaySettings {}
+  private val laneIndices = lanes.flatMapIndexed { index, shots ->
+    shots.map { it.getString("id") to index }
+  }.toMap()
+
+  override fun getOutputSize(inputSizes: List<Size>) = Size(width, height)
+
+  override fun getOverlaySettings(inputId: Int, presentationTimeUs: Long): OverlaySettings {
+    if (inputId == 0) return hidden
+    val lane = inputId - 1
+    val shot = lanes.getOrNull(lane)?.firstOrNull { presentationTimeUs in it.start until it.end } ?: return hidden
+    val id = shot.getString("id")
+    var opacity = shot.f("opacity") * minOf(ramp(presentationTimeUs - shot.start, shot.optLong("fadeInUs")),
+      ramp(shot.end - presentationTimeUs, shot.optLong("fadeOutUs")))
+    var x = 0f
+    var y = 0f
+    val transition = transitions.firstOrNull { presentationTimeUs in it.start until it.end &&
+      (it.getString("toLayerId") == id || it.optString("fromLayerId") == id) }
+    if (transition != null) {
+      val fraction = ramp(presentationTimeUs - transition.start, transition.end - transition.start)
+      val incoming = transition.getString("toLayerId") == id
+      if (transition.getString("type") == "slide") {
+        val (dx, dy) = slideTravel(transition)
+        val position = if (incoming) fraction - 1 else fraction
+        x = 2 * dx * position
+        y = -2 * dy * position
+      } else {
+        // The earlier registered input draws on top. Fade that input only so the sum of
+        // the two moving shots stays at full opacity through the dissolve.
+        val other = if (incoming) transition.optString("fromLayerId") else transition.getString("toLayerId")
+        if (lane <= (laneIndices[other] ?: Int.MAX_VALUE)) opacity *= if (incoming) fraction else 1 - fraction
+      }
+    }
+    if (opacity == 1f && x == 0f && y == 0f) return opaque
+    return object : OverlaySettings {
+      override fun getAlphaScale() = opacity.coerceIn(0f, 1f)
+      override fun getBackgroundFrameAnchor() = AndroidPair(x, y)
+    }
+  }
+
+  private fun ramp(elapsed: Long, duration: Long) = if (duration <= 0) 1f else (elapsed.toFloat() / duration).coerceIn(0f, 1f)
+}
+
+internal fun slideTravel(transition: JSONObject) = when (transition.optString("direction")) {
+  "right" -> 1f to 0f
+  "up" -> 0f to -1f
+  "down" -> 0f to 1f
+  else -> -1f to 0f
+}
+
+private class ReelGain(entry: JSONObject, val timelineStart: Long) : GainProcessor.GainProvider {
+  val start = entry.start
+  val end = entry.end
+  val gain = 10.0.pow(entry.getDouble("gainDb") / 20).coerceAtMost(1.0)
+  val fadeIn = entry.optLong("fadeInUs")
+  val fadeOut = entry.optLong("fadeOutUs")
+  val duck = entry.optJSONObject("ducking")
+  val regions = duck?.getJSONArray("regions")?.objects()?.map { it.start to it.end }.orEmpty()
+  val ramp = duck?.getLong("rampUs")?.toDouble() ?: 0.0
+  val reduction = 1 - 10.0.pow((duck?.getDouble("gainDb") ?: 0.0) / 20)
+  val constantUnity = gain == 1.0 && fadeIn == 0L && fadeOut == 0L && regions.isEmpty()
+
+  override fun getGainFactorAtSamplePosition(position: Long, sampleRate: Int): Float {
+    // Media3 applies item speed before this processor. PCM positions are already
+    // on the output timeline used by the fades and ducking regions.
+    val time = timelineStart + position * 1_000_000.0 / sampleRate
+    val amount = minOf(if (fadeIn > 0) (time - start) / fadeIn else 1.0,
+      if (fadeOut > 0) (end - time) / fadeOut else 1.0).coerceIn(0.0, 1.0)
+    var ducking = 0.0
+    for ((left, right) in regions) {
+      val level = if (ramp == 0.0) { if (time >= left && time < right) 1.0 else 0.0 }
+      else minOf(0.5 + (time - left) / ramp, 0.5 + (right - time) / ramp).coerceIn(0.0, 1.0)
+      ducking = maxOf(ducking, level)
+    }
+    return (gain * amount * (1 - ducking * reduction)).toFloat()
+  }
+
+  override fun isUnityUntil(position: Long, sampleRate: Int): Long = when {
+    constantUnity -> C.TIME_END_OF_SOURCE
+    getGainFactorAtSamplePosition(position, sampleRate) == 1f -> position + 1
+    else -> C.TIME_UNSET
+  }
+}
