@@ -11,6 +11,7 @@ import {
   AccessibilityInfo,
   ActionSheetIOS,
   Alert,
+  BackHandler,
   Platform,
   Pressable,
   StyleSheet,
@@ -1272,7 +1273,7 @@ export default function App() {
     try {
       if (!hasExportFile(outputUri)) return;
       if (!(await isAvailableAsync())) throw new Error("Sharing is unavailable on this device.");
-      if (isCurrentOperation(operation)) await shareAsync(outputUri, { UTI: "public.mpeg-4" });
+      if (isCurrentOperation(operation)) await shareAsync(outputUri, { UTI: "public.mpeg-4", mimeType: "video/mp4" });
     } catch (cause) {
       if (isCurrentOperation(operation)) {
         setFeedback({ kind: "error", message: errorMessage("Couldn’t share the MP4.", cause) });
@@ -1313,6 +1314,34 @@ export default function App() {
       finish(operation, activity);
     }
   }
+
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      const operation = activeOperation.current;
+      if (operation?.kind === "fullscreen") {
+        finish(operation);
+      } else if (operation) {
+        // Native pickers and modal inspectors handle their own Back request.
+        return true;
+      } else if (frameOpen) {
+        setFrameOpen(false);
+      } else if (mediaPanel) {
+        setMediaPanel(null);
+        editorScreenRef.current?.scrollToTop();
+      } else if (editor.kind !== "home") {
+        navigate(editor.home);
+      } else if (editor.filter) {
+        selectHomeTab("projects");
+      } else if (editor.tab !== "templates") {
+        selectHomeTab("templates");
+      } else {
+        return false;
+      }
+      return true;
+    });
+    return () => subscription.remove();
+  });
 
   if (editor.kind === "home") {
     const homeTab = editor.tab;
