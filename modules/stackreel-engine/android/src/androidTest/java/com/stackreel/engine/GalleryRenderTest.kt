@@ -155,7 +155,7 @@ class GalleryRenderTest {
     return Color.alpha(c) > 200 && minOf(Color.red(c), Color.green(c), Color.blue(c)) > 205
   }
 
-  private fun verifyCadence(file: File, frameCount: Int, fps: Int = 30) {
+  private fun videoTimes(file: File): List<Long> {
     val extractor = MediaExtractor()
     try {
       extractor.setDataSource(file.path)
@@ -167,12 +167,17 @@ class GalleryRenderTest {
         times.add(extractor.sampleTime)
         extractor.advance()
       }
-      assertEquals("Expected every frame on the $fps fps timeline", frameCount, times.size)
-      for ((index, time) in times.sorted().withIndex()) {
-        assertTrue("Unexpected PTS $time for frame $index", abs(time - index * 1_000_000L / fps) < 1_000)
-      }
+      return times.sorted()
     } finally {
       extractor.release()
+    }
+  }
+
+  private fun verifyCadence(file: File, frameCount: Int, fps: Int = 30) {
+    val times = videoTimes(file)
+    assertEquals("Expected every frame on the $fps fps timeline", frameCount, times.size)
+    for ((index, time) in times.withIndex()) {
+      assertTrue("Unexpected PTS $time for frame $index", abs(time - index * 1_000_000L / fps) < 1_000)
     }
   }
 
@@ -455,6 +460,46 @@ class GalleryRenderTest {
     assertEquals("Paused selection should match its one-frame export", exported, paused)
   }
 
+  @Test fun halfSpeedFootageKeepsItsMovingFramesAndEmbeddedAudioCueInTime() {
+    val video = File(directory, "counting.mp4")
+    writeNumberedVideo(video)
+    val cue = MediaItem.fromUri(Uri.fromFile(asset("speed-cue.wav")))
+    val audio = EditedMediaItemSequence.withAudioFrom(listOf(EditedMediaItem.Builder(cue).setRemoveVideo(true).build()))
+    val sound = encode(Composition.Builder(listOf(audio)).build(), "cue.m4a")
+    val source = File(directory, "numbered.mp4")
+    makeAudibleSource(video, sound, source, 1_000_000)
+    val original = audioPeaks(source, 100_000L..200_000L, 380_000L..520_000L, 750_000L..900_000L)
+    assertTrue("Original cue is audible only in the middle of its source: $original",
+      original[0] < .02 && original[1] > .2 && original[2] < .02)
+
+    val plan = reel("half-speed", 270)
+    val stills = ReelStill(context, plan)
+    val rendered = export(plan)
+    verifyCadence(rendered, 60)
+    val differences = mutableListOf<String>()
+    for (tick in 0 until 60) {
+      val time = (tick * 1_000_000.0 / 30).roundToLong()
+      val expected = (tick * 24.0 / 60).roundToInt().coerceAtMost(23)
+      val paused = sourceFrameNumber(runBlocking { stills.render(time) })
+      val exported = sourceFrameNumber(frame(rendered, time))
+      if (paused != expected || exported != expected) {
+        differences.add("tick $tick expected $expected, paused $paused, exported $exported")
+      }
+    }
+    val levels = audioPeaks(rendered, 350_000L..480_000L, 760_000L..1_030_000L, 1_400_000L..1_650_000L)
+    assertTrue("Source cue at 0.3–0.6 s should play at 0.6–1.2 s at half speed: $levels",
+      levels[0] < .02 && levels[1] > .2 && levels[2] < .02)
+    assertTrue("Half-speed source identities disagree: ${differences.joinToString()}", differences.isEmpty())
+
+    val faded = encode(reel("half-speed-fade", 270).build(), "faded.mp4")
+    val windows = arrayOf(740_000L..810_000L, 1_000_000L..1_070_000L)
+    val baseline = audioPeaks(rendered, *windows)
+    val ramped = audioPeaks(faded, *windows)
+    val ratios = ramped.zip(baseline) { withFade, withoutFade -> withFade / withoutFade }
+    assertTrue("A 1.6 s gain ramp should reach half volume near 0.8 s and two thirds at 1.07 s: $ratios",
+      ratios[0] in .44..0.56 && ratios[1] in .59..0.73)
+  }
+
   @Test fun changingTrimInSelectsTheCorrectSourceInBothPreviewCacheOrders() {
     val first = File(directory, "numbered.mp4")
     writeNumberedVideo(first)
@@ -479,6 +524,41 @@ class GalleryRenderTest {
     val trimFirst = read(second, true)
     assertEquals("Full then trimmed", listOf(2, 3), fullFirst)
     assertEquals("Trimmed then full", listOf(3, 2), trimFirst)
+  }
+
+  @Test fun offGridQuarterSpeedTrimKeepsItsOriginalFrameClockThroughTheNextCut() {
+    val numbered = File(directory, "numbered.mp4")
+    writeNumberedVideo(numbered)
+    val plan = reel("off-grid-speed", 270)
+    val stills = ReelStill(context, plan)
+    val rendered = export(plan)
+    verifyCadence(rendered, 54)
+    val retained = videoTimes(numbered).filter { it in 100_000L until 500_000L }
+      .associateWith { sourceFrameNumber(frame(numbered, it)) }
+    assertEquals((3..11).toList(), retained.values.toList())
+    val rows = mutableListOf("tick,output_us,source_us,retained_pts,original_id,paused_id,export_id")
+    val mismatches = mutableListOf<Int>()
+    for (tick in 0 until 48) {
+      val time = (tick * 1_000_000.0 / 30).roundToLong()
+      val target = 100_000 + (time * 0.25).roundToLong()
+      // The keys are sorted, so exactly equidistant retained samples choose the earlier picture.
+      val chosen = retained.keys.minBy { abs(it - target) }
+      val original = retained.getValue(chosen)
+      val paused = sourceFrameNumber(runBlocking { stills.render(time) })
+      val produced = sourceFrameNumber(frame(rendered, time))
+      rows.add("$tick,$time,$target,$chosen,$original,$paused,$produced")
+      if (tick == 5) assertEquals(3, original)
+      if (original != paused || original != produced) mismatches.add(tick)
+    }
+    File(directory, "off-grid-counters.csv").writeText(rows.joinToString("\n", postfix = "\n"))
+    val after = asset("samples/balcony-after.mp4")
+    for (tick in 48 until 54) {
+      val time = (tick * 1_000_000.0 / 30).roundToLong()
+      val reference = frame(after, time - 1_600_000)
+      assertTrue("Footage after the cut at tick $tick", distance(frame(rendered, time), reference) < 18)
+      assertTrue("Paused shot after the cut at tick $tick", distance(runBlocking { stills.render(time) }, reference) < 18)
+    }
+    assertTrue("Off-grid counters differ at $mismatches; actual source, paused and exported rows: $rows", mismatches.isEmpty())
   }
 
   @Test fun pausedPreviewCanLeaveAMissingShotAndShowHealthyFootageAgain() {

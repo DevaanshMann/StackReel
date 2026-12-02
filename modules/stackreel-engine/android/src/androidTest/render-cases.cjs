@@ -78,6 +78,7 @@ makeTone("offset-tone.wav", 10, 440, 0.5, 3, 5);
 makeTone("background.wav", 8, 110, 0.04);
 makeTone("first.wav", 2, 440, 0.4);
 makeTone("second.wav", 3, 880, 0.18);
+makeTone("speed-cue.wav", 1, 440, 0.4, 0.3, 0.6);
 
 const audioTemplate = {
   schemaVersion: 1,
@@ -178,6 +179,44 @@ const slowClips = Object.fromEntries(
   }),
 );
 writeFileSync(path.join(destination, "slow-tail.json"), createTemplateSource(slowTemplate, slowClips));
+const timedTemplate = footageTemplate([{ id: "shot-1", frames: 60 }]);
+const timedItem = timedTemplate.tracks.find((track) => track.type === "video").items[0];
+timedItem.speed = 0.5;
+const [timedSlot] = getVideoSlots(timedTemplate);
+const timedClip = createTemplateClip(timedSlot, "numbered.mp4", "Numbered footage with audio cue", {
+  width: 160,
+  height: 288,
+  startUs: 0,
+  durationUs: 1_000_000,
+});
+writeFileSync(
+  path.join(destination, "half-speed.json"),
+  createTemplateSource(timedTemplate, { [timedSlot.id]: timedClip }),
+);
+timedItem.fadeInUs = 1_600_000;
+writeFileSync(
+  path.join(destination, "half-speed-fade.json"),
+  createTemplateSource(timedTemplate, { [timedSlot.id]: timedClip }),
+);
+const offsetTemplate = footageTemplate([
+  { id: "shot-1", frames: 48 },
+  { id: "shot-2", frames: 6 },
+]);
+offsetTemplate.tracks.find((track) => track.type === "video").items[0].speed = 0.25;
+const [offsetSlot, nextSlot] = getVideoSlots(offsetTemplate);
+const nextClip = createTemplateClip(nextSlot, "balcony-after.mp4", "Garden", {
+  width: 720,
+  height: 1280,
+  startUs: 0,
+  durationUs: 7_000_000,
+});
+writeFileSync(
+  path.join(destination, "off-grid-speed.json"),
+  createTemplateSource(offsetTemplate, {
+    [offsetSlot.id]: { ...timedClip, trimInUs: 100_000, trimOutUs: 500_000 },
+    [nextSlot.id]: { ...nextClip, trimOutUs: 200_000 },
+  }),
+);
 for (const [name, shot, frames] of [
   ["short-before-source", "before", 105],
   ["winner-source", "before", 120],
