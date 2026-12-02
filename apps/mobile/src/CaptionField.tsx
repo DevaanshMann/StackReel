@@ -1,6 +1,6 @@
 import { darkColors, radius, space } from "@stackreel/ui";
 import { useEffect } from "react";
-import type { ReactNode } from "react";
+import type { ComponentRef, ReactNode, Ref } from "react";
 import { AccessibilityInfo, StyleSheet, Text, TextInput, View } from "react-native";
 import { textStyles } from "./Screen";
 
@@ -8,6 +8,7 @@ export function CaptionField({
   label,
   labelAction,
   testID,
+  inputRef,
   defaultText,
   maxChars,
   value,
@@ -18,6 +19,7 @@ export function CaptionField({
   label: string;
   labelAction?: ReactNode;
   testID: string;
+  inputRef?: Ref<ComponentRef<typeof TextInput>>;
   defaultText?: string;
   maxChars?: number | undefined;
   value: string;
@@ -40,6 +42,7 @@ export function CaptionField({
         <Text style={styles.label}>{label}</Text>
       )}
       <TextInput
+        ref={inputRef}
         accessibilityLabel={label}
         accessibilityHint={maxChars === undefined ? undefined : `Up to ${maxChars} characters`}
         testID={testID}

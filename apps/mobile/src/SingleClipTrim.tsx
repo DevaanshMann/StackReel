@@ -1,9 +1,10 @@
 import { frameToUs } from "@stackreel/core";
 import { darkColors, fontSize, MIN_HIT_TARGET, radius, space } from "@stackreel/ui";
 import { useMemo, useRef, useState } from "react";
-import { Modal, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { errorMessage } from "./ClipPreview";
-import { Action, Screen, textStyles } from "./Screen";
+import { EditorInspector } from "./EditorInspector";
+import { textStyles } from "./Screen";
 import { SingleClipFilmstrip } from "./SingleClipFilmstrip";
 import { trimTimeLabel } from "./TemplateTrim";
 import { TrimPreview } from "./TrimPreview";
@@ -22,10 +23,12 @@ function timeAtFrame(frame: number) {
 
 export function SingleClipTrim({
   clip,
+  initialPositionUs,
   onApply,
   onCancel,
 }: {
   clip: SingleClip;
+  initialPositionUs?: number | undefined;
   onApply: (selection: ClipFrameRange) => void;
   onCancel: () => void;
 }) {
@@ -77,156 +80,142 @@ export function SingleClipTrim({
   }
 
   return (
-    <Modal animationType="slide" presentationStyle="pageSheet" onRequestClose={onCancel}>
-      <Screen
-        title={null}
-        scrollEnabled={drag === null}
-        footer={
-          <View style={styles.actions}>
-            <Action label="Cancel" testID="single-trim-cancel" onPress={onCancel} />
-            <Action label="Apply trim" testID="single-trim-apply" onPress={apply} disabled={drag !== null} primary />
-          </View>
-        }
-      >
-        <View>
-          <Text accessibilityRole="header" style={textStyles.heading}>
-            Trim clip
-          </Text>
-          <Text numberOfLines={1} style={textStyles.muted}>
-            {clip.name}
-          </Text>
-        </View>
+    <EditorInspector
+      title="Trim clip"
+      subject={clip.name}
+      applyLabel="Apply trim"
+      applyTestID="single-trim-apply"
+      cancelTestID="single-trim-cancel"
+      onApply={apply}
+      onCancel={onCancel}
+      applyDisabled={drag !== null}
+      scrollEnabled={drag === null}
+      error={error}
+      preview={
         <TrimPreview
           canvas={canvas}
           source={previewSource}
           playbackRevision={playbackRevision}
+          initialPositionUs={selection === clip.selection && playbackRevision === 0 ? initialPositionUs : undefined}
           monitorSource={monitorSource}
           sourceStartFrame={bounds.startFrame}
           drag={drag}
           endStillUs={previewEnd ? trimOutPreviewUs(selection, canvas.fps) : undefined}
           testID="single-trim-preview"
         />
-        <View style={styles.editor}>
-          <View style={styles.summary}>
-            <Text style={styles.duration} testID="single-trim-duration">
-              Duration {timeAtFrame(shown.endFrame - shown.startFrame)}
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Reset trim"
-              testID="single-trim-reset"
-              disabled={resetDisabled}
-              accessibilityState={{ disabled: resetDisabled }}
-              onPress={() => select(bounds)}
-              style={({ pressed }) => [styles.reset, (resetDisabled || pressed) && styles.dimmed]}
-            >
-              <Text style={styles.resetLabel}>Reset trim</Text>
-            </Pressable>
-          </View>
-          <SingleClipFilmstrip
-            uri={clip.uri}
-            bounds={bounds}
-            selection={shown}
-            activeBoundary={drag?.boundary}
-            onDrag={(boundary, frame) => {
-              sliding.current = true;
-              setDrag({ boundary, frame });
-            }}
-            onRelease={(boundary, frame) => {
-              if (frame !== null) {
-                if (frame === current.current[boundary]) {
-                  // Returning to the original cut should still park on the handle the editor released.
-                  setPreviewEnd(boundary === "endFrame");
-                  setPlaybackRevision((revision) => revision + 1);
-                } else setBoundary(boundary, frame);
-              }
-              sliding.current = false;
-              setDrag(null);
-            }}
-          />
-          <View style={styles.precision}>
-            {boundaries.map((boundary) => {
-              const isStart = boundary === "startFrame";
-              const id = isStart ? "start" : "end";
-              const frame = shown[boundary];
-              const { min, max } = limits(boundary, selection);
-              const disabled = drag !== null || min === max;
-              function nudge(delta: number) {
-                if (!sliding.current) setBoundary(boundary, current.current[boundary] + delta);
-              }
-              return (
-                <View
-                  key={boundary}
-                  style={[
-                    styles.endpoint,
-                    { flexBasis: 130 * Math.max(1, fontScale) },
-                    drag?.boundary === boundary && styles.activeEndpoint,
-                  ]}
-                >
-                  <View
-                    accessible
-                    testID={`single-trim-${id}-adjustable`}
-                    accessibilityRole="adjustable"
-                    accessibilityLabel={`Trim ${id}`}
-                    accessibilityValue={{ min, max, now: frame, text: timeAtFrame(frame) }}
-                    accessibilityState={{ disabled }}
-                    accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
-                    onAccessibilityAction={({ nativeEvent: { actionName } }) => {
-                      if (disabled) return;
-                      if (actionName === "increment") nudge(1);
-                      if (actionName === "decrement") nudge(-1);
-                    }}
-                    style={styles.readout}
-                  >
-                    <Text style={styles.boundary}>{isStart ? "In" : "Out"}</Text>
-                    <Text style={styles.time} testID={`single-trim-${id}-time`}>
-                      {timeAtFrame(frame)}
-                    </Text>
-                  </View>
-                  <View style={styles.stepper}>
-                    {([-1, 1] as const).map((delta) => {
-                      const direction = delta < 0 ? "earlier" : "later";
-                      const atLimit = delta < 0 ? frame <= min : frame >= max;
-                      return (
-                        <Pressable
-                          key={direction}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Move trim ${id} one frame ${direction}`}
-                          accessibilityState={{ disabled: drag !== null || atLimit }}
-                          testID={`single-trim-${id}-${direction}`}
-                          disabled={drag !== null || atLimit}
-                          onPress={() => nudge(delta)}
-                          style={({ pressed }) => [styles.step, pressed && styles.pressed]}
-                        >
-                          <Text style={[styles.stepLabel, (drag !== null || atLimit) && styles.dimmed]}>
-                            {delta < 0 ? "−1f" : "+1f"}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                </View>
-              );
-            })}
-          </View>
-        </View>
-        {error && (
-          <Text accessibilityRole="alert" style={textStyles.error}>
-            {error}
+      }
+    >
+      <View style={styles.editor}>
+        <View style={styles.summary}>
+          <Text style={styles.duration} testID="single-trim-duration">
+            Duration {timeAtFrame(shown.endFrame - shown.startFrame)}
           </Text>
-        )}
-      </Screen>
-    </Modal>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Reset trim"
+            testID="single-trim-reset"
+            disabled={resetDisabled}
+            accessibilityState={{ disabled: resetDisabled }}
+            onPress={() => select(bounds)}
+            style={({ pressed }) => [styles.reset, (resetDisabled || pressed) && styles.dimmed]}
+          >
+            <Text style={styles.resetLabel}>Reset trim</Text>
+          </Pressable>
+        </View>
+        <SingleClipFilmstrip
+          uri={clip.uri}
+          bounds={bounds}
+          selection={shown}
+          activeBoundary={drag?.boundary}
+          onDrag={(boundary, frame) => {
+            sliding.current = true;
+            setDrag({ boundary, frame });
+          }}
+          onRelease={(boundary, frame) => {
+            if (frame !== null) {
+              if (frame === current.current[boundary]) {
+                // Returning to the original cut should still park on the handle the editor released.
+                setPreviewEnd(boundary === "endFrame");
+                setPlaybackRevision((revision) => revision + 1);
+              } else setBoundary(boundary, frame);
+            }
+            sliding.current = false;
+            setDrag(null);
+          }}
+        />
+        <View style={styles.precision}>
+          {boundaries.map((boundary) => {
+            const isStart = boundary === "startFrame";
+            const id = isStart ? "start" : "end";
+            const frame = shown[boundary];
+            const { min, max } = limits(boundary, selection);
+            const disabled = drag !== null || min === max;
+            function nudge(delta: number) {
+              if (!sliding.current) setBoundary(boundary, current.current[boundary] + delta);
+            }
+            return (
+              <View
+                key={boundary}
+                style={[
+                  styles.endpoint,
+                  { flexBasis: 130 * Math.max(1, fontScale) },
+                  drag?.boundary === boundary && styles.activeEndpoint,
+                ]}
+              >
+                <View
+                  accessible
+                  testID={`single-trim-${id}-adjustable`}
+                  accessibilityRole="adjustable"
+                  accessibilityLabel={`Trim ${id}`}
+                  accessibilityValue={{ min, max, now: frame, text: timeAtFrame(frame) }}
+                  accessibilityState={{ disabled }}
+                  accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
+                  onAccessibilityAction={({ nativeEvent: { actionName } }) => {
+                    if (disabled) return;
+                    if (actionName === "increment") nudge(1);
+                    if (actionName === "decrement") nudge(-1);
+                  }}
+                  style={styles.readout}
+                >
+                  <Text style={styles.boundary}>{isStart ? "In" : "Out"}</Text>
+                  <Text style={styles.time} testID={`single-trim-${id}-time`}>
+                    {timeAtFrame(frame)}
+                  </Text>
+                </View>
+                <View style={styles.stepper}>
+                  {([-1, 1] as const).map((delta) => {
+                    const direction = delta < 0 ? "earlier" : "later";
+                    const atLimit = delta < 0 ? frame <= min : frame >= max;
+                    return (
+                      <Pressable
+                        key={direction}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Move trim ${id} one frame ${direction}`}
+                        accessibilityState={{ disabled: drag !== null || atLimit }}
+                        testID={`single-trim-${id}-${direction}`}
+                        disabled={drag !== null || atLimit}
+                        onPress={() => nudge(delta)}
+                        style={({ pressed }) => [styles.step, pressed && styles.pressed]}
+                      >
+                        <Text style={[styles.stepLabel, (drag !== null || atLimit) && styles.dimmed]}>
+                          {delta < 0 ? "−1f" : "+1f"}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+            );
+          })}
+        </View>
+      </View>
+    </EditorInspector>
   );
 }
 
 const styles = StyleSheet.create({
   editor: {
     gap: space[2],
-    backgroundColor: darkColors.surface,
-    borderRadius: radius.xl,
-    paddingHorizontal: space[3],
-    paddingBottom: space[3],
   },
   summary: {
     flexDirection: "row",
@@ -271,12 +260,4 @@ const styles = StyleSheet.create({
   stepLabel: { color: darkColors.text, fontSize: fontSize.sm, fontWeight: "600" },
   pressed: { backgroundColor: darkColors.border },
   dimmed: { opacity: 0.5 },
-  actions: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "flex-end",
-    gap: space[2],
-    paddingVertical: space[2],
-    paddingHorizontal: space[5],
-  },
 });

@@ -1,4 +1,4 @@
-import { frameToUs } from "@stackreel/core";
+import { frameToUs, usToFrame } from "@stackreel/core";
 import type { ClipFrameRange } from "./clip-source";
 import type { getTemplateTrimWindow } from "./template-editor";
 
@@ -84,4 +84,14 @@ export function trimTimecode(frame: number, fps: number) {
 
 export function trimOutPreviewUs(selection: ClipFrameRange, fps: number) {
   return trimBoundaryPreviewUs(selection.startFrame, "endFrame", selection.endFrame, fps);
+}
+
+/** Keep the paused source frame when moving the In point, or show the nearest retained frame. */
+export function remapTrimmedPlayhead(cueUs: number, previous: ClipFrameRange, next: ClipFrameRange, fps: number) {
+  const endUs = frameToUs(next.endFrame - next.startFrame, fps);
+  if (previous.startFrame === next.startFrame && cueUs < endUs) return cueUs;
+  if (previous.startFrame === next.startFrame && previous.endFrame === next.endFrame) return Math.min(cueUs, endUs);
+  const sourceFrame = Math.min(previous.endFrame - 1, previous.startFrame + usToFrame(cueUs, fps));
+  if (sourceFrame < next.startFrame) return 0;
+  return trimBoundaryPreviewUs(next.startFrame, "startFrame", Math.min(sourceFrame, next.endFrame - 1), fps);
 }

@@ -3,6 +3,7 @@ export const FileMode = { ReadOnly: "r" };
 export const storage = {
   document: "file:///Documents",
   files: new Map<string, string>(),
+  modificationTimes: new Map<string, number>(),
   directories: new Set<string>(),
   interruptMove: false,
   blockedDeletion: "",
@@ -28,6 +29,10 @@ class Entry {
 }
 
 export class File extends Entry {
+  get modificationTime() {
+    return storage.modificationTimes.get(this.uri) ?? null;
+  }
+
   get exists() {
     return storage.files.has(this.uri);
   }

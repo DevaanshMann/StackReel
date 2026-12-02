@@ -14,6 +14,7 @@ import {
   View,
 } from "react-native";
 import { timeLabel } from "./ClipPreview";
+import type { TemplateTextField } from "./template-editor";
 import type { StoryboardShot } from "./template-storyboard";
 
 export function ShotThumbnail({ uri, timeUs }: { uri: string; timeUs: number }) {
@@ -53,6 +54,8 @@ export function ShotStoryboard({
   busy,
   compact = false,
   cueTimes,
+  captions,
+  onSelectCaption,
   onSelectSlot,
   onCueShot,
 }: {
@@ -61,6 +64,8 @@ export function ShotStoryboard({
   busy: boolean;
   compact?: boolean;
   cueTimes: Readonly<Record<string, number>>;
+  captions?: readonly Pick<TemplateTextField, "id" | "cueUs" | "label">[];
+  onSelectCaption?: (id: string, cueUs: number) => void;
   onSelectSlot: (id: string) => void;
   onCueShot: (timeUs: number) => void;
 }) {
@@ -69,9 +74,12 @@ export function ShotStoryboard({
   const scrolling = useRef(false);
   const [viewport, setViewport] = useState(0);
   const [focusedId, setFocusedId] = useState<string>();
+  const [track, setTrack] = useState<"shots" | "captions">("shots");
+  const canPickCaption = compact && !!captions?.length && !!onSelectCaption;
+  const captionTrack = canPickCaption && track === "captions";
   const { fontScale } = useWindowDimensions();
-  const gap = space[2];
-  const minWidth = (compact ? 96 : 112) * Math.max(1, fontScale);
+  const gap = compact ? space[1] : space[2];
+  const minWidth = (compact ? 90 : 112) * Math.max(1, fontScale);
   const width = Math.min(
     viewport || minWidth,
     Math.max(minWidth, (viewport - gap * (shots.length - 1)) / shots.length),
@@ -94,8 +102,8 @@ export function ShotStoryboard({
     [gap, viewport, width],
   );
   useEffect(() => {
-    if (!scrolling.current) centerShot(selected.number);
-  }, [centerShot, selected.number]);
+    if (!captionTrack && !scrolling.current) centerShot(selected.number);
+  }, [centerShot, selected.number, captionTrack]);
 
   function cueTime(id: string) {
     return Object.hasOwn(cueTimes, id) ? cueTimes[id] : undefined;
@@ -120,119 +128,167 @@ export function ShotStoryboard({
           </Text>
         </View>
       )}
-      <ScrollView
-        ref={strip}
-        horizontal
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={styles.strip}
-        onScrollBeginDrag={() => {
-          scrolling.current = true;
-        }}
-        onScrollEndDrag={() => {
-          scrolling.current = false;
-        }}
-        onMomentumScrollBegin={() => {
-          scrolling.current = true;
-        }}
-        onMomentumScrollEnd={() => {
-          scrolling.current = false;
-        }}
-        onLayout={({ nativeEvent }) => setViewport(nativeEvent.layout.width)}
-      >
-        {shots.map(({ slot, number, clip, status, thumbnailTimeUs }) => {
-          const chosen = selected.slot.id === slot.id;
-          const cueUs = cueTime(slot.id);
-          const cueLabel = cueUs === undefined ? undefined : timeLabel(cueUs / US_PER_SECOND);
-          return (
-            <Pressable
-              key={slot.id}
-              ref={(button) => {
-                if (button) buttons.current.set(slot.id, button);
-                else buttons.current.delete(slot.id);
-              }}
-              testID={`storyboard-shot-${slot.id}`}
-              accessibilityRole="button"
-              accessibilityLabel={`Shot ${number} of ${shots.length}, ${slot.label}, ${status}`}
-              accessibilityValue={cueLabel ? { text: `Preview at ${cueLabel}` } : undefined}
-              accessibilityState={{ selected: chosen, disabled: busy }}
-              accessibilityActions={jumpActions?.filter(({ name }) => name !== slot.id)}
-              onAccessibilityAction={
-                jumpActions
-                  ? ({ nativeEvent: { actionName } }) => {
-                      const destination = shots.find((shot) => shot.slot.id === actionName);
-                      if (!destination) return;
-                      selectShot(actionName);
-                      centerShot(destination.number);
-                      requestAnimationFrame(() => {
-                        const target = buttons.current.get(actionName);
-                        if (target) AccessibilityInfo.sendAccessibilityEvent(target, "focus");
-                      });
-                    }
-                  : undefined
-              }
-              accessibilityHint={
-                cueLabel ? "Pauses the preview here and shows controls for this shot." : "Shows controls for this shot."
-              }
-              disabled={busy}
-              focusable={!busy}
-              onFocus={() => setFocusedId(slot.id)}
-              onBlur={() => setFocusedId(undefined)}
-              onPress={() => selectShot(slot.id)}
-              style={({ pressed }) => [
-                styles.card,
-                compact && styles.compactButton,
-                { width },
-                chosen && styles.selected,
-                focusedId === slot.id && styles.focused,
-                pressed && styles.pressed,
-              ]}
-            >
-              {compact ? (
-                <Text style={[styles.label, styles.compactLabel]}>
-                  {number}. {slot.label}
-                  {status !== "Ready" && (
-                    <Text style={status === "Missing" ? styles.missing : styles.empty}>
-                      {" "}
-                      {status === "Missing" ? "!" : "+"}
-                    </Text>
-                  )}
+      <View style={compact && styles.layerRow}>
+        {canPickCaption && (
+          <View accessibilityRole="tablist" accessibilityLabel="Timeline layers" style={styles.trackTabs}>
+            {(["shots", "captions"] as const).map((kind) => (
+              <Pressable
+                key={kind}
+                testID={`timeline-track-${kind}`}
+                accessibilityRole="tab"
+                accessibilityLabel={kind === "shots" ? "Shots" : "Captions"}
+                accessibilityState={{ selected: kind === track, disabled: busy }}
+                disabled={busy}
+                onPress={() => setTrack(kind)}
+                style={({ pressed }) => [
+                  styles.trackTab,
+                  kind === track && styles.activeTab,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text style={[styles.tabLabel, kind === track && styles.activeTabLabel]}>
+                  {kind === "shots" ? "Shots" : "Captions"}
                 </Text>
-              ) : (
-                <>
-                  <View style={[styles.frame, cueLabel && styles.cueFrame]}>
-                    {clip && thumbnailTimeUs !== undefined ? (
-                      <ShotThumbnail key={`${clip.uri}/${thumbnailTimeUs}`} uri={clip.uri} timeUs={thumbnailTimeUs} />
-                    ) : (
-                      <Text style={[styles.placeholder, status === "Missing" && styles.missing]}>
-                        {status === "Missing" ? "!" : "+"}
+              </Pressable>
+            ))}
+          </View>
+        )}
+        <ScrollView
+          ref={strip}
+          key={captionTrack ? "captions" : "shots"}
+          style={compact && styles.layerStrip}
+          showsHorizontalScrollIndicator={false}
+          horizontal
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={[styles.strip, { gap }]}
+          onScrollBeginDrag={() => {
+            scrolling.current = true;
+          }}
+          onScrollEndDrag={() => {
+            scrolling.current = false;
+          }}
+          onMomentumScrollBegin={() => {
+            scrolling.current = true;
+          }}
+          onMomentumScrollEnd={() => {
+            scrolling.current = false;
+          }}
+          onLayout={({ nativeEvent }) => setViewport(nativeEvent.layout.width)}
+        >
+          {captionTrack
+            ? captions.map((caption) => (
+                <Pressable
+                  key={caption.id}
+                  testID={`timeline-caption-${caption.id}`}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Edit ${caption.label}`}
+                  accessibilityValue={{ text: timeLabel(caption.cueUs / US_PER_SECOND) }}
+                  accessibilityState={{ disabled: busy }}
+                  disabled={busy}
+                  onPress={() => onSelectCaption(caption.id, caption.cueUs)}
+                  style={({ pressed }) => [
+                    styles.card,
+                    styles.compactButton,
+                    styles.textButton,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={styles.label}>{caption.label}</Text>
+                </Pressable>
+              ))
+            : shots.map(({ slot, number, clip, status, thumbnailTimeUs }) => {
+                const chosen = selected.slot.id === slot.id;
+                const cueUs = cueTime(slot.id);
+                const cueLabel = cueUs === undefined ? undefined : timeLabel(cueUs / US_PER_SECOND);
+                return (
+                  <Pressable
+                    key={slot.id}
+                    ref={(button) => {
+                      if (button) buttons.current.set(slot.id, button);
+                      else buttons.current.delete(slot.id);
+                    }}
+                    testID={`storyboard-shot-${slot.id}`}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Shot ${number} of ${shots.length}, ${slot.label}, ${status}`}
+                    accessibilityValue={cueLabel ? { text: `Preview at ${cueLabel}` } : undefined}
+                    accessibilityState={{ selected: chosen, disabled: busy }}
+                    accessibilityActions={jumpActions?.filter(({ name }) => name !== slot.id)}
+                    onAccessibilityAction={
+                      jumpActions
+                        ? ({ nativeEvent: { actionName } }) => {
+                            const destination = shots.find((shot) => shot.slot.id === actionName);
+                            if (!destination) return;
+                            selectShot(actionName);
+                            centerShot(destination.number);
+                            requestAnimationFrame(() => {
+                              const target = buttons.current.get(actionName);
+                              if (target) AccessibilityInfo.sendAccessibilityEvent(target, "focus");
+                            });
+                          }
+                        : undefined
+                    }
+                    accessibilityHint={
+                      cueLabel
+                        ? "Pauses the preview here and shows controls for this shot."
+                        : "Shows controls for this shot."
+                    }
+                    disabled={busy}
+                    focusable={!busy}
+                    onFocus={() => setFocusedId(slot.id)}
+                    onBlur={() => setFocusedId(undefined)}
+                    onPress={() => selectShot(slot.id)}
+                    style={({ pressed }) => [
+                      styles.card,
+                      compact && styles.compactButton,
+                      { width },
+                      chosen && styles.selected,
+                      focusedId === slot.id && styles.focused,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    {compact ? (
+                      <Text style={[styles.label, styles.compactLabel]}>
+                        {slot.label}
+                        {status !== "Ready" && (
+                          <Text style={status === "Missing" ? styles.missing : styles.empty}>
+                            {" "}
+                            {status === "Missing" ? "!" : "+"}
+                          </Text>
+                        )}
                       </Text>
+                    ) : (
+                      <>
+                        <View style={[styles.frame, cueLabel && styles.cueFrame]}>
+                          {clip && thumbnailTimeUs !== undefined ? (
+                            <ShotThumbnail
+                              key={`${clip.uri}/${thumbnailTimeUs}`}
+                              uri={clip.uri}
+                              timeUs={thumbnailTimeUs}
+                            />
+                          ) : (
+                            <Text style={[styles.placeholder, status === "Missing" && styles.missing]}>
+                              {status === "Missing" ? "!" : "+"}
+                            </Text>
+                          )}
+                          {cueLabel && (
+                            <View style={styles.cueBadge}>
+                              <Text style={styles.cueTime}>{cueLabel}</Text>
+                            </View>
+                          )}
+                        </View>
+                        <View style={styles.caption}>
+                          <Text style={styles.label}>
+                            {number}. {slot.label}
+                          </Text>
+                          <Text style={[styles.status, status === "Missing" && styles.missing]}>{status}</Text>
+                        </View>
+                      </>
                     )}
-                    {cueLabel && (
-                      <View style={styles.cueBadge}>
-                        <Text style={styles.cueTime}>{cueLabel}</Text>
-                      </View>
-                    )}
-                  </View>
-                  <View style={styles.caption}>
-                    <Text style={styles.label}>
-                      {number}. {slot.label}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.status,
-                        status === "Missing" && styles.missing,
-                        status === "Ready" && styles.ready,
-                      ]}
-                    >
-                      {status}
-                    </Text>
-                  </View>
-                </>
-              )}
-            </Pressable>
-          );
-        })}
-      </ScrollView>
+                  </Pressable>
+                );
+              })}
+        </ScrollView>
+      </View>
     </View>
   );
 }
@@ -248,7 +304,27 @@ const styles = StyleSheet.create({
   },
   title: { color: darkColors.text, fontSize: fontSize.lg, fontWeight: "700" },
   progress: { color: darkColors.textMuted, fontSize: fontSize.sm, fontVariant: ["tabular-nums"] },
-  strip: { gap: space[2], paddingBottom: space[1] },
+  strip: { flexGrow: 1 },
+  layerRow: { flexDirection: "row", alignItems: "stretch", gap: space[2] },
+  layerStrip: { flex: 1 },
+  trackTabs: {
+    flexDirection: "row",
+    alignSelf: "flex-start",
+    backgroundColor: darkColors.surface,
+    borderRadius: radius.sm,
+  },
+  trackTab: {
+    minWidth: MIN_HIT_TARGET,
+    minHeight: MIN_HIT_TARGET,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: space[1],
+    borderRadius: radius.sm,
+  },
+  activeTab: { backgroundColor: darkColors.elevated },
+  tabLabel: { color: darkColors.textMuted, fontSize: fontSize.xs, fontWeight: "500" },
+  activeTabLabel: { color: darkColors.text, fontWeight: "700" },
+  textButton: { flexGrow: 1, alignItems: "center" },
   card: {
     overflow: "hidden",
     borderRadius: radius.md,
@@ -261,6 +337,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: space[2],
     paddingVertical: space[1],
     justifyContent: "center",
+    borderRadius: radius.sm,
+    borderWidth: 1,
   },
   compactLabel: { textAlign: "center" },
   empty: { color: darkColors.textMuted },
@@ -289,6 +367,5 @@ const styles = StyleSheet.create({
   caption: { paddingVertical: space[1], paddingHorizontal: space[2], gap: 2 },
   label: { color: darkColors.text, fontSize: fontSize.sm, fontWeight: "700" },
   status: { color: darkColors.textMuted, fontSize: fontSize.xs, fontWeight: "600" },
-  ready: { color: darkColors.success },
   missing: { color: darkColors.warning },
 });

@@ -12,6 +12,7 @@ import type { MobileTemplate, TemplateMusic } from "./template-editor";
 export function TemplateMusicStart({
   music,
   reelDurationUs,
+  initialPositionUs,
   canvas,
   createPreview,
   onApply,
@@ -19,6 +20,7 @@ export function TemplateMusicStart({
 }: {
   music: TemplateMusic;
   reelDurationUs: number;
+  initialPositionUs: number;
   canvas: MobileTemplate["canvas"];
   createPreview: (startFrame: number) => string | null;
   onApply: (startFrame: number) => void;
@@ -164,6 +166,7 @@ export function TemplateMusicStart({
           <ClipPreview
             key={preview.source}
             source={preview.source}
+            initialPositionUs={initialPositionUs}
             canvas={canvas}
             suspended={dragFrame !== null}
             viewport={{ maxWidth: 176, props: { testID: "music-start-preview" }, videoStyle: StyleSheet.absoluteFill }}

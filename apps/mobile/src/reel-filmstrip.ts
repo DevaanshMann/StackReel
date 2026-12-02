@@ -1,11 +1,18 @@
 import { frameToUs, rangeContains, usToFrame } from "@stackreel/core";
-import type { RenderPlan, VideoLayer } from "@stackreel/core";
+import type { RenderPlan, TimeRange, VideoLayer } from "@stackreel/core";
 import { filmstripSamples } from "./trim-filmstrip";
+import { getVolumeGainDb } from "./volume";
 
 export type ReelFilmstripSample = { uri: string; timeUs: number } | null;
 
-/** Samples the source footage behind each slice of the reel, including the final frame of held shots. */
-export function getReelFilmstrip(source: string): ReelFilmstripSample[] {
+type ReelTimelineMedia = {
+  durationUs: number;
+  music: (TimeRange & { muted: boolean }) | undefined;
+  samples: ReelFilmstripSample[];
+};
+
+/** Sample the actual sources under the timeline, including the final frame of held shots. */
+export function getReelTimelineMedia(source: string): ReelTimelineMedia {
   try {
     const { plan, assets }: { plan: RenderPlan; assets: Record<string, string> } = JSON.parse(source);
     const { fps } = plan.canvas;
@@ -14,7 +21,7 @@ export function getReelFilmstrip(source: string): ReelFilmstripSample[] {
       .filter((layer): layer is VideoLayer => layer.kind === "video" && layer.opacity > 0)
       .sort((a, b) => b.z - a.z || b.itemIndex - a.itemIndex);
 
-    return filmstripSamples(0, frames).map((frame) => {
+    const samples = filmstripSamples(0, frames).map((frame) => {
       const timeUs = Math.floor((frameToUs(frame, fps) + frameToUs(frame + 1, fps)) / 2);
       const layer = videos.find((video) => {
         if (!rangeContains(video, timeUs)) return false;
@@ -36,8 +43,15 @@ export function getReelFilmstrip(source: string): ReelFilmstripSample[] {
       const sampleUs = sourceStartUs + offset;
       return Number.isSafeInteger(sampleUs) ? { uri, timeUs: sampleUs } : null;
     });
+    const entry = plan.audio?.find((audio) => audio.kind === "music" && assets[audio.source.assetUri]);
+    const music = entry && { startUs: entry.startUs, endUs: entry.endUs, muted: entry.gainDb <= getVolumeGainDb(0) };
+    return { durationUs: plan.durationUs, samples, music };
   } catch {
     // Thumbnails are optional when reopening an unreadable or unsupported preview source.
-    return [];
+    return { durationUs: 0, music: undefined, samples: [] };
   }
+}
+
+export function getReelFilmstrip(source: string): ReelFilmstripSample[] {
+  return getReelTimelineMedia(source).samples;
 }

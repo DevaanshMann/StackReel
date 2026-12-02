@@ -1,26 +1,16 @@
 # StackReel mobile
 
-StackReel opens to the iOS template gallery. **Before / After** takes two videos, and **Hook & Reveal** takes three.
-For a ranked list, open **Top 5 Countdown** and pick five videos in order, from number 5 to number 1. Tap **Text**
-to set the list title and name each pick. The template adds the rank numbers and ends the 25-second reel on your winner.
-[See the countdown in the iPhone preview](../../docs/ios-top-5-countdown.png).
+Studio opens with a frame from your most recently opened draft. On a fresh install it features **Balcony in bloom**, an editable eight-second sample included with the app. Tap **New reel** to start with footage or choose a template card. Each card shows an example frame, duration and shot count. Its play button opens the example movie offline.
 
-Tap **Watch example** on a template card to see its cuts, captions, and transitions before choosing your videos.
-The silent examples come with the app and play offline. Tap **Close example** to return to the gallery, then tap
-the template name to start or resume a reel. [See a gallery example on iPhone](../../docs/ios-gallery-example.jpg).
+**Before / After** takes two videos, **Hook & Reveal** takes three, and **Top 5 Countdown** takes five in order from fifth place to first. Tap a template to begin a fresh draft. Open an existing reel from **Continue editing** or **Projects**.
 
-To try an edit with footage already in place, tap **Edit sample reel** on the **Before / After** card. This opens
-**Balcony in bloom**, an eight-second project with two balcony shots. Change “Three pots, one summer” in **Text**,
-replace either video, or open **Export** and tap **Export MP4** to render the reel. The sample works offline without Photos access.
-Reopen it from **Projects** to continue editing. Tapping **Edit sample reel** again creates a separate copy.
-[See the sample reel action in the iPhone gallery](../../docs/ios-edit-sample-reel.png).
+### Edit and export the sample
 
-Before you add footage, the **Storyboard** shows the shots in order. Adding the first video opens the reel timeline.
-Cut markers divide the filmstrip into shots. Scrub to a frame and the highlighted shot and bottom toolbar follow the
-playhead. In **Balcony in bloom**, scrub to 0:05 and tap **Reframe** to adjust **After** on that frame. **Apply** returns
-to 0:05 with the new crop. **Cancel** returns there with the original crop. To jump directly to a shot, tap its name below the filmstrip. Tapping **After** pauses at 0:03.8,
-just past the crossfade. Use **Trim**, **Reframe**, or **Volume** in the toolbar to edit the selected shot.
-[See the shot timeline on iPhone](../../docs/ios-shot-timeline.jpg).
+1. Tap **Balcony in bloom** on the launch screen. With a recent project on the screen, tap **Edit Balcony in bloom sample** beneath the templates to make another copy.
+2. Tap the filmstrip at 0:05. The playhead and selected shot move to **After**. Tap the bottom caption on the picture and replace “Three pots, one summer.” Tap **Apply**.
+3. Open **Trim** for the selected shot. Move its source window and apply. In this template the second shot lasts 4.5 seconds. Its trim changes which part of the source plays in that slot.
+4. Play across the cut, open **Export**, and tap **Export MP4**. Open **Share MP4** to send the finished video or save it to Photos.
+5. Quit and reopen the app. Tap the featured recent project to continue with the saved caption and trim.
 
 Each selected shot shows its minimum clip duration. For an empty shot, tap **Photos** or **Files** in the toolbar to add a
 video. Use **Replace from Photos** or **Replace from Files** to choose a different video. The iOS Photos picker gives StackReel access
@@ -169,7 +159,7 @@ Choose **Mute** for a silent reel. Tap **Apply volume** to save the level for pr
 Canceling or applying the same level keeps your previous export available to share.
 [See the single-clip volume control on iPhone](../../docs/ios-single-clip-volume.png).
 
-To start a second single-clip reel, go to **Templates**, tap **New draft** on the **Single-clip editor** card, and
+To start a second single-clip reel, tap **New reel** in Studio and
 choose a video. The new draft appears in **Projects** after import. Tap either filename to reopen that reel with
 its saved trim, framing, volume, and caption. A single-clip draft saved by an earlier version also appears in **Projects**.
 Use **Replace from Photos** or **Replace from Files** inside a draft to replace its video and start its cut in
@@ -197,8 +187,7 @@ completed MP4. If you change the reel or its export resolution, or iOS clears th
 [See the finished sample reel in the export sheet](../../docs/ios-editor-export-sheet.jpg).
 
 You can make several reels from the same template. Open a template and make an edit to save your first draft.
-To start another, go back to **Templates** and tap **New draft** on that template’s card. When a template has
-several drafts, tapping its card lets you choose which reel to open.
+To start another, tap the template again in Studio. Each saved project has its own name and media.
 Open **Projects** to find a reel by its footage. Each cover comes from inside a saved trim. A template shows how many
 shots are filled, and a single clip shows the length of its cut. A **Missing media** status marks drafts that need attention.
 Tap a project to resume with its saved edits. [See the Projects library on iPhone](../../docs/ios-visual-projects.jpg).
@@ -320,7 +309,7 @@ offline to verify that all three movies ship with the app.
     **Replace music from Files** and **Remove missing music** are both available. Export the draft, tap
     **Remove missing music**, and check that the warning clears and **Share MP4** is still available. Relaunch and
     verify that the warning stays gone and the videos and text edits are still present.
-16. Edit a **Before / After** reel, return to **Templates**, and tap **New draft** on **Before / After**.
+16. Edit a **Before / After** reel, return to Studio, and tap the **Before / After** card.
     Give the two drafts different names, clips, and captions. Quit and relaunch StackReel.
     Open each reel from **Projects** and check its name, caption, and clips in preview. Delete one reel, relaunch,
     and export the surviving reel. Check that the deleted draft is gone and the exported MP4 contains the survivor’s edits.
@@ -375,8 +364,7 @@ offline to verify that all three movies ship with the app.
     cancel. Verify the previous MP4 is still shareable. Apply 50% and export again, then mute and export a third
     time. Compare the sound in the three MP4s and verify they all use the same cut. Reopen the draft from
     **Projects** after relaunch and confirm it is still muted. Replace the clip and check for 100% volume.
-30. Import a single clip, apply a trim, and mute it. Return to **Templates**, tap **New draft** on the
-    **Single-clip editor** card, then cancel the picker and return to **Projects**. Check that only the first
+30. Import a single clip, apply a trim, and mute it. Return to Studio, tap **New reel**, then cancel the picker and return to **Projects**. Check that only the first
     draft appears. Start another draft and import a different video. Relaunch, reopen both filenames, and
     verify that the first kept its trim and mute and the second kept its full length and sound. Delete the
     second draft, relaunch, and export the first. Check the cut and audio in the MP4.
@@ -389,7 +377,7 @@ offline to verify that all three movies ship with the app.
     names in **Text**. Reopen the draft from **Projects**, preview it, and export. Play the saved MP4 and check
     each clip against its rank and name. With background music off, the winner’s last frame should hold silently
     from 22.5 seconds through the end of the 25-second reel.
-33. Open **Edit sample reel** and add a song with a recognizable chorus after the first eight seconds.
+33. Open **Balcony in bloom** and add a song with a recognizable chorus after the first eight seconds.
     Open **Music start**, select the chorus, and play the preview. Tap **Apply start** and export an MP4.
     Check that it opens on the chorus and runs for eight seconds. Move the start again and cancel, then
     verify the MP4 is still shareable. Reopen the draft from **Projects** and check the saved start.
@@ -398,7 +386,7 @@ offline to verify that all three movies ship with the app.
     replacement, then redo the first and check that the new footage returns. Undo again, export, and relaunch.
     Reopen from **Projects** and verify the original edit is shareable at 1080p and both history buttons are disabled.
 
-35. Open **Edit sample reel** from **Before / After**, add **Daybreak** under **Background music**, and listen
+35. Open **Balcony in bloom** from Studio, add **Daybreak** under **Background music**, and listen
     across the cut. Change **Music volume**, apply, and export. Play the MP4 and check that the music continues
     through the transition. Reopen the sample from **Projects** and verify the track and volume are saved.
 

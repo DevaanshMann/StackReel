@@ -1,19 +1,12 @@
 import { darkColors, fontSize, MIN_HIT_TARGET, radius, space } from "@stackreel/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentRef } from "react";
-import {
-  AccessibilityInfo,
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  useWindowDimensions,
-  View,
-} from "react-native";
+import type { TextInput } from "react-native";
+import { AccessibilityInfo, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { CaptionField } from "./CaptionField";
 import { errorMessage } from "./ClipPreview";
-import { Action, Screen, textStyles } from "./Screen";
+import { EditorInspector } from "./EditorInspector";
+import { Action, textStyles } from "./Screen";
 import { ReelTextPreview } from "./TemplateTextPreview";
 import { applyTemplateTextEdits } from "./template-editor";
 import type { TemplateTextField, TemplateTextOverrides } from "./template-editor";
@@ -23,6 +16,9 @@ export function TemplateTextEditor({
   overrides,
   canvas,
   initialSource,
+  initialFieldId,
+  initialPositionUs,
+  showLayerPicker = initialFieldId === undefined,
   createPreview,
   onApply,
   onCancel,
@@ -31,17 +27,23 @@ export function TemplateTextEditor({
   overrides: TemplateTextOverrides;
   canvas: { width: number; height: number };
   initialSource: string | null;
+  initialFieldId?: string | undefined;
+  initialPositionUs?: number | undefined;
+  showLayerPicker?: boolean;
   createPreview: (overrides: TemplateTextOverrides) => string | null;
   onApply: (overrides: TemplateTextOverrides, cueUs: number) => void;
   onCancel: () => void;
 }) {
   const [values, setValues] = useState(overrides);
   const [previewValues, setPreviewValues] = useState(overrides);
-  const [selectedId, setSelectedId] = useState(fields[0]?.id);
+  const initialField = fields.find((field) => field.id === initialFieldId);
+  const focusedField = showLayerPicker ? undefined : initialField;
+  const [selectedId, setSelectedId] = useState(initialField?.id ?? fields[0]?.id);
+  const input = useRef<ComponentRef<typeof TextInput>>(null);
   const [error, setError] = useState<string | null>(null);
   const strip = useRef<ComponentRef<typeof ScrollView>>(null);
   const tabOffsets = useRef(new Map<string, number>());
-  const { width, height, fontScale } = useWindowDimensions();
+  const { width } = useWindowDimensions();
   const inputs = fields.map((field) => {
     const value = values[field.id] ?? field.defaultText;
     const count = [...value].length;
@@ -50,6 +52,10 @@ export function TemplateTextEditor({
   const selected = inputs.find(({ field }) => field.id === selectedId) ?? inputs[0];
   const invalid = inputs.find(({ overLimit }) => overLimit);
   const invalidId = invalid?.field.id;
+  const cueUs =
+    initialPositionUs !== undefined && selected?.field.id === initialField?.id
+      ? initialPositionUs
+      : (selected?.field.cueUs ?? 0);
 
   // Keep typing local. Only build a new render source after the valid wording settles.
   useEffect(() => {
@@ -85,7 +91,7 @@ export function TemplateTextEditor({
   function apply() {
     if (!selected || invalid) return;
     try {
-      onApply(applyTemplateTextEdits(fields, overrides, values), selected.field.cueUs);
+      onApply(applyTemplateTextEdits(fields, overrides, values), cueUs);
     } catch (cause) {
       const message = errorMessage("Couldn’t apply the text.", cause);
       setError(message);
@@ -93,25 +99,6 @@ export function TemplateTextEditor({
     }
   }
 
-  const header = (
-    <View style={styles.header}>
-      <Text accessibilityRole="header" style={styles.title}>
-        Edit text
-      </Text>
-      <View style={styles.actions}>
-        <Pressable accessibilityRole="button" testID="template-text-cancel" style={styles.link} onPress={onCancel}>
-          <Text style={styles.linkLabel}>Cancel</Text>
-        </Pressable>
-        <Action
-          label="Apply text"
-          testID="template-text-apply"
-          onPress={apply}
-          disabled={!selected || !!invalid}
-          primary
-        />
-      </View>
-    </View>
-  );
   const stage =
     selected &&
     (invalid || preview.error ? (
@@ -124,38 +111,27 @@ export function TemplateTextEditor({
         )}
       </View>
     ) : (
-      <ReelTextPreview
-        canvas={canvas}
-        source={preview.source}
-        cueUs={selected.field.cueUs}
-        testID="template-text-preview"
-      />
+      <ReelTextPreview canvas={canvas} source={preview.source} cueUs={cueUs} testID="template-text-preview" />
     ));
-  // The keyboard scrolls the field into view. Keep the picture outside that scroll
-  // area when there's room, and make the whole sheet scrollable on short windows.
-  const scrollHeader = fontScale > 1.5 || height < 560;
   return (
-    <Modal animationType="slide" presentationStyle="pageSheet" onRequestClose={onCancel}>
-      <Screen
-        title={null}
-        header={
-          !scrollHeader && (
-            <>
-              {header}
-              <View style={styles.pinnedStage}>{stage}</View>
-            </>
-          )
-        }
-        adjustForKeyboard
-      >
-        {scrollHeader && (
-          <>
-            {header}
-            {stage}
-          </>
-        )}
-        {selected && (
-          <>
+    <EditorInspector
+      title={focusedField ? "Edit caption" : "Edit text"}
+      preview={stage}
+      keyboard
+      applyTestID="template-text-apply"
+      cancelTestID="template-text-cancel"
+      applyLabel={focusedField ? "Apply caption" : "Apply text"}
+      onApply={apply}
+      onCancel={onCancel}
+      onShow={() => {
+        if (focusedField) input.current?.focus();
+      }}
+      applyDisabled={!selected || !!invalid}
+      error={error}
+    >
+      {selected && (
+        <>
+          {!focusedField && inputs.length > 1 && (
             <View style={styles.layers}>
               <View style={styles.layerHeading}>
                 <Text accessibilityRole="header" style={styles.sectionTitle}>
@@ -201,76 +177,52 @@ export function TemplateTextEditor({
                 })}
               </ScrollView>
             </View>
-            <CaptionField
-              key={selected.field.id}
-              testID={`template-text-${selected.field.id}`}
-              label={selected.field.label}
-              labelAction={
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`Clear ${selected.field.label}`}
-                  accessibilityHint="Hides this text on the video."
-                  accessibilityState={{ disabled: !selected.value }}
-                  disabled={!selected.value}
-                  testID="template-text-clear"
-                  style={({ pressed }) => [styles.link, (pressed || !selected.value) && styles.pressed]}
-                  onPress={() => edit("")}
-                >
-                  <Text style={styles.linkLabel}>Clear text</Text>
-                </Pressable>
-              }
-              defaultText={selected.field.defaultText}
-              maxChars={selected.field.maxChars}
-              value={selected.value}
-              count={selected.count}
-              overLimit={selected.overLimit}
-              onChange={edit}
-            />
-          </>
-        )}
-        {error && (
-          <Text accessibilityRole="alert" style={textStyles.error}>
-            {error}
-          </Text>
-        )}
-        <View style={styles.reset}>
-          <Action
-            label="Reset all to defaults"
-            testID="template-text-reset"
-            disabled={Object.keys(values).length === 0}
-            onPress={() => {
-              setValues({});
-              setError(null);
-            }}
+          )}
+          <CaptionField
+            inputRef={input}
+            key={selected.field.id}
+            testID={`template-text-${selected.field.id}`}
+            label={selected.field.label}
+            labelAction={
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Clear ${selected.field.label}`}
+                accessibilityHint="Hides this text on the video."
+                accessibilityState={{ disabled: !selected.value }}
+                disabled={!selected.value}
+                testID="template-text-clear"
+                style={({ pressed }) => [styles.link, (pressed || !selected.value) && styles.pressed]}
+                onPress={() => edit("")}
+              >
+                <Text style={styles.linkLabel}>Clear text</Text>
+              </Pressable>
+            }
+            {...(!focusedField && { defaultText: selected.field.defaultText })}
+            maxChars={selected.field.maxChars}
+            value={selected.value}
+            count={selected.count}
+            overLimit={selected.overLimit}
+            onChange={edit}
           />
-        </View>
-      </Screen>
-    </Modal>
+        </>
+      )}
+      <View style={styles.reset}>
+        <Action
+          label={focusedField ? "Restore default text" : "Reset all to defaults"}
+          testID="template-text-reset"
+          disabled={focusedField ? selected?.value === focusedField.defaultText : Object.keys(values).length === 0}
+          onPress={() => {
+            if (focusedField) edit(focusedField.defaultText);
+            else setValues({});
+            setError(null);
+          }}
+        />
+      </View>
+    </EditorInspector>
   );
 }
 
 const styles = StyleSheet.create({
-  pinnedStage: {
-    alignSelf: "center",
-    width: "100%",
-    maxWidth: 440 + 2 * space[5],
-    paddingHorizontal: space[5],
-    paddingTop: space[3],
-  },
-  header: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: space[2],
-    paddingHorizontal: space[5],
-    paddingVertical: space[2],
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: darkColors.border,
-    backgroundColor: darkColors.bg,
-  },
-  title: { color: darkColors.text, fontSize: fontSize["2xl"], fontWeight: "700" },
-  actions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2] },
   link: { minWidth: MIN_HIT_TARGET, minHeight: MIN_HIT_TARGET, justifyContent: "center", paddingHorizontal: space[1] },
   linkLabel: { color: darkColors.accent, fontSize: fontSize.md, fontWeight: "600" },
   previewNotice: {

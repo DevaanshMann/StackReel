@@ -11,11 +11,12 @@ type ProjectCardProps = {
   disabled: boolean;
   copying?: boolean | undefined;
   onOpen: () => void;
+  actionsExpanded?: boolean;
   onShowActions?: (() => void) | undefined;
   id: string;
 };
 
-function CoverFrame({ uri, timeUs }: NonNullable<ProjectSummary["cover"]>) {
+export function CoverFrame({ uri, timeUs }: NonNullable<ProjectSummary["cover"]>) {
   const [image, setImage] = useState<string | null>(null);
   useEffect(() => {
     let active = true;
@@ -53,6 +54,7 @@ export function ProjectCard({
   disabled,
   copying,
   onOpen,
+  actionsExpanded,
   onShowActions,
   id,
 }: ProjectCardProps) {
@@ -104,7 +106,7 @@ export function ProjectCard({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`More actions for ${label}${kindLabel && kindLabel !== label ? `, ${kindLabel}` : ""}`}
-          accessibilityState={{ disabled: inactive }}
+          accessibilityState={{ disabled: inactive, expanded: actionsExpanded }}
           testID={`project-actions-${id}`}
           disabled={inactive}
           onPress={onShowActions}

@@ -5,7 +5,7 @@ import { Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from "react-
 import type { ScrollViewProps } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
-export type ScreenRef = { saveScrollPosition: () => void };
+export type ScreenRef = { saveScrollPosition: () => void; scrollToTop: () => void };
 
 export function ScreenShell({ children, fullScreen }: { children: ReactNode; fullScreen?: boolean | undefined }) {
   return (
@@ -28,6 +28,7 @@ export function Screen({
   scrollEnabled = true,
   adjustForKeyboard = false,
   fullScreen,
+  onViewportHeight,
 }: {
   ref?: Ref<ScreenRef>;
   children: ReactNode;
@@ -38,6 +39,7 @@ export function Screen({
   scrollEnabled?: boolean;
   adjustForKeyboard?: boolean;
   fullScreen?: boolean;
+  onViewportHeight?: (height: number) => void;
 }) {
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const savedOffset = useRef<number | null>(null);
@@ -47,6 +49,10 @@ export function Screen({
     () => ({
       saveScrollPosition() {
         savedOffset.current = scroll.current?.scrollTop ?? 0;
+      },
+      scrollToTop() {
+        savedOffset.current = null;
+        scroll.current?.scrollTo({ y: 0, animated: false });
       },
     }),
     [],
@@ -95,13 +101,14 @@ export function Screen({
         ref={scroll}
         key={page}
         {...previewScrollProps}
-        contentContainerStyle={fullScreen ? undefined : styles.scroll}
+        onLayout={onViewportHeight && (({ nativeEvent }) => onViewportHeight(nativeEvent.layout.height))}
+        contentContainerStyle={fullScreen ? undefined : [styles.scroll, onViewportHeight && styles.workspaceScroll]}
         scrollEnabled={scrollEnabled && !fullScreen}
         automaticallyAdjustKeyboardInsets={adjustForKeyboard}
         keyboardDismissMode={adjustForKeyboard ? "interactive" : "none"}
         keyboardShouldPersistTaps={adjustForKeyboard ? "always" : "never"}
       >
-        <View style={fullScreen ? undefined : styles.content}>
+        <View style={fullScreen ? undefined : [styles.content, onViewportHeight && styles.workspaceContent]}>
           {!fullScreen && title !== null && (
             <Text accessibilityRole="header" style={styles.title}>
               {title}
@@ -158,6 +165,8 @@ const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: darkColors.bg },
   scroll: { alignItems: "center", padding: space[5] },
   content: { width: "100%", maxWidth: 440, gap: space[4] },
+  workspaceScroll: { paddingHorizontal: space[3], paddingVertical: space[1] },
+  workspaceContent: { maxWidth: 540, gap: space[2] },
   title: { color: darkColors.text, fontSize: fontSize["3xl"], fontWeight: "700" },
   button: {
     backgroundColor: darkColors.surface,

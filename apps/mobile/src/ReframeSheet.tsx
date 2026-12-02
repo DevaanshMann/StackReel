@@ -1,12 +1,13 @@
 import Slider from "@react-native-community/slider";
 import { PLAN_DEFAULTS, cropRect, fitMatrix } from "@stackreel/core";
 import type { Crop, Size } from "@stackreel/core";
-import { darkColors, radius, space } from "@stackreel/ui";
+import { darkColors, space } from "@stackreel/ui";
 import { useMemo, useRef, useState } from "react";
-import { Modal, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import type { GestureResponderEvent, NativeTouchEvent } from "react-native";
 import { ClipPreview, errorMessage } from "./ClipPreview";
-import { Action, Screen, textStyles } from "./Screen";
+import { EditorInspector } from "./EditorInspector";
+import { Action, textStyles } from "./Screen";
 import { createClipSource } from "./clip-source";
 import { defaultClipReframe, getClipCrop, maxClipReframeZoom } from "./clip-reframe";
 import type { ClipReframe } from "./clip-reframe";
@@ -154,21 +155,17 @@ export function ReframeSheet({
   }
 
   return (
-    // Keep the paused reel attached to its window so an unchanged crop can seek immediately on return.
-    <Modal animationType="slide" presentationStyle="overFullScreen" onRequestClose={onCancel}>
-      <Screen
-        title={title}
-        scrollEnabled={!gesturing}
-        footer={
-          <View style={styles.actions}>
-            <View style={styles.reset}>
-              <Action label="Reset" testID={`reframe-reset-${id}`} onPress={() => update(defaultClipReframe)} />
-            </View>
-            <Action label="Cancel" testID={`reframe-cancel-${id}`} onPress={onCancel} />
-            <Action label="Apply" testID={`reframe-apply-${id}`} onPress={apply} disabled={gesturing} primary />
-          </View>
-        }
-      >
+    <EditorInspector
+      title={title}
+      applyTestID={`reframe-apply-${id}`}
+      cancelTestID={`reframe-cancel-${id}`}
+      applyLabel="Apply framing"
+      applyDisabled={gesturing}
+      onApply={apply}
+      onCancel={onCancel}
+      scrollEnabled={!gesturing}
+      error={error}
+      preview={
         <ClipPreview
           canvas={canvas}
           source={preview.source}
@@ -222,45 +219,49 @@ export function ReframeSheet({
             },
           }}
         />
-        <View style={styles.panel}>
-          <Text style={textStyles.muted}>Drag to move the video. Pinch to zoom.</Text>
-          <View style={styles.adjustments}>
-            <FramingSlider
-              testID={`reframe-zoom-${id}`}
-              label="Zoom"
-              value={(reframe.zoom - defaultClipReframe.zoom) / zoomRange}
-              valueLabel={`${reframe.zoom.toFixed(2)}×`}
-              onChange={(value) =>
-                update({ ...currentReframe.current, zoom: defaultClipReframe.zoom + value * zoomRange })
-              }
-            />
-            <FramingSlider
-              testID={`reframe-horizontal-${id}`}
-              label="Horizontal"
-              accessibilityLabel="Horizontal position"
-              value={reframe.x}
-              valueLabel={percent(reframe.x)}
-              disabled={crop.width === 1}
-              onChange={(x) => update({ ...currentReframe.current, x })}
-            />
-            <FramingSlider
-              testID={`reframe-vertical-${id}`}
-              label="Vertical"
-              accessibilityLabel="Vertical position"
-              value={reframe.y}
-              valueLabel={percent(reframe.y)}
-              disabled={crop.height === 1}
-              onChange={(y) => update({ ...currentReframe.current, y })}
-            />
-          </View>
+      }
+    >
+      <View style={styles.panel}>
+        <View style={styles.help}>
+          <Text style={[textStyles.muted, styles.hint]}>Drag to reposition. Pinch to zoom.</Text>
+          <Action
+            label="Reset"
+            accessibilityLabel="Reset framing"
+            testID={`reframe-reset-${id}`}
+            onPress={() => update(defaultClipReframe)}
+          />
         </View>
-        {error && (
-          <Text accessibilityRole="alert" style={textStyles.error}>
-            {error}
-          </Text>
-        )}
-      </Screen>
-    </Modal>
+        <View style={styles.adjustments}>
+          <FramingSlider
+            testID={`reframe-zoom-${id}`}
+            label="Zoom"
+            value={(reframe.zoom - defaultClipReframe.zoom) / zoomRange}
+            valueLabel={`${reframe.zoom.toFixed(2)}×`}
+            onChange={(value) =>
+              update({ ...currentReframe.current, zoom: defaultClipReframe.zoom + value * zoomRange })
+            }
+          />
+          <FramingSlider
+            testID={`reframe-horizontal-${id}`}
+            label="Horizontal"
+            accessibilityLabel="Horizontal position"
+            value={reframe.x}
+            valueLabel={percent(reframe.x)}
+            disabled={crop.width === 1}
+            onChange={(x) => update({ ...currentReframe.current, x })}
+          />
+          <FramingSlider
+            testID={`reframe-vertical-${id}`}
+            label="Vertical"
+            accessibilityLabel="Vertical position"
+            value={reframe.y}
+            valueLabel={percent(reframe.y)}
+            disabled={crop.height === 1}
+            onChange={(y) => update({ ...currentReframe.current, y })}
+          />
+        </View>
+      </View>
+    </EditorInspector>
   );
 }
 
@@ -324,29 +325,13 @@ function FramingSlider({
 const styles = StyleSheet.create({
   verticalGuide: { position: "absolute", top: 0, bottom: 0, width: 1, backgroundColor: "rgba(255,255,255,0.65)" },
   horizontalGuide: { position: "absolute", left: 0, right: 0, height: 1, backgroundColor: "rgba(255,255,255,0.65)" },
-  panel: {
-    padding: space[3],
-    gap: space[2],
-    backgroundColor: darkColors.surface,
-    borderRadius: radius.xl,
-    borderColor: darkColors.border,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
+  panel: { gap: space[1] },
+  help: { flexDirection: "row", alignItems: "center", gap: space[2] },
+  hint: { flex: 1 },
   adjustments: { flexDirection: "row", flexWrap: "wrap", gap: space[3] },
   control: { flexGrow: 1, flexShrink: 1 },
   controlLabel: { ...textStyles.muted, fontWeight: "600" },
   value: { ...textStyles.body, fontWeight: "700", color: darkColors.accent, fontVariant: ["tabular-nums"] },
   disabledValue: { color: darkColors.textMuted },
   slider: { height: 44 },
-  reset: { marginRight: "auto" },
-  actions: {
-    paddingHorizontal: space[4],
-    paddingVertical: space[2],
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderColor: darkColors.border,
-    flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "flex-end",
-    gap: space[2],
-  },
 });

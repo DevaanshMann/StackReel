@@ -6,6 +6,7 @@ import {
   allocateDraftMedia,
   commitDraftManifest,
   draftSnapshots,
+  lastDraftSaveTime,
   mediaName,
   pendingName,
   readableSize,
@@ -62,6 +63,10 @@ function draftDirectory(template: MobileTemplate, draftId: string) {
   if (draftId === template.id) return templateDirectory(template, "StackReelDrafts");
   if (!draftUuid.test(draftId)) throw new Error("Invalid draft ID.");
   return new Directory(templateDirectory(template, "StackReelDraftInstances"), draftId);
+}
+
+export function templateDraftSaveTime(template: MobileTemplate, draftId: string) {
+  return lastDraftSaveTime(draftDirectory(template, draftId));
 }
 
 function hasDiscoverableDraft(directory: Directory) {

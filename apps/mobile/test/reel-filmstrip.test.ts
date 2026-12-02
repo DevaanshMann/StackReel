@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { createTrimmedClipSource } from "../src/clip-source";
-import { getReelFilmstrip } from "../src/reel-filmstrip";
-import { createTemplateClip, createTemplateSource, getVideoSlots, mobileTemplates } from "../src/template-editor";
+import { getReelFilmstrip, getReelTimelineMedia } from "../src/reel-filmstrip";
+import {
+  createTemplateClip,
+  createTemplateMusic,
+  createTemplatePreviewSource,
+  createTemplateSource,
+  getVideoSlots,
+  mobileTemplates,
+  setTemplateMusicVolume,
+} from "../src/template-editor";
 
 const media = { width: 720, height: 1280, startUs: 0, durationUs: 12_000_000 };
 const uri = "file:///draft.mov";
@@ -71,6 +79,23 @@ describe("reel preview filmstrip", () => {
       { uri, timeUs: 225_000 },
       { uri, timeUs: 175_000 },
     ]);
+  });
+
+  it("marks the placed soundtrack and distinguishes muted, missing and absent music", () => {
+    const beforeAfter = mobileTemplates[0]!;
+    const template = { ...beforeAfter, audio: { music: { slot: "music", startUs: 2_000_000 } } };
+    const slot = getVideoSlots(template)[0]!;
+    const clips = { [slot.id]: createTemplateClip(slot, uri, "First shot", media) };
+    const track = createTemplateMusic("file:///song.m4a", "Song", { startUs: 0, durationUs: 3_000_000 });
+    const preview = createTemplatePreviewSource(template, clips, {}, track)!;
+    const cue = { startUs: 2_000_000, endUs: template.durationUs, muted: false };
+    expect(getReelTimelineMedia(preview)).toMatchObject({ durationUs: template.durationUs, music: cue });
+    const muted = createTemplatePreviewSource(template, clips, {}, setTemplateMusicVolume(track, 0))!;
+    expect(getReelTimelineMedia(muted).music).toEqual({ ...cue, muted: true });
+    const { plan, assets } = JSON.parse(preview);
+    delete assets[plan.audio.find((entry: { kind: string }) => entry.kind === "music").source.assetUri];
+    expect(getReelTimelineMedia(JSON.stringify({ plan, assets })).music).toBeUndefined();
+    expect(getReelTimelineMedia(createTemplatePreviewSource(template, clips)!).music).toBeUndefined();
   });
 
   it("keeps the transport available when preview metadata or asset bindings are unavailable", () => {

@@ -6,6 +6,7 @@ import {
   filmstripSamples,
   filmstripStartFrame,
   filmstripWindow,
+  remapTrimmedPlayhead,
   trimBoundaryPreviewUs,
   trimHandleAt,
   trimOutPreviewUs,
@@ -123,6 +124,18 @@ describe("single-clip filmstrip handles", () => {
 it("cues inside the last retained preview frame, relative to In even for a one-frame cut", () => {
   expect(trimOutPreviewUs({ startFrame: 79, endFrame: 81 }, 30)).toBe(50_000);
   expect(trimOutPreviewUs({ startFrame: 79, endFrame: 80 }, 30)).toBe(16_666);
+});
+
+it("keeps the same source frame across single-clip trims, undo and no-op edits", () => {
+  const original = { startFrame: 30, endFrame: 150 };
+  const trimmed = { startFrame: 60, endFrame: 120 };
+  const retained = remapTrimmedPlayhead(2_016_666, original, trimmed, 30);
+  expect(retained).toBe(1_016_666);
+  expect(remapTrimmedPlayhead(retained, trimmed, original, 30)).toBe(2_016_666);
+  expect(remapTrimmedPlayhead(0, original, trimmed, 30)).toBe(0);
+  expect(remapTrimmedPlayhead(4_000_000, original, trimmed, 30)).toBe(1_983_333);
+  expect(remapTrimmedPlayhead(4_000_000, original, original, 30)).toBe(4_000_000);
+  expect(remapTrimmedPlayhead(1_123_456, original, { ...original, endFrame: 110 }, 30)).toBe(1_123_456);
 });
 
 it("shows the retained side of each handle in the full source monitor with a nonzero first frame", () => {

@@ -58,9 +58,10 @@ export function createClipSource(
   targetCanvas: PlanCanvas = canvas,
   fit: VideoLayer["fit"] = "contain",
   gainDb = 0,
+  crop?: Crop,
 ): string {
   const range = getClipFrameRange(media, targetCanvas.fps);
-  return buildClipSource(uri, media, range, targetCanvas, fit, gainDb);
+  return buildClipSource(uri, media, range, targetCanvas, fit, gainDb, { crop });
 }
 
 export function createTrimmedClipSource(
