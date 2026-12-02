@@ -1,0 +1,112 @@
+package com.stackreel.engine
+
+import android.graphics.Bitmap
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Build
+import android.util.Base64
+import java.io.ByteArrayOutputStream
+import java.io.File
+import kotlin.math.roundToInt
+
+internal object LocalMedia {
+  fun file(value: String): File {
+    val uri = Uri.parse(value)
+    require(uri.scheme == "file" && uri.authority.isNullOrEmpty() && uri.query == null && uri.fragment == null) {
+      "Choose a local media file."
+    }
+    val file = File(requireNotNull(uri.path))
+    require(file.isAbsolute && file.isFile && file.canRead()) { "The media file is missing." }
+    return file
+  }
+
+  inline fun <T> frames(file: File, block: (MediaMetadataRetriever) -> T): T {
+    val retriever = MediaMetadataRetriever()
+    return try {
+      retriever.setDataSource(file.path)
+      block(retriever)
+    } finally {
+      retriever.release()
+    }
+  }
+
+  fun probe(file: File, video: Boolean): Map<String, Double> {
+    val extractor = MediaExtractor()
+    try {
+      extractor.setDataSource(file.path)
+      val prefix = if (video) "video/" else "audio/"
+      val track = (0 until extractor.trackCount).firstOrNull {
+        extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith(prefix) == true
+      } ?: error("This file has no ${if (video) "video" else "audio"} track.")
+      val format = extractor.getTrackFormat(track)
+      extractor.selectTrack(track)
+      val start = extractor.sampleTime.coerceAtLeast(0)
+      val duration = format.getLong(MediaFormat.KEY_DURATION)
+      require(duration > 0) { "The media track has no playable duration." }
+      val result = mutableMapOf("startUs" to start.toDouble(), "durationUs" to duration.toDouble())
+      if (video) {
+        val rotated = format.containsKey(MediaFormat.KEY_ROTATION) &&
+          format.getInteger(MediaFormat.KEY_ROTATION) % 180 != 0
+        val width = format.getInteger(MediaFormat.KEY_WIDTH)
+        val height = format.getInteger(MediaFormat.KEY_HEIGHT)
+        require(width > 0 && height > 0) { "The video has invalid dimensions." }
+        result["width"] = (if (rotated) height else width).toDouble()
+        result["height"] = (if (rotated) width else height).toDouble()
+      }
+      return result
+    } finally {
+      extractor.release()
+    }
+  }
+
+  /** Locate an actual presentation timestamp inside the retained interval, including B-frame streams. */
+  fun lastVideoFrameBefore(file: File, endUs: Long): Long {
+    val extractor = MediaExtractor()
+    try {
+      extractor.setDataSource(file.path)
+      val track = (0 until extractor.trackCount).first {
+        extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
+      }
+      extractor.selectTrack(track)
+      extractor.seekTo((endUs - 1).coerceAtLeast(0), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+      var last = -1L
+      while (extractor.sampleTime >= 0) {
+        val time = extractor.sampleTime
+        if (time < endUs) last = maxOf(last, time)
+        else if (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) break
+        if (!extractor.advance()) break
+      }
+      require(last >= 0) { "No video frame precedes this trim boundary." }
+      return last
+    } finally {
+      extractor.release()
+    }
+  }
+
+  fun thumbnails(file: File, times: List<Double>): List<String?> {
+    require(times.size <= 8) { "Request up to eight video thumbnails at a time." }
+    return frames(file) { frames ->
+      times.map { time ->
+        if (!time.isFinite() || time < 0) return@map null
+        val bitmap = if (Build.VERSION.SDK_INT >= 27) {
+          frames.getScaledFrameAtTime(time.toLong(), MediaMetadataRetriever.OPTION_CLOSEST, 160, 160)
+        } else {
+          frames.getFrameAtTime(time.toLong(), MediaMetadataRetriever.OPTION_CLOSEST)?.let { original ->
+            val scale = minOf(1.0, 160.0 / maxOf(original.width, original.height))
+            Bitmap.createScaledBitmap(original, maxOf(1, (original.width * scale).roundToInt()),
+              maxOf(1, (original.height * scale).roundToInt()), true).also { if (it !== original) original.recycle() }
+          }
+        } ?: return@map null
+        try {
+          val bytes = ByteArrayOutputStream()
+          if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 75, bytes)) null
+          else "data:image/jpeg;base64," + Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
+        } finally {
+          bitmap.recycle()
+        }
+      }
+    }
+  }
+}

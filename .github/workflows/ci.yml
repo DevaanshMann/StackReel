@@ -16,8 +16,27 @@ jobs:
   ci:
     name: ci
     runs-on: ubuntu-latest
+    outputs:
+      android: ${{ steps.android-inputs.outputs.changed }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Check Android build inputs
+        id: android-inputs
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          changed=true
+          # A multi-commit push may precede our shallow checkout. Compile in that case.
+          if git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null && git diff --quiet "$BASE_SHA" HEAD -- \
+            .github/workflows/ci.yml .nvmrc .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml \
+            turbo.json tsconfig.base.json apps/mobile modules/stackreel-engine packages templates \
+            ':(exclude,glob)modules/stackreel-engine/ios/**/*.swift' ':(exclude,glob)**/*.md'; then
+            changed=false
+          fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
 
       - uses: pnpm/action-setup@v4
 
@@ -61,3 +80,42 @@ jobs:
 
       - name: Test Swift render plans and video composition
         run: swift test --package-path modules/stackreel-engine/ios
+
+  android-compile:
+    name: android-compile
+    needs: ci
+    if: needs.ci.outputs.android == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            modules/stackreel-engine/android/build.gradle
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @stackreel/mobile build:shared
+      - name: Generate a clean Android project from the installed Expo SDK
+        env:
+          EXPO_OFFLINE: "1"
+        run: pnpm --filter @stackreel/mobile exec expo prebuild --clean --platform android --no-install
+      - name: Install the Android toolchain used by the generated project
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;27.1.12297006'
+      - name: Compile the engine and its instrumentation tests
+        working-directory: apps/mobile/android
+        run: |
+          ./gradlew --no-daemon --max-workers=2 \
+            :stackreel-engine:generateReelRenderCases \
+            :stackreel-engine:compileDebugKotlin \
+            :stackreel-engine:compileDebugAndroidTestKotlin

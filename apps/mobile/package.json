@@ -8,6 +8,7 @@
     "dev": "pnpm start",
     "start": "pnpm build:shared && expo start --dev-client",
     "ios": "pnpm build:shared && expo run:ios",
+    "android": "pnpm build:shared && expo run:android",
     "lint": "eslint . --max-warnings=0",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"

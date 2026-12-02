@@ -7,11 +7,11 @@
 A free, open-source, on-device editor for vertical video (Reels, TikTok, YouTube Shorts).
 Pick a template, drop in your clips, and export. StackReel edits and renders your reel on your device.
 
-**Available on iOS as a development build.** Open **Balcony in bloom** in Studio to edit an eight-second reel with footage included. Tap the bottom caption at 0:05 to edit its words, or select a shot to adjust its trim, framing and sound. Export a vertical H.264 MP4 and share it or save it to Photos.
+**StackReel runs as a native development build on iOS and Android.** Open **Balcony in bloom** in Studio to edit an eight-second reel with footage included. At 0:05, tap the bottom caption or open **Text** to change its words. Choose **Trim** to adjust the second shot. Export a vertical H.264 MP4 and share it or save it to your library.
 
-Studio shows your recent reel and example frames for all three templates. **New reel** starts from your footage. **Projects** opens saved drafts.
+Studio shows your recent reel and example frames for all three templates. **New reel** starts from your footage. **Projects** opens saved drafts. Android device acceptance is in progress.
 
-[Set up and run the iOS editor](#getting-started-developers) · [Try the mobile smoke test](apps/mobile/README.md#smoke-test) · [Privacy policy](docs/privacy.md) · MIT licensed
+[Run the mobile editor](#getting-started-developers) · [First export and release status](docs/mobile-release.md) · [Mobile smoke test](apps/mobile/README.md#smoke-test) · [Privacy policy](docs/privacy.md) · MIT licensed
 
 </div>
 
@@ -80,8 +80,7 @@ Power users can open the same project in Pro mode and edit every layer on a full
 
 ## Architecture overview
 
-The diagram shows the planned architecture across platforms. The iOS development build uses the shared TypeScript
-packages and the Swift engine today.
+The mobile editor resolves edits into a shared TypeScript render plan. On iOS, Swift builds an AVFoundation composition. On Android, Kotlin builds a Media3 composition for preview and export. The diagram also shows the planned web and desktop engines.
 
 ```mermaid
 flowchart TB
@@ -126,7 +125,7 @@ flowchart TB
 2. The user fills the slots, which produces a **project**: the template plus asset bindings and edits.
 3. `@stackreel/core` **resolves** the project into a flat **render plan**: every layer with absolute times, transforms, and effects.
 4. A **platform engine** turns the render plan into preview frames in real time, then into an encoded MP4 on export.
-5. The iOS tests check rendered frames. As more engines ship, the same plans will serve as references for visual parity.
+5. iOS tests check rendered frames. Android instrumented tests decode exports to check shot timing, held frames and caption placement.
 
 ---
 
@@ -160,7 +159,7 @@ The table includes tools chosen for future roadmap phases.
 ```
 StackReel/
 ├── apps/
-│   ├── mobile/            # Expo app with the iOS editor
+│   ├── mobile/            # Shared Expo editor for iOS and Android
 │   ├── web/               # Planned browser editor
 │   └── desktop/           # Planned desktop app
 ├── packages/
@@ -168,7 +167,7 @@ StackReel/
 │   ├── core/              # Timeline resolver, time math, undo/redo, project model
 │   └── ui/                # Design tokens and safe-zone overlays
 ├── modules/
-│   └── stackreel-engine/  # Expo native module and Swift render engine for iOS
+│   └── stackreel-engine/  # Expo native module, Swift and Kotlin render engines
 ├── templates/
 │   └── examples/          # Template JSON examples used by the shared tests
 ├── docs/
@@ -290,7 +289,8 @@ A phase is done only when every exit criterion is met.
    - [x] `ci.yml`: install → lint → typecheck → unit tests on every PR
    - [x] Cache the pnpm store and Turborepo outputs
    - [ ] macOS runner job for iOS build and test (added in Phase 2)
-   - [ ] Ubuntu job for Android build and test (added in Phase 3)
+   - [x] Generate the Android project on Ubuntu and compile the engine and its instrumentation tests when build inputs change.
+   - [ ] Execute Android instrumentation tests on an emulator in CI.
 4. **Release tooling**
    - [x] Changesets for versioning packages and the changelog
    - [ ] Expo EAS account (free tier) for mobile builds
@@ -413,34 +413,34 @@ _Runs in parallel with Phase 3._
 
 **Goal:** Same contract as Phase 2, on Android, using AndroidX Media3.
 
+The Android engine and shared editor controls are in acceptance testing. Follow the first-export results for each platform in the [mobile editor acceptance record](docs/mobile-release.md).
+
 **Steps**
 
 1. **Module scaffold**
-   - [ ] Kotlin side of `modules/stackreel-engine`. Packages: `plan`, `composition`, `effects`, `text`, `export`, `preview`.
-   - [ ] Generate Kotlin data classes (kotlinx.serialization) from the JSON Schema
-   - [ ] `minSdk 26` (Android 8). Target the latest SDK.
+   - [x] Register the Kotlin Expo module and read the versioned JSON render plan. The module inherits the app’s Android SDK settings.
+   - [ ] Generate Kotlin data classes from the JSON Schema.
 2. **Composition builder**
-   - [ ] Map the render plan to a Media3 `Composition` → `EditedMediaItemSequence` → `EditedMediaItem` (clipping config, speed via `SpeedChangeEffect`)
-   - [ ] Overlapping transitions: a second sequence plus a custom `VideoCompositor` or multi-input GL effect
-   - [ ] Audio: `AudioProcessor`s for volume, fades, and ducking. Mix music as a separate sequence.
+   - [x] Build Media3 sequences for trimmed footage, speed changes and held frames.
+   - [x] Composite overlapping sequences for slides and crossfades.
+   - [x] Mix clip audio and music with gain, fades and ducking.
 3. **GL effects**
-   - [ ] Custom `GlEffect` / `GlShaderProgram` for fit/crop/transform and each transition, as GLSL ports of the Metal shaders (same math, same golden frames)
-   - [ ] HDR → SDR tone-mapping for HDR source clips (common on recent flagships)
+   - [x] Apply fit and crop to gallery footage.
+   - [ ] Extend the transition set and verify HDR-to-SDR tone mapping.
 4. **Text & overlays**
-   - [ ] `OverlayEffect` with `TextOverlay` / `BitmapOverlay`. Render text with `StaticLayout` + `Canvas` and cache bitmaps.
-   - [ ] Text animations evaluated per frame (shared animation curves defined in `core`)
+   - [x] Draw timed captions with bundled fonts, `StaticLayout` and Media3 `CanvasOverlay`. Evaluate text animations at the frame timestamp.
 5. **Preview**
-   - [ ] `CompositionPlayer` (Media3) for real-time preview of the same `Composition`. Fall back to ExoPlayer + effects if needed.
-   - [ ] Native `StackReelPreviewView` exposed to React Native with the same props and events as iOS
+   - [x] Expose `CompositionPlayer` through the shared preview view with playback, seeking and position events.
 6. **Export**
-   - [ ] Media3 `Transformer` with `MediaCodec` hardware encoders. H.264 default, HEVC when `MediaCodecList` reports support.
-   - [ ] Progress, cancellation, and a foreground service for long exports
-   - [ ] Save via `MediaStore`. Share via `Intent.ACTION_SEND`.
+   - [x] Render H.264 MP4 with Media3 `Transformer`, including AAC when the composition has audio. Report progress and support cancellation.
+   - [x] Save a completed MP4 to the media library or open the system share sheet.
+   - [ ] Add optional HEVC encoding and a foreground service for long exports.
 7. **Device matrix**
    - [ ] Test on at least 6 devices: Pixel (recent and 3-year-old), Samsung flagship and A-series, Xiaomi/Redmi, a low-end Android Go device
    - [ ] Track codec quirks in `docs/android-device-quirks.md`
 8. **Tests**
-   - [ ] Instrumented tests export each shared fixture and compare golden frames (SSIM ≥ 0.97 vs. iOS goldens)
+   - [x] Exercise template exports with instrumented tests for trimming, transitions, captions and frame cadence.
+   - [ ] Extend coverage to every shared fixture and compare against iOS golden frames (SSIM ≥ 0.97).
 
 **Exit criteria (M1, Android)**
 
@@ -454,6 +454,8 @@ _Runs in parallel with Phase 3._
 
 **Goal:** The full user flow, _pick a template → fill → tweak → export → share_, works end to end on both platforms.
 
+The checkboxes below track implementation in the shared editor. Device acceptance is tracked separately in the [mobile release guide](docs/mobile-release.md).
+
 **Steps**
 
 1. **App scaffold**
@@ -461,58 +463,50 @@ _Runs in parallel with Phase 3._
    - [ ] Navigation: tabs _Templates_ / _Projects_ / _Settings_
    - [ ] Theme from `packages/ui` tokens. Dark mode by default.
 2. **Template gallery**
-   - [x] Watch a bundled example of each iOS gallery template before importing footage
-   - [x] Open an editable Before / After sample from the iOS gallery and export it with bundled footage
+   - [x] Watch a bundled example of each mobile gallery template before importing footage
+   - [x] Open an editable Before / After sample from Studio and export it with bundled footage
    - [ ] Grid of templates with auto-playing muted previews (lazy, at most 2 playing at once)
    - [ ] Categories and filters: _Trending style_, _Travel_, _Food_, _Fitness_, _Talking head_, _Product_
    - [ ] Template detail: preview, slot count, duration, "Use template"
 3. **Fill slots**
    - [x] See the remaining shots and their minimum clip lengths in the iOS storyboard, pick videos in order from Photos, and replace an invalid pick within the same import
-   - [ ] Select Android videos in order and assign them to template slots
-   - [x] Select an iOS storyboard shot and trim, reframe, adjust volume, or add missing footage from its bottom toolbar
-   - [ ] Select shots in the Android slot strip
-   - [x] Arrange iOS template footage by thumbnail, drag it into shot order, and undo the arrangement in one step
-   - [ ] Reorder clips in the Android slot strip
-   - [x] iOS trim sheet with a source filmstrip and a draggable window for longer clips. Clips that meet the template minimum can hold their last frame through the rest of the slot.
-   - [x] Trim either end of a single video on iOS before preview and export
-   - [x] See the first or last retained video frame while dragging a trim boundary in both iOS editors
-   - [x] Fit a single clip inside the iOS reel or fill the vertical frame and adjust the crop with drag and zoom
-   - [x] Reframe a single clip or template shot at the paused iOS playhead and review the crop at that same moment
-   - [ ] Android trim sheet with a source filmstrip and a fixed-duration window
+   - [x] Fill Android template slots from the system video or file picker. Multi-select imports use the order returned by the video picker.
+   - [x] Select a storyboard shot and trim, reframe, adjust volume, or add missing footage from its bottom toolbar
+   - [x] Arrange template footage by thumbnail, drag it into shot order, and undo the arrangement in one step
+   - [x] Mobile trim sheet with a source filmstrip and a draggable window for longer clips. Clips that meet the template minimum can hold their last frame through the rest of the slot.
+   - [x] Trim either end of a single video before preview and export
+   - [x] See the first or last retained video frame while dragging a trim boundary in the template and single-clip editors
+   - [x] Fit a single clip inside the reel or fill the vertical frame and adjust the crop with drag and zoom
+   - [x] Reframe a single clip or template shot at the paused playhead and review the crop at that same moment
    - [ ] Crop and reframe: pinch and drag inside the 9:16 frame, with face-centered auto-reframe as a stretch goal
 4. **Preview & tweak**
-   - [x] Full-screen iOS reel preview with play/pause and a scrubber
-   - [x] Find cuts by scrubbing a footage filmstrip with live picture updates in both iOS editors
-   - [x] Select a template shot directly on the iOS filmstrip and edit the footage at the playhead
-   - [x] Play a template rough cut from the first video and locate unfilled shots on the iOS filmstrip
-   - [ ] Full-screen Android reel preview with play/pause and a scrubber
-   - [x] iOS template preview safe-zone toggle for TikTok, Reels, and Shorts
-   - [ ] Android template preview safe-zone toggle
-   - [x] Preview unsaved iOS template captions and labels on their reel frames from the storyboard toolbar
-   - [x] Write and position a single-clip caption on the paused iOS reel before applying it
-   - [ ] Edit text: tap text on the preview to edit it inline. Pick a style preset, color, and font.
-   - [x] Import background music from Files on iOS, choose where the song starts, and adjust its volume
-   - [x] Add the bundled CC0 instrumental **Daybreak** to an iOS template and export it offline
-   - [ ] Android music controls and additional starter tracks
-   - [x] Original-audio volume and mute for iOS template clips and single-clip reels
-   - [x] Undo and redo applied edits in open iOS template and single-clip drafts
-   - [ ] Android clip volume, mute, and undo/redo controls
+   - [x] Full-screen reel preview with play/pause and a scrubber
+   - [x] Scrub the footage filmstrip in the template and single-clip editors. The timeline highlights the shot at the playhead.
+   - [x] Select a template shot directly on the filmstrip and edit the footage at the playhead
+   - [x] Play a template rough cut from the first video and locate unfilled shots on the filmstrip
+   - [x] Mobile template preview safe-zone toggle for TikTok, Reels, and Shorts
+   - [x] Preview unsaved template captions and labels on their reel frames from the storyboard toolbar
+   - [x] Write and position a single-clip caption on the paused reel before applying it
+   - [x] Open the caption inspector from the preview or the Text tool.
+   - [ ] Choose a caption style preset, color and font.
+   - [x] Import background music from Files, choose where the song starts, and adjust its volume
+   - [x] Add the bundled CC0 instrumental **Daybreak** to a mobile template and export it offline
+   - [ ] Additional starter tracks
+   - [x] Original-audio volume and mute for template clips and single-clip reels
+   - [x] Undo and redo applied edits in open template and single-clip drafts
 5. **Projects**
-   - [x] Keep multiple iOS single-clip drafts and reopen each reel with its saved trim, framing, and volume
+   - [x] Keep multiple single-clip drafts and reopen each reel with its saved trim, framing, and volume
    - [ ] Auto-save every edit (debounced) to SQLite and the app sandbox
-   - [x] Find iOS drafts by footage, shot progress, and missing-media status in Projects. Duplicate, rename, or delete template drafts from their menu.
-   - [ ] Android project list with thumbnails and draft management.
-   - [x] Relink unavailable footage from Photos or Files in iOS template and single-clip drafts and keep the saved edits
-   - [x] Restore missing iOS template soundtracks with their saved start point and volume
-   - [ ] Relink missing project media on Android
+   - [x] Find drafts by footage, shot progress, and missing-media status in Projects. Duplicate, rename, or delete template drafts from their menu.
+   - [x] Relink unavailable footage from Photos or Files in template and single-clip drafts and keep the saved edits
+   - [x] Restore missing template soundtracks with their saved start point and volume
 6. **Export & share**
-   - [x] Open Export from either iOS editor to review the file settings, render the MP4, and save or share it
-   - [x] Choose 720p or 1080p for iOS single-clip exports
-   - [ ] Resolution choices for templates and Android, frame rate (30/60 fps), and quality (standard/high)
-   - [x] iOS MP4 export progress with cancel and screen sleep prevention during export
-   - [x] Save or share the last completed iOS export when reopening a template or single-clip draft
-   - [ ] Android export progress with cancel and screen sleep prevention during export
-   - [ ] Post-export: save to gallery, share sheet, and quick-share buttons that open TikTok, Instagram, or YouTube via their share intents
+   - [x] Open Export from the template or single-clip editor to review the file settings, render the MP4, and save or share it
+   - [x] Choose 720p or 1080p for single-clip exports
+   - [ ] Resolution choices for templates, frame rate (30/60 fps), and quality (standard/high)
+   - [x] Mobile MP4 export progress with cancel and screen sleep prevention during export
+   - [x] Save or share the last completed export when reopening a template or single-clip draft
+   - [ ] Quick-share buttons that open TikTok, Instagram, or YouTube via their share intents.
 7. **Polish**
    - [ ] Haptics on key actions. Skeleton loaders.
    - [ ] Accessibility: Dynamic Type, VoiceOver/TalkBack labels, minimum 44 pt hit targets
@@ -795,9 +789,17 @@ from the repository root to build the native app and start Metro.
 pnpm --filter @stackreel/mobile ios
 ```
 
-The app opens to the template gallery. It uses a custom native engine that requires the development build.
-For later JavaScript or TypeScript edits, start Metro with `pnpm --filter @stackreel/mobile start`.
-Rebuild the app after changing native dependencies. For a first export, follow the [mobile smoke test](apps/mobile/README.md#smoke-test).
+### Run the Android editor
+
+Install JDK 17 and the Android SDK with platform API 37 and build-tools 37.0.0. Start an Android emulator with graphics acceleration or connect a device with USB debugging enabled. From the repository root, build the native app and start Metro.
+
+```bash
+pnpm --filter @stackreel/mobile android
+```
+
+Both development builds open in Studio. For a first export, open **Balcony in bloom**, choose **Export**, then **Export MP4**. To check the edit against the finished file, follow the [first-export walkthrough](docs/mobile-release.md#balcony-in-bloom).
+
+For later JavaScript or TypeScript edits, start Metro with `pnpm --filter @stackreel/mobile start`. Rebuild the native app after changing the engine or native dependencies.
 
 ---
 

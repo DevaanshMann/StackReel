@@ -1,0 +1,231 @@
+package com.stackreel.engine
+
+import android.content.Context
+import android.graphics.SurfaceTexture
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.view.Surface
+import android.view.TextureView
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.widget.FrameLayout
+import android.widget.ImageView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.Size
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.transformer.CompositionPlayer
+import expo.modules.kotlin.AppContext
+import expo.modules.kotlin.Promise
+import expo.modules.kotlin.viewevent.EventDispatcher
+import expo.modules.kotlin.views.ExpoView
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToLong
+
+internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(context, appContext),
+  TextureView.SurfaceTextureListener {
+  override val shouldUseAndroidLayout = true
+  private val onReady by EventDispatcher()
+  private val onError by EventDispatcher()
+  private val onPositionChange by EventDispatcher()
+  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+  private val handler = Handler(Looper.getMainLooper())
+  private val texture = TextureView(context)
+  private val still = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_XY }
+  private var surface: Surface? = null
+  private var boundSurface: Surface? = null
+  private var reel: ReelComposition? = null
+  private var renderer: ReelStill? = null
+  private var player: Player? = null
+  private var frameJob: Job? = null
+  private var playbackJob: Job? = null
+  private var pendingSeek: Promise? = null
+  private var positionUs = 0L
+  private var playedFrame = false
+  private val tick = object : Runnable {
+    override fun run() {
+      val value = player ?: return
+      if (playing && value.isPlaying) {
+        positionUs = value.currentPosition * 1000
+        reportPosition()
+        handler.postDelayed(this, 70)
+      }
+    }
+  }
+
+  init {
+    val stack = FrameLayout(context)
+    stack.addView(texture, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+    stack.addView(still, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+    addView(stack, LayoutParams(MATCH_PARENT, MATCH_PARENT))
+    texture.surfaceTextureListener = this
+  }
+
+  var source: String? = null
+    set(value) { if (field != value) { field = value; load() } }
+
+  var playing = false
+    set(value) {
+      if (field == value) return
+      field = value
+      if (value) play()
+      else {
+        val current = player
+        if (current != null && current.isPlaying) positionUs = current.currentPosition * 1000
+        current?.pause()
+        handler.removeCallbacks(tick)
+      }
+    }
+  var looping = false
+    set(value) { field = value; player?.repeatMode = if (value) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF }
+
+  override fun onAttachedToWindow() { super.onAttachedToWindow(); load() }
+  override fun onDetachedFromWindow() { reset(); super.onDetachedFromWindow() }
+
+  private fun load() {
+    reset()
+    val input = source ?: return
+    if (!isAttachedToWindow) return
+    try {
+      val plan = ReelComposition(context, input, maxOutputWidth = 360)
+      reel = plan
+      renderer = ReelStill(context.applicationContext, plan)
+      onReady(mapOf("durationSeconds" to plan.durationUs / 1_000_000.0))
+      showFrame()
+      if (playing) play()
+    } catch (error: Exception) { failure(error) }
+  }
+
+  fun seekTo(seconds: Double, promise: Promise) {
+    val plan = reel
+    if (!seconds.isFinite() || plan == null) {
+      promise.reject("ERR_PREVIEW_SEEK", "The preview is not ready.", null)
+      return
+    }
+    pendingSeek?.reject("ERR_PREVIEW_SEEK", "The seek was superseded.", null)
+    pendingSeek = promise
+    positionUs = (seconds * 1_000_000).roundToLong().coerceIn(0, plan.durationUs - 1)
+    player?.seekTo(positionUs / 1000)
+    showFrame()
+  }
+
+  private fun showFrame() {
+    frameJob?.cancel()
+    val decoder = renderer ?: return
+    val target = positionUs
+    frameJob = scope.launch {
+      try {
+        val image = decoder.render(target)
+        still.setImageBitmap(image)
+        still.visibility = View.VISIBLE
+        reportPosition()
+        // Notify JS only once the frame for its requested time is in the view hierarchy.
+        pendingSeek?.resolve(null)
+        pendingSeek = null
+      } catch (error: CancellationException) { throw error }
+      catch (error: Exception) {
+        pendingSeek?.reject("ERR_PREVIEW_SEEK", error.cause?.message ?: error.message, error)
+        pendingSeek = null
+        failure(error)
+      }
+    }
+  }
+
+  private fun play() {
+    val plan = reel ?: return
+    val input = source ?: return
+    player?.let { it.play(); return }
+    if (playbackJob?.isActive == true) return
+    playbackJob = scope.launch {
+      try {
+        val value: Player = if (plan.directPlayback) {
+          val composition = withContext(Dispatchers.IO) { plan.build(direct = true) }
+          CompositionPlayer.Builder(context).build().apply { setComposition(composition, positionUs / 1000) }
+        } else {
+          // Overlapping shots use the exact export compositor. Edits use individual decoded
+          // frames, so scrubbing, typing and trim gestures do not generate playback movies.
+          val movie = PreviewMovies.prepare(context, input, plan)
+          ExoPlayer.Builder(context).build().apply {
+            setSeekParameters(SeekParameters.EXACT)
+            setMediaItem(MediaItem.fromUri(Uri.fromFile(movie)), positionUs / 1000)
+          }
+        }
+        player = value
+        value.addListener(object : Player.Listener {
+          override fun onIsPlayingChanged(isPlaying: Boolean) {
+            handler.removeCallbacks(tick)
+            if (isPlaying) handler.post(tick)
+          }
+          override fun onRenderedFirstFrame() { playedFrame = true }
+          override fun onPlaybackStateChanged(state: Int) {
+            if (value === player && state == Player.STATE_ENDED) {
+              positionUs = plan.durationUs
+              reportPosition()
+            }
+          }
+          override fun onPlayerError(error: PlaybackException) { if (value === player) failure(error) }
+        })
+        bindSurface()
+        value.repeatMode = if (looping) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
+        value.playWhenReady = playing
+        value.prepare()
+      } catch (error: CancellationException) { throw error }
+      catch (error: Exception) { failure(error) }
+    }
+  }
+
+  private fun bindSurface() {
+    val output = surface ?: return
+    val value = player ?: return
+    if (texture.width <= 0 || texture.height <= 0) return
+    if (value is CompositionPlayer) value.setVideoSurface(output, Size(texture.width, texture.height))
+    else value.setVideoSurface(output)
+    boundSurface = output
+  }
+
+  override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
+    surface = Surface(texture)
+    bindSurface()
+  }
+  override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = bindSurface()
+  override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {
+    if (playing && playedFrame && pendingSeek == null) still.visibility = View.INVISIBLE
+  }
+  override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
+    boundSurface?.let { player?.clearVideoSurface(it) }
+    boundSurface = null
+    surface?.release()
+    surface = null
+    return true
+  }
+
+  private fun reportPosition() = onPositionChange(mapOf("positionSeconds" to positionUs / 1_000_000.0))
+  private fun failure(error: Exception) = onError(mapOf("message" to (error.cause?.message ?: error.message ?: "Preview unavailable.")))
+
+  private fun reset() {
+    frameJob?.cancel()
+    playbackJob?.cancel()
+    pendingSeek?.reject("ERR_PREVIEW_SEEK", "The preview was closed.", null)
+    pendingSeek = null
+    handler.removeCallbacks(tick)
+    boundSurface = null
+    player?.release()
+    player = null
+    positionUs = 0
+    playedFrame = false
+    reel = null
+    renderer = null
+  }
+
+  fun dispose() { reset(); scope.cancel() }
+}

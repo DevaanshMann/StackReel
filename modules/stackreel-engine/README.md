@@ -66,6 +66,12 @@ cancellation takes effect. A successful export returns a temporary `file:` URI i
 The caller may delete the MP4 after using it. The iOS engine clears temporary exports from previous app
 processes at startup. Copy the MP4 to a persistent destination before relying on it across launches.
 
+## Expo integration on Android
+
+The native Android build registers the same probe, thumbnail, preview, export and cancellation API. The mobile editor sends one video track, its transitions, text overlays and audio entries to Media3. CompositionPlayer displays this composition in a TextureView. Transformer encodes it to an H.264 MP4 with AAC when the timeline has audible tracks. Drafts retain the resulting local file for sharing.
+
+Build the app with `pnpm --filter @stackreel/mobile android`. After the shared packages have built, run `./gradlew :stackreel-engine:connectedDebugAndroidTest` from `apps/mobile/android` with an emulator or phone connected for the gallery render tests.
+
 ## Swift render plan and composition
 
 The Swift package in [`ios/`](ios/) exposes `StackReelPlan`. The
