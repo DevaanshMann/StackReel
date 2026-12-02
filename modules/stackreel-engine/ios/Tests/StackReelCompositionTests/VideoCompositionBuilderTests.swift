@@ -167,6 +167,26 @@ final class VideoCompositionBuilderTests: XCTestCase {
   }
 
   @MainActor
+  func testOffGridHoldsExportEveryFrameThroughTheLastOutputTick() async throws {
+    let movie = try await makeCounterMovie()
+    for (firstFrame, count, rate) in [(0, 1, 1.5), (7, 4, 1.5), (3, 2, 0.75), (8, 1, 0.5)] {
+      func us(_ frame: Int) -> Int64 {
+        CMTime(value: Int64(frame), timescale: 30).convertScale(
+          1_000_000, method: .roundHalfAwayFromZero
+        ).value
+      }
+      let layer = clip(
+        0, start: 0, end: 1_000_000, sourceStart: us(firstFrame),
+        sourceEnd: us(firstFrame + count), rate: rate, fitMode: "freeze")
+      let plan = try decodePlan(duration: 1_000_000, layers: [layer])
+      let numbers = try await exportedCounters(
+        plan, movie: movie, expectedDuration: CMTime(value: 1, timescale: 1))
+      let expected = (0..<30).map { firstFrame + min(Int(Double($0) * rate), count - 1) }
+      XCTAssertEqual(numbers, expected, "Source \(firstFrame), count \(count), rate \(rate)")
+    }
+  }
+
+  @MainActor
   private func makeCounterMovie(sourceOriginFrame: Int = 0) async throws -> URL {
     try await makeMovie(
       sourceOriginFrame: sourceOriginFrame,
@@ -176,7 +196,9 @@ final class VideoCompositionBuilderTests: XCTestCase {
   }
 
   @MainActor
-  private func exportedCounters(_ plan: RenderPlan, movie: URL) async throws -> [Int] {
+  private func exportedCounters(_ plan: RenderPlan, movie: URL, expectedDuration: CMTime? = nil)
+    async throws -> [Int]
+  {
     let composition = try await VideoCompositionBuilder.build(plan) { _ in movie }
     let output = movie.deletingLastPathComponent().appendingPathComponent(
       UUID().uuidString + ".mp4")
@@ -184,6 +206,10 @@ final class VideoCompositionBuilderTests: XCTestCase {
     let asset = AVURLAsset(url: output)
     let tracks = try await asset.loadTracks(withMediaType: .video)
     let track = try XCTUnwrap(tracks.first)
+    if let expectedDuration {
+      let range = try await track.load(.timeRange)
+      XCTAssertEqual(range.duration, expectedDuration)
+    }
     let reader = try AVAssetReader(asset: asset)
     let decoded = AVAssetReaderTrackOutput(
       track: track,
@@ -192,6 +218,11 @@ final class VideoCompositionBuilderTests: XCTestCase {
     guard reader.startReading() else { throw reader.error ?? TestError.cannotReadComposition }
     var numbers: [Int] = []
     while let sample = decoded.copyNextSampleBuffer() {
+      if expectedDuration != nil {
+        XCTAssertEqual(
+          sample.presentationTimeStamp,
+          CMTime(value: Int64(numbers.count), timescale: CMTimeScale(plan.canvas.fps)))
+      }
       var number = 0
       for bit in 0..<7 where try pixel(sample.imageBuffer, x: bit * 4 + 2)[0] > 127 {
         number |= 1 << bit
