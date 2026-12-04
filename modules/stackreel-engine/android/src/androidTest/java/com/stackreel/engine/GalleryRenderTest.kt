@@ -671,7 +671,7 @@ class GalleryRenderTest {
     val numbered = File(directory, "numbered.mp4").also { writeNumberedVideo(it) }
     val white = File(directory, "white.mp4").also { writeNumberedVideo(it, fixedNumber = 31) }
     val plan = reel("loop-dissolve", 270, mapOf("numbered.mp4" to numbered, "white.mp4" to white))
-    val movie = encode(plan.build(), "loop-dissolve.mp4")
+    val movie = encode(plan, "loop-dissolve.mp4")
     verifyCadence(movie, 39)
     val stills = ReelStill(context, plan)
     val pictures = videoTimes(numbered).filter { it in 100_000L until 300_000L }
