@@ -28,7 +28,7 @@ class StackReelEngineModule : Module() {
   private val main = Handler(Looper.getMainLooper())
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
   private val jobs = mutableMapOf<String, Export>()
-  private class Export(val output: ExportFiles, val promise: Promise) {
+  private class Export(val output: ExportFiles, val scratch: RenderScratch, val promise: Promise) {
     var prepare: Job? = null
     var encoder: Transformer? = null
   }
@@ -80,12 +80,12 @@ class StackReelEngineModule : Module() {
       promise.reject("ERR_DUPLICATE_EXPORT", "An export with that ID is already active.", null)
       return
     }
-    val job = Export(ExportFiles(File(context.cacheDir, "StackReelExports")), promise)
+    val job = Export(ExportFiles(File(context.cacheDir, "StackReelExports")), RenderScratch(context.cacheDir), promise)
     ReelPreview.beginExport()
     jobs[id] = job
     job.prepare = scope.launch {
       try {
-        val composition = runInterruptible(Dispatchers.IO) { ReelComposition(context, source).build() }
+        val composition = runInterruptible(Dispatchers.IO) { ReelComposition(context, source).build(scratch = job.scratch) }
         val encoder = reelEncoder(context)
           .addListener(object : Transformer.Listener {
             override fun onCompleted(composition: Composition, result: ExportResult) {
@@ -97,6 +97,7 @@ class StackReelEngineModule : Module() {
                 return
               }
               jobs.remove(id)
+              job.scratch.close()
               ReelPreview.endExport()
               progress(id, 1.0)
               promise.resolve(mapOf("uri" to Uri.fromFile(movie).toString()))
@@ -123,6 +124,7 @@ class StackReelEngineModule : Module() {
   private fun fail(id: String, job: Export, error: Exception) {
     if (jobs[id] !== job) return
     jobs.remove(id)
+    job.scratch.close()
     ReelPreview.endExport()
     job.output.workingFile.delete()
     job.promise.reject("ERR_EXPORT_FAILED", error.cause?.message ?: error.message, error)
@@ -132,7 +134,7 @@ class StackReelEngineModule : Module() {
     val job = jobs.remove(id) ?: return
     finishCancelledExport(
       stop = { job.prepare?.cancel(); job.encoder?.cancel() },
-      discard = { job.output.workingFile.delete() },
+      discard = { job.scratch.close(); job.output.workingFile.delete() },
       restore = { ReelPreview.endExport() },
       settle = { job.promise.reject("ERR_EXPORT_CANCELLED", "The export was cancelled.", null) }
     )

@@ -29,10 +29,11 @@ internal object PreviewMovies {
       target.setLastModified(System.currentTimeMillis())
       return target
     }
-    val composition = runInterruptible(Dispatchers.IO) { reel.build() }
     val output = ExportFiles(directory)
     val temporary = output.workingFile
+    val scratch = RenderScratch(context.cacheDir)
     try {
+      val composition = runInterruptible(Dispatchers.IO) { reel.build(scratch = scratch) }
       suspendCancellableCoroutine { continuation ->
         // A dissolve or fade changes every pixel at once. Keep the compact playback
         // movie detailed through those frames, including on conservative device encoders.
@@ -72,6 +73,7 @@ internal object PreviewMovies {
       }
       return target
     } finally {
+      scratch.close()
       temporary.delete()
     }
   }

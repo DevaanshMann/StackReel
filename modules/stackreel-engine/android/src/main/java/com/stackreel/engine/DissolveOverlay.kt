@@ -7,55 +7,56 @@ import androidx.media3.inspector.FrameExtractor
 import org.json.JSONObject
 import kotlin.math.roundToLong
 
-/** Paint the same footage as a paused frame at the output clock, before captions.
- * A secondary decoder can repeat a texture independently of this clock during a dissolve. */
+/** Stage only overlap ticks before the encoder opens its GL pipeline. The drawing
+ * callback reads finished pictures from the job's scratch file and never seeks a video. */
 internal class DissolveOverlay(
   context: Context,
   private val reel: ReelComposition,
-  private val windows: List<JSONObject>
+  windows: List<JSONObject>,
+  private val scratch: RenderScratch
 ) : BitmapOverlay() {
-  private val still = ReelStill(context, reel)
   private val transparent = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
-  private val extractors = mutableMapOf<JSONObject, FrameExtractor>()
-  private var window: JSONObject? = null
+  private val offsets = mutableMapOf<Long, Long>()
   private var previous: Bitmap? = null
-  private var previousTime = -1L
+  private var previousTick = -1L
+
+  init {
+    val still = ReelStill(context, reel)
+    for (window in windows) {
+      fun time(tick: Long) = (tick * 1_000_000.0 / reel.fps).roundToLong()
+      var tick = window.start * reel.fps / 1_000_000L
+      if (time(tick) < window.start) tick++
+      val extractors = mutableMapOf<JSONObject, FrameExtractor>()
+      try {
+        while (time(tick) < window.end) {
+          if (Thread.currentThread().isInterrupted) throw InterruptedException("Dissolve preparation was cancelled.")
+          val bitmap = still.footageAt(time(tick), extractors)
+          try { offsets[tick] = scratch.append(bitmap) }
+          finally { bitmap.recycle() }
+          tick++
+        }
+      } finally {
+        extractors.values.forEach { it.close() }
+      }
+    }
+  }
 
   override fun getBitmap(presentationTimeUs: Long): Bitmap {
     val tick = (presentationTimeUs * reel.fps / 1_000_000.0).roundToLong()
-    val time = (tick * 1_000_000.0 / reel.fps).roundToLong()
-    val active = windows.firstOrNull { time in it.start until it.end }
-    if (active !== window) {
-      releaseWindow()
-      window = active
-    }
-    if (active == null) return transparent
-    previous?.takeIf { previousTime == time }?.let { return it }
+    previous?.takeIf { tick == previousTick }?.let { return it }
     previous?.recycle()
     previous = null
-    previousTime = time
-    try {
-      // A Media3 SDR bitmap overlay blends video code values directly.
-      return still.footageAt(time, extractors).also { previous = it }
-    } catch (failure: Throwable) {
-      releaseWindow()
-      throw failure
-    }
-  }
-
-  private fun releaseWindow() {
-    extractors.values.forEach { it.close() }
-    extractors.clear()
-    previous?.recycle()
-    previous = null
+    previousTick = tick
+    val offset = offsets[tick] ?: return transparent
+    // An SDR bitmap overlay uses video code values directly.
+    return scratch.read(offset).also { previous = it }
   }
 
   override fun release() {
-    try {
-      super.release()
-    } finally {
-      releaseWindow()
-      window = null
+    try { super.release() }
+    finally {
+      previous?.recycle()
+      previous = null
     }
   }
 }

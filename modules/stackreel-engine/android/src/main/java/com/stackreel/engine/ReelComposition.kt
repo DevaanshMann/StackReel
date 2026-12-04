@@ -135,7 +135,7 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
     videos.zipWithNext().all { (a, b) -> a.end == b.start } &&
     videos.all { holdStart(it) == it.end && it.getLong("fadeInUs") == 0L && it.getLong("fadeOutUs") == 0L && it.f("opacity") == 1f }
 
-  fun build(direct: Boolean = false): Composition {
+  fun build(direct: Boolean = false, scratch: RenderScratch? = null): Composition {
     // Media3 uses the primary stream for frame timestamps. A small invisible image supplies
     // the authored cadence even when the other streams mix 24, 30, 60 or variable-rate footage.
     val sequences = mutableListOf<EditedMediaItemSequence>()
@@ -188,7 +188,8 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
 
     val overlays = buildList {
       val dissolves = transitions.filter { it.getString("type") == "crossfade" && !it.isNull("fromLayerId") }
-      if (dissolves.isNotEmpty()) add(DissolveOverlay(application, this@ReelComposition, dissolves))
+      if (dissolves.isNotEmpty()) add(DissolveOverlay(application, this@ReelComposition, dissolves,
+        requireNotNull(scratch) { "Dissolve pictures must belong to an active render." }))
       if (layers.any { it.getString("kind") == "text" }) add(ReelOverlay(application, this@ReelComposition))
     }
     return Composition.Builder(sequences)
