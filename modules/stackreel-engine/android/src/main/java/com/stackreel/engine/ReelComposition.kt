@@ -278,7 +278,7 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
       return if (tickTime(tick) < time) tick + 1 else tick
     }
     fun elapsed(time: Long) = ((time - layer.start) * rate).roundToLong()
-    fun picture(time: Long): Long = LocalMedia.videoFrame(asset, start + elapsed(time) % span, start, end)
+    fun picture(time: Long): Long = LocalMedia.videoFrame(asset, layer.videoSourceTime(time), start, end)
     fun appendPicture(pts: Long, duration: Long) {
       if (duration > 0) sequence.addItem(imageItem(retainedImage(asset, layer, pts, effects), duration, emptyList()))
     }
