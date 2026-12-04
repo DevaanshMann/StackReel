@@ -2,6 +2,7 @@ package com.stackreel.engine
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
 import android.util.Pair as AndroidPair
 import androidx.media3.common.C
@@ -106,17 +107,29 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
       val clock = stillFile("frame-clock") { Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888) }
       sequences.add(EditedMediaItemSequence.withVideoFrom(listOf(imageItem(clock, durationUs, emptyList()))))
     }
-    for (lane in videoLanes) {
+    val dissolves = transitions.filter { it.getString("type") == "crossfade" && !it.isNull("fromLayerId") }
+    val dissolveStarts = dissolves.associate { it.getString("fromLayerId") to it.start }
+    fun streamEnd(layer: JSONObject) = dissolveStarts[layer.getString("id")] ?: layer.end
+    // The prepared dissolve covers the full canvas on every overlap tick. Sequential
+    // footage can then use one decoder lane, with the incoming movie already running
+    // underneath the blend when it ends. Concurrent lanes can retain the outgoing
+    // texture after a repeated source resumes on a different input.
+    val sequential = dissolves.isNotEmpty() && dissolves.size == transitions.size &&
+      Color.alpha(background) == 255 && videos.all {
+        it.getString("fit") == "cover" && it.f("opacity") == 1f &&
+          it.optLong("fadeInUs") == 0L && it.optLong("fadeOutUs") == 0L
+      } && videos.zipWithNext().all { (outgoing, incoming) -> streamEnd(outgoing) <= incoming.start }
+    val footageLanes = if (sequential) listOf(videos) else videoLanes
+    val footageCompositor = if (sequential)
+      ShotCompositor(outputWidth, outputHeight, footageLanes, emptyList(), ::streamEnd) else compositor
+    for (lane in footageLanes) {
       val sequence = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_VIDEO))
       var time = 0L
       for (layer in lane) {
         if (time < layer.start) addBlack(sequence, layer.start - time)
-        val dissolve = transitions.firstOrNull {
-          it.getString("type") == "crossfade" && it.optString("fromLayerId") == layer.getString("id")
-        }
-        val streamEnd = dissolve?.start ?: layer.end
-        if (streamEnd > layer.start) addMedia(sequence, layer, streamEnd, true, directPlayback = direct)
-        time = streamEnd
+        val until = streamEnd(layer)
+        if (until > layer.start) addMedia(sequence, layer, until, true, directPlayback = direct)
+        time = until
       }
       if (time < durationUs) addBlack(sequence, durationUs - time)
       sequences.add(sequence.build())
@@ -150,14 +163,13 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
     sequences.addAll(lanes.map { it.sequence.build() })
 
     val overlays = buildList {
-      val dissolves = transitions.filter { it.getString("type") == "crossfade" && !it.isNull("fromLayerId") }
       if (dissolves.isNotEmpty()) add(DissolveOverlay(application, this@ReelComposition, dissolves,
         requireNotNull(scratch) { "Dissolve pictures must belong to an active render." }))
       if (layers.any { it.getString("kind") == "text" }) add(ReelOverlay(application, this@ReelComposition))
     }
     return Composition.Builder(sequences)
       .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
-      .apply { if (!direct) setVideoCompositorSettings(compositor) }
+      .apply { if (!direct) setVideoCompositorSettings(footageCompositor) }
       .setEffects(Effects(emptyList(), if (overlays.isEmpty()) emptyList() else listOf(OverlayEffect(overlays))))
       .build()
   }
@@ -435,7 +447,8 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
 
 internal class ShotCompositor(
   private val width: Int, private val height: Int,
-  private val lanes: List<List<JSONObject>>, private val transitions: List<JSONObject>
+  private val lanes: List<List<JSONObject>>, private val transitions: List<JSONObject>,
+  private val visibleUntil: (JSONObject) -> Long = { it.end }
 ) : VideoCompositorSettings {
   private val hidden = object : OverlaySettings { override fun getAlphaScale() = 0f }
   private val opaque = object : OverlaySettings {}
@@ -448,7 +461,7 @@ internal class ShotCompositor(
   override fun getOverlaySettings(inputId: Int, presentationTimeUs: Long): OverlaySettings {
     if (inputId == 0) return hidden
     val lane = inputId - 1
-    val shot = lanes.getOrNull(lane)?.firstOrNull { presentationTimeUs in it.start until it.end } ?: return hidden
+    val shot = lanes.getOrNull(lane)?.firstOrNull { presentationTimeUs in it.start until visibleUntil(it) } ?: return hidden
     val id = shot.getString("id")
     var opacity = shot.f("opacity") * minOf(ramp(presentationTimeUs - shot.start, shot.optLong("fadeInUs")),
       ramp(shot.end - presentationTimeUs, shot.optLong("fadeOutUs")))

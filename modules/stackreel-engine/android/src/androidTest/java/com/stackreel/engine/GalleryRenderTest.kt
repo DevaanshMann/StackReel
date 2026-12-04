@@ -10,6 +10,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.effect.CanvasOverlay
 import androidx.media3.effect.OverlayEffect
@@ -66,7 +67,7 @@ class GalleryRenderTest {
     val bindings = source.getJSONObject("assets")
     for (key in bindings.keys().asSequence().toList()) {
       val name = bindings.getString(key)
-      val input = inputs[name] ?: when {
+      val input = inputs[key] ?: inputs[name] ?: when {
         name in setOf("short-before.mp4", "gapped.mp4", "tone.mp4", "shifted-60fps.mp4", "numbered.mp4") -> File(directory, name)
         key == "slot:item1" -> File(directory, "winner.mp4").also {
           val picture = encode(reel("winner-source"), "winner-picture.mp4")
@@ -301,15 +302,36 @@ class GalleryRenderTest {
     }
     val dark = colorSource("#222222", "dark.mp4")
     val light = colorSource("#DDDDDD", "light.mp4")
-    val reel = reel("two-dissolves", 360, mapOf("balcony-before.mp4" to dark, "balcony-after.mp4" to light))
-    val output = encode(reel, "gray-dissolves.mp4")
-    verifyCadence(output, 90)
-    for (start in listOf(30, 60)) {
-      val gray = (start..start + 9).map { tick -> meanLuma(frame(output, (tick * 1_000_000.0 / 30).roundToLong())) }
-      assertTrue("The two sources need distinguishable levels", abs(gray.last() - gray.first()) > 100)
-      gray.forEachIndexed { tick, value ->
-        assertEquals("Gray dissolve starting at $start at tick $tick", tick / 9.0,
-          (value - gray.first()) / (gray.last() - gray.first()), .025)
+    val middleGray = colorSource("#666666", "middle-gray.mp4")
+    val shots = mapOf("gray-dissolves" to listOf(dark, light, dark),
+      "light-again" to listOf(light, dark, light), "distinct-last" to listOf(dark, light, middleGray))
+    for ((name, originals) in shots) {
+      val (first, middle, last) = originals
+      val inputs = mapOf("slot:first" to first, "slot:middle" to middle, "slot:last" to last)
+      val reel = reel("two-dissolves", 360, inputs)
+      val output = RenderScratch(context.cacheDir).use {
+        val composition = reel.build(scratch = it)
+        assertEquals("Sequential dissolves need only a clock and one footage lane", 2,
+          composition.sequences.count { sequence -> C.TRACK_TYPE_VIDEO in sequence.trackTypes })
+        encode(composition, "$name.mp4")
+      }
+      verifyCadence(output, 90)
+      val gray = LocalMedia.frames(output) { reader ->
+        (0 until 90).map { tick ->
+          val time = (tick * 1_000_000.0 / 30).roundToLong()
+          meanLuma(sampleSize(requireNotNull(reader.getFrameAtTime(time, MediaMetadataRetriever.OPTION_CLOSEST))))
+        }
+      }
+      for ((range, source) in listOf(0..29 to first, 39..59 to middle, 69..89 to last)) {
+        val expected = meanLuma(frame(source, 0))
+        for (tick in range) assertEquals("$name held the wrong shot at tick $tick", expected, gray[tick], 3.0)
+      }
+      for (start in listOf(30, 60)) {
+        val from = gray[start]
+        val to = gray[start + 9]
+        assertTrue("The two sources need distinguishable levels", abs(to - from) > 100)
+        for (tick in 0..9) assertEquals("$name dissolve starting at $start at tick $tick", tick / 9.0,
+          (gray[start + tick] - from) / (to - from), .025)
       }
     }
   }
