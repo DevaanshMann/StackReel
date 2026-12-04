@@ -6,11 +6,9 @@ import android.net.Uri
 import android.util.Pair as AndroidPair
 import androidx.media3.common.C
 import androidx.media3.common.Effect
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.MediaItem
 import androidx.media3.common.OverlaySettings
 import androidx.media3.common.VideoCompositorSettings
-import androidx.media3.common.util.Clock
 import androidx.media3.common.util.Size
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.GainProcessor
@@ -22,9 +20,6 @@ import androidx.media3.inspector.frame.FrameExtractor
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.SpeedChangeEffect
 import androidx.media3.transformer.Composition
-import androidx.media3.transformer.DefaultAssetLoaderFactory
-import androidx.media3.transformer.DefaultDecoderFactory
-import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
@@ -40,13 +35,6 @@ internal fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
 internal val JSONObject.start get() = getLong("startUs")
 internal val JSONObject.end get() = getLong("endUs")
 internal fun JSONObject.f(key: String) = getDouble(key).toFloat()
-
-internal fun reelEncoder(context: Context): Transformer.Builder {
-  val decoders = DefaultDecoderFactory.Builder(context).setEnableDecoderFallback(true).build()
-  return Transformer.Builder(context)
-    .setAssetLoaderFactory(DefaultAssetLoaderFactory(context, decoders, Clock.DEFAULT, null))
-    .setVideoMimeType(MimeTypes.VIDEO_H264).setAudioMimeType(MimeTypes.AUDIO_AAC)
-}
 
 /** Resolves a single timeline for paused frames, playback and MP4 export. */
 internal class ReelComposition(context: Context, source: String, maxOutputWidth: Int? = null) {
