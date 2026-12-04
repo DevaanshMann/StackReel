@@ -134,7 +134,7 @@ class GalleryRenderTest {
       val from = before.getPixel(x, y)
       val to = after.getPixel(x, y)
       val rendered = picture.getPixel(x, y)
-      for (shift in listOf(0, 8, 16)) {
+      for (shift in 0..16 step 8) {
         val base = (from ushr shift) and 255
         val delta = ((to ushr shift) and 255) - base
         projection += (((rendered ushr shift) and 255) - base) * delta
@@ -210,7 +210,9 @@ class GalleryRenderTest {
     val firstSource = frame(before, 3_400_000)
     assertTrue("Footage immediately before the cut changed", distance(first, firstSource) < 12)
 
-    val previewPlan = reel("before-after", 360, mapOf("balcony-before.mp4" to before))
+    val inputs = mapOf("balcony-before.mp4" to File(directory, "audible-balcony-before.mp4"))
+    val reduced = encode(reel("before-after", 720, inputs).build(), "balcony-720.mp4")
+    val previewPlan = reel("before-after", 360, inputs)
     val playback = runBlocking {
       kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
         PreviewMovies.prepare(context, directory.path, previewPlan)
@@ -222,7 +224,7 @@ class GalleryRenderTest {
       val beforeFrame = frame(before, time.coerceAtMost(3_766_667))
       val afterFrame = frame(after, 1_000_000 + time - 3_500_000)
       val expected = (time - 3_500_000) / 300_000.0
-      for ((name, movie) in listOf("export" to output, "playback" to playback)) {
+      for ((name, movie) in listOf("1080p" to output, "720p" to reduced, "playback" to playback)) {
         val fraction = incomingShare(frame(movie, time), beforeFrame, afterFrame)
         assertEquals("$name incoming picture share at tick $tick", expected, fraction, .10)
       }
@@ -249,6 +251,22 @@ class GalleryRenderTest {
     // The half-amplitude input passes through the template's -5 dB music gain and the user's 50% level.
     assertTrue("Expected muted clip and a half-level offset soundtrack, peaks $beforeTone, $tone, $afterTone",
       beforeTone < 0.002 && tone in 0.11..0.17 && afterTone < 0.002)
+  }
+
+  @Test fun theSecondDissolveKeepsTheOutgoingPictureOnTheOppositeLane() {
+    val plan = reel("two-dissolves", 270)
+    assertEquals(listOf(2, 1), plan.videoLanes.map { it.size })
+    val movie = encode(plan.build(), "two-dissolves.mp4")
+    val before = asset("samples/balcony-before.mp4")
+    val after = asset("samples/balcony-after.mp4")
+    for (tick in 60..69) {
+      val elapsed = ((tick - 60) * 1_000_000.0 / 30).roundToLong()
+      val rendered = frame(movie, 2_000_000 + elapsed)
+      val outgoing = frame(after, 1_000_000 + minOf(elapsed, 266_667))
+      val incoming = frame(before, elapsed)
+      val fraction = incomingShare(rendered, outgoing, incoming)
+      assertEquals("Second dissolve at tick $tick", elapsed / 300_000.0, fraction, .10)
+    }
   }
 
   @Test fun countdownTypesOneLineAtATimeAndHoldsTheLastIncludedFrame() {

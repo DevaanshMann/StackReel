@@ -160,6 +160,25 @@ const cutClips = Object.fromEntries(
   }),
 );
 writeFileSync(path.join(destination, "fractional-cuts.json"), createTemplateSource(cutTemplate, cutClips));
+// The middle shot is on top in the first dissolve and underneath in the second.
+const threeShots = ["first", "middle", "last"].map((id) => ({ id, frames: 30 }));
+const twoDissolves = footageTemplate(threeShots);
+const movingShots = twoDissolves.tracks.find((track) => track.type === "video").items;
+for (const shot of movingShots.slice(1)) shot.transitionIn = { type: "crossfade", durationUs: 300_000 };
+const threeClips = Object.fromEntries(
+  getVideoSlots(twoDissolves).map((slot, index) => {
+    const name = index === 1 ? "balcony-after.mp4" : "balcony-before.mp4";
+    const clip = createTemplateClip(slot, name, name, {
+      width: 720,
+      height: 1280,
+      startUs: 0,
+      durationUs: index === 1 ? 7_000_000 : 6_000_000,
+    });
+    return [slot.id, { ...clip, trimInUs: 0, trimOutUs: 1_300_000 }];
+  }),
+);
+writeFileSync(path.join(destination, "two-dissolves.json"), createTemplateSource(twoDissolves, threeClips));
+
 const slowShots = [
   { id: "shot-1", frames: 12 },
   { id: "shot-2", frames: 6 },

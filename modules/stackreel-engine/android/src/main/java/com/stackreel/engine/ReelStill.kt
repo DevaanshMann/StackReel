@@ -16,6 +16,18 @@ import org.json.JSONObject
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
+internal fun JSONObject.videoSourceTime(timelineTimeUs: Long): Long {
+  val source = getJSONObject("source")
+  val mediaStart = source.getLong("sourceStartUs")
+  val mediaEnd = source.getLong("sourceEndUs")
+  val elapsed = ((timelineTimeUs - start) * source.getDouble("rate")).roundToLong()
+  return when {
+    mediaStart + elapsed < mediaEnd -> mediaStart + elapsed
+    source.getString("afterEnd") == "loop" -> mediaStart + elapsed % (mediaEnd - mediaStart)
+    else -> mediaEnd - 1
+  }
+}
+
 /** Decode only the footage under the playhead. Caption changes reuse its cached pixels. */
 internal class ReelStill(private val context: Context, private val reel: ReelComposition) {
   companion object {
@@ -54,12 +66,7 @@ internal class ReelStill(private val context: Context, private val reel: ReelCom
     val source = shot.getJSONObject("source")
     val start = source.getLong("sourceStartUs")
     val end = source.getLong("sourceEndUs")
-    val elapsed = ((time - shot.start) * source.getDouble("rate")).roundToLong()
-    val sourceUs = when {
-      start + elapsed < end -> start + elapsed
-      source.getString("afterEnd") == "loop" -> start + elapsed % (end - start)
-      else -> end - 1
-    }
+    val sourceUs = shot.videoSourceTime(time)
     val key = listOf(asset.path, asset.length(), asset.lastModified(), start, end, sourceUs, shot.getString("fit"),
       shot.getJSONObject("cropPx"), reel.outputWidth, reel.outputHeight).joinToString("|")
     frames.get(key)?.let { return it }
