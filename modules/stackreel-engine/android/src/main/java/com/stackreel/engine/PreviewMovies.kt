@@ -2,8 +2,6 @@ package com.stackreel.engine
 
 import android.content.Context
 import androidx.media3.transformer.Composition
-import androidx.media3.transformer.DefaultEncoderFactory
-import androidx.media3.transformer.VideoEncoderSettings
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
@@ -24,7 +22,7 @@ internal object PreviewMovies {
     ExportFiles.recover(directory)
     val version = source + reel.assetVersions()
     val hash = MessageDigest.getInstance("SHA-256").digest(version.toByteArray()).joinToString("") { "%02x".format(it) }
-    val target = File(directory, "v8-$hash.mp4")
+    val target = File(directory, "v12-$hash.mp4")
     if (target.isFile && target.length() > 0) {
       target.setLastModified(System.currentTimeMillis())
       return target
@@ -35,12 +33,7 @@ internal object PreviewMovies {
     try {
       val composition = runInterruptible(Dispatchers.IO) { reel.build(scratch = scratch) }
       suspendCancellableCoroutine { continuation ->
-        // A dissolve or fade changes every pixel at once. Keep the compact playback
-        // movie detailed through those frames, including on conservative device encoders.
-        val settings = VideoEncoderSettings.Builder().setBitrate(5_000_000).setiFrameIntervalSeconds(0.5f).build()
-        val encoder = DefaultEncoderFactory.Builder(context).setRequestedVideoEncoderSettings(settings)
-          .setEnableFallback(true).build()
-        val transformer = reelEncoder(context).setEncoderFactory(encoder).addListener(object : Transformer.Listener {
+        val transformer = reelEncoder(context).addListener(object : Transformer.Listener {
             override fun onCompleted(composition: Composition, result: ExportResult) {
               if (continuation.isActive) continuation.resume(Unit)
             }

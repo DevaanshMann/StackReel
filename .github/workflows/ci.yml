@@ -118,4 +118,5 @@ jobs:
           ./gradlew --no-daemon --max-workers=2 \
             :stackreel-engine:generateReelRenderCases \
             :stackreel-engine:compileDebugKotlin \
+            :stackreel-engine:testDebugUnitTest \
             :stackreel-engine:compileDebugAndroidTestKotlin

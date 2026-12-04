@@ -182,6 +182,16 @@ const threeClips = Object.fromEntries(
 );
 writeFileSync(path.join(destination, "two-dissolves.json"), createTemplateSource(twoDissolves, threeClips));
 
+const withGaps = footageTemplate(threeShots);
+withGaps.canvas.background = "#42607A";
+withGaps.durationUs = 4_000_000;
+const gappedShots = withGaps.tracks.find((track) => track.type === "video").items;
+for (const [index, startUs] of [200_000, 1_200_000, 2_800_000].entries()) {
+  gappedShots[index].startUs = startUs;
+}
+gappedShots[1].transitionIn = { type: "crossfade", durationUs: 300_000 };
+writeFileSync(path.join(destination, "dissolve-with-gaps.json"), createTemplateSource(withGaps, threeClips));
+
 const slowShots = [
   { id: "shot-1", frames: 12 },
   { id: "shot-2", frames: 6 },

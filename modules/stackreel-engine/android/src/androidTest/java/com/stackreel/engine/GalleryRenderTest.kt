@@ -1,6 +1,7 @@
 package com.stackreel.engine
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.media.MediaExtractor
@@ -9,6 +10,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.effect.CanvasOverlay
 import androidx.media3.effect.OverlayEffect
@@ -65,7 +67,7 @@ class GalleryRenderTest {
     val bindings = source.getJSONObject("assets")
     for (key in bindings.keys().asSequence().toList()) {
       val name = bindings.getString(key)
-      val input = inputs[name] ?: when {
+      val input = inputs[key] ?: inputs[name] ?: when {
         name in setOf("short-before.mp4", "gapped.mp4", "tone.mp4", "shifted-60fps.mp4", "numbered.mp4") -> File(directory, name)
         key == "slot:item1" -> File(directory, "winner.mp4").also {
           val picture = encode(reel("winner-source"), "winner-picture.mp4")
@@ -300,16 +302,77 @@ class GalleryRenderTest {
     }
     val dark = colorSource("#222222", "dark.mp4")
     val light = colorSource("#DDDDDD", "light.mp4")
-    val reel = reel("two-dissolves", 360, mapOf("balcony-before.mp4" to dark, "balcony-after.mp4" to light))
-    val output = encode(reel, "gray-dissolves.mp4")
-    verifyCadence(output, 90)
-    for (start in listOf(30, 60)) {
-      val gray = (start..start + 9).map { tick -> meanLuma(frame(output, (tick * 1_000_000.0 / 30).roundToLong())) }
-      assertTrue("The two sources need distinguishable levels", abs(gray.last() - gray.first()) > 100)
-      gray.forEachIndexed { tick, value ->
-        assertEquals("Gray dissolve starting at $start at tick $tick", tick / 9.0,
-          (value - gray.first()) / (gray.last() - gray.first()), .025)
+    val middleGray = colorSource("#666666", "middle-gray.mp4")
+    val shots = mapOf("gray-dissolves" to listOf(dark, light, dark),
+      "light-again" to listOf(light, dark, light), "distinct-last" to listOf(dark, light, middleGray))
+    for ((name, originals) in shots) {
+      val (first, middle, last) = originals
+      val inputs = mapOf("slot:first" to first, "slot:middle" to middle, "slot:last" to last)
+      val reel = reel("two-dissolves", 360, inputs)
+      val output = RenderScratch(context.cacheDir).use {
+        val composition = reel.build(scratch = it)
+        assertEquals("Sequential dissolves need only a clock and one footage lane", 2,
+          composition.sequences.count { sequence -> C.TRACK_TYPE_VIDEO in sequence.trackTypes })
+        encode(composition, "$name.mp4")
       }
+      verifyCadence(output, 90)
+      val gray = LocalMedia.frames(output) { reader ->
+        (0 until 90).map { tick ->
+          val time = (tick * 1_000_000.0 / 30).roundToLong()
+          meanLuma(sampleSize(requireNotNull(reader.getFrameAtTime(time, MediaMetadataRetriever.OPTION_CLOSEST))))
+        }
+      }
+      for ((range, source) in listOf(0..29 to first, 39..59 to middle, 69..89 to last)) {
+        val expected = meanLuma(frame(source, 0))
+        for (tick in range) assertEquals("$name held the wrong shot at tick $tick", expected, gray[tick], 3.0)
+      }
+      for (start in listOf(30, 60)) {
+        val from = gray[start]
+        val to = gray[start + 9]
+        assertTrue("The two sources need distinguishable levels", abs(to - from) > 100)
+        for (tick in 0..9) assertEquals("$name dissolve starting at $start at tick $tick", tick / 9.0,
+          (gray[start + tick] - from) / (to - from), .025)
+      }
+    }
+  }
+
+  @Test fun leadingInteriorAndTrailingGapsKeepTheCanvasColor() {
+    val reel = reel("dissolve-with-gaps", 360)
+    val movie = export(reel)
+    verifyCadence(movie, 120)
+    val stills = ReelStill(context, reel)
+    // Check both edges of all three gaps, including the final encoded picture.
+    for (tick in listOf(0, 5, 66, 83, 114, 119)) {
+      val time = (tick * 1_000_000.0 / 30).roundToLong()
+      val paused = runBlocking { stills.render(time) }.getPixel(180, 320)
+      assertEquals("Paused canvas at tick $tick", Color.rgb(66, 96, 122), paused)
+      val output = frame(movie, time).getPixel(135, 240)
+      for (shift in listOf(16, 8, 0)) assertTrue("Encoded canvas at tick $tick: ${Integer.toHexString(output)}",
+        abs((output ushr shift and 255) - (paused ushr shift and 255)) <= 4)
+    }
+    for (tick in listOf(6, 35, 36, 40, 45, 65, 84, 113)) {
+      val time = (tick * 1_000_000.0 / 30).roundToLong()
+      val paused = sampleSize(runBlocking { stills.render(time) })
+      val error = distance(paused, frame(movie, time))
+      assertTrue("Footage adjoining a gap or dissolve at tick $tick differs by $error", error < 12)
+    }
+  }
+
+  @Test fun fadesAndTranslucentFootageCompositeOverTheAuthoredCanvas() {
+    val reel = reel("dissolve-with-gaps", 360)
+    reel.videos.forEach { it.put("opacity", 0.6) }
+    reel.videos.first().put("fadeInUs", 300_000)
+    reel.videos.last().put("fadeOutUs", 300_000)
+    val movie = export(reel)
+    verifyCadence(movie, 120)
+    val stills = ReelStill(context, reel)
+    // Compare ordinary footage, both ends of the fades, the dissolve and its adjoining frames.
+    for (tick in listOf(3, 6, 7, 10, 15, 35, 40, 45, 55, 78, 94, 105, 110, 113, 119)) {
+      val time = (tick * 1_000_000.0 / 30).roundToLong()
+      val paused = sampleSize(runBlocking { stills.render(time) })
+      val output = frame(movie, time)
+      val error = distance(paused, output)
+      assertTrue("Translucent footage over the colored canvas at tick $tick differs by $error", error < 8)
     }
   }
 
@@ -533,6 +596,48 @@ class GalleryRenderTest {
     assertEquals("Decoded paused and exported indices on all 30 ticks", exportFrames, previewFrames)
   }
 
+  @Test fun directContainAndCoverShowTheAuthoredCanvasOnThePlaybackSurface() {
+    val white = File(directory, "square-cropped.mp4").also { writeNumberedVideo(it, fixedNumber = 31) }
+    val matte = Color.rgb(66, 96, 122)
+    val whiteSample = frame(white, 200_000).getPixel(135, 240)
+    val results = mutableListOf("fit,moment,source,red,green,blue")
+    val mismatches = mutableListOf<String>()
+    fun rgb(pixel: Int) = listOf(Color.red(pixel), Color.green(pixel), Color.blue(pixel))
+    for (fit in listOf("contain", "cover")) {
+      val source = JSONObject(asset("two-dissolves.json").readText())
+      val plan = source.getJSONObject("plan")
+      val shot = plan.getJSONArray("layers").objects().first { it.getString("kind") == "video" }
+      shot.put("fit", fit).put("endUs", 1_000_000)
+      shot.getJSONObject("source").put("sourceStartUs", 0).put("sourceEndUs", 1_000_000)
+      shot.getJSONObject("sourceSize").put("width", 160).put("height", 288)
+      shot.getJSONObject("cropPx").put("x", 0).put("y", 64).put("width", 160).put("height", 160)
+      plan.getJSONObject("canvas").put("background", "#42607A")
+      plan.put("durationUs", 1_000_000).put("layers", org.json.JSONArray().put(shot))
+        .put("transitions", org.json.JSONArray()).put("audio", org.json.JSONArray())
+      source.getJSONObject("assets").put("slot:first", Uri.fromFile(white).toString())
+      val reel = ReelComposition(context, source.toString(), 360)
+      assertTrue("Single trimmed footage should use direct playback", reel.directPlayback)
+      val paused = sampleSize(runBlocking { ReelStill(context, reel).render(200_000) })
+      val movie = encode(reel, "direct-$fit.mp4")
+      verifyCadence(movie, 30)
+      val exported = frame(movie, 200_000)
+      fun samples(image: Bitmap) = listOf(48, 240, 432).map { y -> image.getPixel(135, y) }
+      val modes = mapOf("paused" to samples(paused), "playback" to directPreviewColors(reel), "export" to samples(exported))
+      for ((mode, colors) in modes) for ((index, pixel) in colors.withIndex()) {
+        val expected = if (fit == "contain" && index != 1) matte else whiteSample
+        val named = listOf("top", "center", "bottom")[index]
+        val actual = rgb(pixel)
+        val target = rgb(expected)
+        results.add("$fit,$named,$mode," + actual.joinToString(","))
+        if (actual.indices.any { abs(actual[it] - target[it]) > 7 }) {
+          mismatches.add("$fit $mode $named: $actual vs $target")
+        }
+      }
+    }
+    File(directory, "direct-framing.csv").writeText(results.joinToString("\n", postfix = "\n"))
+    assertTrue(mismatches.joinToString(", "), mismatches.isEmpty())
+  }
+
   @Test fun productionResolutionMaintainsColorAndTextureOnBothSidesOfCuts() {
     val full = reel("fractional-cuts")
     assertEquals(720, full.outputWidth)
@@ -699,6 +804,26 @@ class GalleryRenderTest {
     }
     File(directory, "loop-dissolve.csv").writeText(samples.joinToString("\n", postfix = "\n"))
     assertTrue(differences.joinToString("\n"), differences.isEmpty())
+  }
+
+  @Test fun retainingAPicturePreservesItsDecodedPixelsForOtherFrameReaders() {
+    writeNumberedVideo(File(directory, "numbered.mp4"))
+    val reel = reel("numbered-between-samples", 270)
+    val shot = reel.videos.single()
+    // Both trim boundaries sit between samples. The retained picture is source frame 11.
+    val positionMs = 458L
+    reel.frameExtractor(shot).use { inspector ->
+      val shared = readFrameAt(positionMs, request = inspector::getFrame).bitmap
+      val expected = shared.copy(Bitmap.Config.ARGB_8888, false)
+      assertEquals(11, sourceFrameNumber(expected))
+      val item = reel.build().sequences[1].editedMediaItems.single().mediaItem
+      val retained = BitmapFactory.decodeFile(requireNotNull(item.localConfiguration?.uri?.path))
+      assertTrue("The retained PNG must keep the original SDR samples", expected.sameAs(retained))
+      assertTrue("An existing frame reader must still own a usable picture", !shared.isRecycled)
+      assertTrue("Saving the PNG must leave every shared pixel intact", expected.sameAs(shared))
+      val again = readFrameAt(positionMs, request = inspector::getFrame).bitmap
+      assertTrue("A duplicate seek must still return the original picture", expected.sameAs(again))
+    }
   }
 
   @Test fun oneTimelineFrameBetweenSourceSamplesUsesTheFrameVisibleAtTrimIn() {

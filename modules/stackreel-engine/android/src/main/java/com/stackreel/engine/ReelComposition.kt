@@ -2,29 +2,27 @@ package com.stackreel.engine
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
 import android.util.Pair as AndroidPair
 import androidx.media3.common.C
 import androidx.media3.common.Effect
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.MediaItem
 import androidx.media3.common.OverlaySettings
 import androidx.media3.common.VideoCompositorSettings
-import androidx.media3.common.util.Clock
 import androidx.media3.common.util.Size
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.GainProcessor
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.effect.Crop
+import androidx.media3.effect.MultipleInputVideoGraph
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.exoplayer.SeekParameters
-import androidx.media3.inspector.FrameExtractor
+import androidx.media3.inspector.frame.FrameExtractor
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.SpeedChangeEffect
 import androidx.media3.transformer.Composition
-import androidx.media3.transformer.DefaultAssetLoaderFactory
-import androidx.media3.transformer.DefaultDecoderFactory
-import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.CompositionPlayer
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
@@ -34,45 +32,14 @@ import java.io.File
 import java.security.MessageDigest
 import kotlin.math.abs
 import kotlin.math.pow
-import kotlin.math.roundToInt
 import kotlin.math.roundToLong
+
+private const val SOLID_SIZE = 16
 
 internal fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
 internal val JSONObject.start get() = getLong("startUs")
 internal val JSONObject.end get() = getLong("endUs")
 internal fun JSONObject.f(key: String) = getDouble(key).toFloat()
-
-// The inspector returns SDR video code values. Media3's image loader interprets PNG
-// samples as sRGB, so convert through linear light before saving a retained picture.
-private val videoToSrgb = IntArray(256) { value ->
-  val signal = value / 255.0
-  val linear = if (signal < 0.0812) signal / 4.5 else ((signal + 0.099) / 1.099).pow(1.0 / 0.45)
-  val srgb = if (linear <= 0.0031308) 12.92 * linear else 1.055 * linear.pow(1.0 / 2.4) - 0.055
-  (srgb * 255).roundToInt().coerceIn(0, 255)
-}
-
-private fun forSrgbImage(frame: Bitmap): Bitmap {
-  val row = IntArray(frame.width)
-  for (y in 0 until frame.height) {
-    frame.getPixels(row, 0, row.size, 0, y, row.size, 1)
-    for (x in row.indices) {
-      val pixel = row[x]
-      val red = videoToSrgb[pixel ushr 16 and 255]
-      val green = videoToSrgb[pixel ushr 8 and 255]
-      val blue = videoToSrgb[pixel and 255]
-      row[x] = android.graphics.Color.argb(pixel ushr 24, red, green, blue)
-    }
-    frame.setPixels(row, 0, row.size, 0, y, row.size, 1)
-  }
-  return frame
-}
-
-internal fun reelEncoder(context: Context): Transformer.Builder {
-  val decoders = DefaultDecoderFactory.Builder(context).setEnableDecoderFallback(true).build()
-  return Transformer.Builder(context)
-    .setAssetLoaderFactory(DefaultAssetLoaderFactory(context, decoders, Clock.DEFAULT, null))
-    .setVideoMimeType(MimeTypes.VIDEO_H264).setAudioMimeType(MimeTypes.AUDIO_AAC)
-}
 
 /** Resolves a single timeline for paused frames, playback and MP4 export. */
 internal class ReelComposition(context: Context, source: String, maxOutputWidth: Int? = null) {
@@ -114,6 +81,19 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
   val compositor = ShotCompositor(outputWidth, outputHeight, videoLanes, transitions)
   val background: Int get() = reelColor(canvas.getString("background"))
 
+  private val coloredCanvas get() = Color.alpha(background) > 0 && (background and 0x00ffffff) != 0
+
+  // Crop dimensions, rather than the camera's full dimensions, determine letterboxing.
+  private val directNeedsCanvas get() = coloredCanvas && videos.any { layer ->
+    val crop = layer.getJSONObject("cropPx")
+    layer.getString("fit") == "contain" &&
+      abs(crop.getDouble("width") * outputHeight - crop.getDouble("height") * outputWidth) > 0.001
+  }
+
+  fun directPlayer(): CompositionPlayer = CompositionPlayer.Builder(application).apply {
+    if (directNeedsCanvas) setVideoGraphFactory(MultipleInputVideoGraph.Factory())
+  }.build()
+
   fun file(layer: JSONObject): File = LocalMedia.file(assets.getString(layer.getJSONObject("source").getString("assetUri")))
 
   private fun holdStart(layer: JSONObject): Long {
@@ -144,21 +124,51 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
       val clock = stillFile("frame-clock") { Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888) }
       sequences.add(EditedMediaItemSequence.withVideoFrom(listOf(imageItem(clock, durationUs, emptyList()))))
     }
-    for (lane in videoLanes) {
+    val dissolves = transitions.filter { it.getString("type") == "crossfade" && !it.isNull("fromLayerId") }
+    val dissolveStarts = dissolves.associate { it.getString("fromLayerId") to it.start }
+    fun streamEnd(layer: JSONObject) = dissolveStarts[layer.getString("id")] ?: layer.end
+    // The prepared dissolve covers the full canvas on every overlap tick. Sequential
+    // footage can then use one decoder lane, with the incoming movie already running
+    // underneath the blend when it ends. Concurrent lanes can retain the outgoing
+    // texture after a repeated source resumes on a different input.
+    val sequential = dissolves.isNotEmpty() && dissolves.size == transitions.size &&
+      Color.alpha(background) == 255 && videos.all {
+        it.getString("fit") == "cover" && it.f("opacity") == 1f &&
+          it.optLong("fadeInUs") == 0L && it.optLong("fadeOutUs") == 0L
+      } && videos.zipWithNext().all { (outgoing, incoming) -> streamEnd(outgoing) <= incoming.start }
+    val footageLanes = if (sequential) listOf(videos) else videoLanes
+    val footageCompositor = if (sequential)
+      ShotCompositor(outputWidth, outputHeight, footageLanes, emptyList(), opaqueFootageSequence = true) else compositor
+    for (lane in footageLanes) {
       val sequence = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_VIDEO))
       var time = 0L
       for (layer in lane) {
         if (time < layer.start) addBlack(sequence, layer.start - time)
-        val dissolve = transitions.firstOrNull {
-          it.getString("type") == "crossfade" && it.optString("fromLayerId") == layer.getString("id")
-        }
-        val streamEnd = dissolve?.start ?: layer.end
-        if (streamEnd > layer.start) addMedia(sequence, layer, streamEnd, true, directPlayback = direct)
-        time = streamEnd
+        val until = streamEnd(layer)
+        if (until > layer.start) addMedia(sequence, layer, until, true, directPlayback = direct)
+        time = until
       }
       if (time < durationUs) addBlack(sequence, durationUs - time)
       sequences.add(sequence.build())
     }
+
+    // Media3 clears to transparent black before blending its inputs. Draw the
+    // authored color behind the footage for gaps, fades and translucent layers.
+    val needsCanvas = if (direct) directNeedsCanvas else coloredCanvas && !sequential
+    val base = if (direct) VideoCompositorSettings.DEFAULT else footageCompositor
+    val outputCompositor = if (needsCanvas) {
+      val canvasId = sequences.size
+      val matte = imageItem(canvasFile(), durationUs, emptyList(), frameRate = 1)
+      sequences.add(EditedMediaItemSequence.withVideoFrom(listOf(matte)))
+      val canvasSettings = object : OverlaySettings {
+        private val scale = AndroidPair(outputWidth.toFloat() / SOLID_SIZE, outputHeight.toFloat() / SOLID_SIZE)
+        override fun getScale() = scale
+      }
+      object : VideoCompositorSettings by base {
+        override fun getOverlaySettings(inputId: Int, presentationTimeUs: Long): OverlaySettings =
+          if (inputId == canvasId) canvasSettings else base.getOverlaySettings(inputId, presentationTimeUs)
+      }
+    } else base
 
     // Allocate overlapping music and clip audio to separate sequences and reuse lanes across cuts.
     data class Lane(val sequence: EditedMediaItemSequence.Builder, var end: Long)
@@ -188,14 +198,13 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
     sequences.addAll(lanes.map { it.sequence.build() })
 
     val overlays = buildList {
-      val dissolves = transitions.filter { it.getString("type") == "crossfade" && !it.isNull("fromLayerId") }
       if (dissolves.isNotEmpty()) add(DissolveOverlay(application, this@ReelComposition, dissolves,
         requireNotNull(scratch) { "Dissolve pictures must belong to an active render." }))
       if (layers.any { it.getString("kind") == "text" }) add(ReelOverlay(application, this@ReelComposition))
     }
     return Composition.Builder(sequences)
       .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
-      .apply { if (!direct) setVideoCompositorSettings(compositor) }
+      .setVideoCompositorSettings(outputCompositor)
       .setEffects(Effects(emptyList(), if (overlays.isEmpty()) emptyList() else listOf(OverlayEffect(overlays))))
       .build()
   }
@@ -397,11 +406,14 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
     .setSeekParameters(SeekParameters.EXACT).setEffects(framing(layer)).build()
 
   private fun retainedImage(asset: File, layer: JSONObject, pts: Long, effects: List<Effect>): File {
-    val key = listOf("held-v3-srgb", asset.path, asset.length(), asset.lastModified(), pts,
+    val key = listOf("held-v4-sdr", asset.path, asset.length(), asset.lastModified(), pts,
       layer.getString("fit"), layer.getJSONObject("cropPx"), outputWidth, outputHeight).joinToString("|")
     return stillFile(key) {
       FrameExtractor.Builder(application, MediaItem.fromUri(Uri.fromFile(asset))).setSeekParameters(SeekParameters.EXACT)
-        .setEffects(effects).build().use { forSrgbImage(it.getFrame(pts / 1000).get().bitmap) }
+        .setEffects(effects).build().use { extractor ->
+          // Media3's default SDR pipeline preserves the same code values for video and PNG.
+          readFrameAt(pts / 1000, request = extractor::getFrame).bitmap
+        }
     }
   }
 
@@ -443,10 +455,12 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
       .setEffects(Effects(emptyList(), effects)).build()
   }
 
+  private fun canvasFile() = stillFile(canvas.getString("background")) {
+    Bitmap.createBitmap(SOLID_SIZE, SOLID_SIZE, Bitmap.Config.ARGB_8888).apply { eraseColor(background) }
+  }
+
   private fun addBlack(sequence: EditedMediaItemSequence.Builder, duration: Long) {
-    val color = canvas.getString("background")
-    val file = stillFile(color) { Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).apply { eraseColor(reelColor(color)) } }
-    sequence.addItem(imageItem(file, duration, listOf(Presentation.createForWidthAndHeight(outputWidth, outputHeight,
+    sequence.addItem(imageItem(canvasFile(), duration, listOf(Presentation.createForWidthAndHeight(outputWidth, outputHeight,
       Presentation.LAYOUT_STRETCH_TO_FIT))))
   }
 
@@ -457,12 +471,9 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
     if (target.isFile) return target
     val temporary = File.createTempFile("frame", ".png", directory)
     try {
+      // The inspector may share this bitmap with another request for the same picture.
       val bitmap = frame()
-      try {
-        temporary.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
-      } finally {
-        bitmap.recycle()
-      }
+      temporary.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
       check(temporary.renameTo(target) || target.isFile)
     } finally {
       temporary.delete()
@@ -473,7 +484,8 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
 
 internal class ShotCompositor(
   private val width: Int, private val height: Int,
-  private val lanes: List<List<JSONObject>>, private val transitions: List<JSONObject>
+  private val lanes: List<List<JSONObject>>, private val transitions: List<JSONObject>,
+  private val opaqueFootageSequence: Boolean = false
 ) : VideoCompositorSettings {
   private val hidden = object : OverlaySettings { override fun getAlphaScale() = 0f }
   private val opaque = object : OverlaySettings {}
@@ -485,6 +497,8 @@ internal class ShotCompositor(
 
   override fun getOverlaySettings(inputId: Int, presentationTimeUs: Long): OverlaySettings {
     if (inputId == 0) return hidden
+    // This sequence already fills its gaps with the authored canvas color.
+    if (opaqueFootageSequence) return opaque
     val lane = inputId - 1
     val shot = lanes.getOrNull(lane)?.firstOrNull { presentationTimeUs in it.start until it.end } ?: return hidden
     val id = shot.getString("id")
