@@ -34,38 +34,12 @@ import java.io.File
 import java.security.MessageDigest
 import kotlin.math.abs
 import kotlin.math.pow
-import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 internal fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
 internal val JSONObject.start get() = getLong("startUs")
 internal val JSONObject.end get() = getLong("endUs")
 internal fun JSONObject.f(key: String) = getDouble(key).toFloat()
-
-// The inspector returns SDR video code values. Media3's image loader interprets PNG
-// samples as sRGB, so convert through linear light before saving a retained picture.
-private val videoToSrgb = IntArray(256) { value ->
-  val signal = value / 255.0
-  val linear = if (signal < 0.0812) signal / 4.5 else ((signal + 0.099) / 1.099).pow(1.0 / 0.45)
-  val srgb = if (linear <= 0.0031308) 12.92 * linear else 1.055 * linear.pow(1.0 / 2.4) - 0.055
-  (srgb * 255).roundToInt().coerceIn(0, 255)
-}
-
-private fun forSrgbImage(frame: Bitmap): Bitmap {
-  val row = IntArray(frame.width)
-  for (y in 0 until frame.height) {
-    frame.getPixels(row, 0, row.size, 0, y, row.size, 1)
-    for (x in row.indices) {
-      val pixel = row[x]
-      val red = videoToSrgb[pixel ushr 16 and 255]
-      val green = videoToSrgb[pixel ushr 8 and 255]
-      val blue = videoToSrgb[pixel and 255]
-      row[x] = android.graphics.Color.argb(pixel ushr 24, red, green, blue)
-    }
-    frame.setPixels(row, 0, row.size, 0, y, row.size, 1)
-  }
-  return frame
-}
 
 internal fun reelEncoder(context: Context): Transformer.Builder {
   val decoders = DefaultDecoderFactory.Builder(context).setEnableDecoderFallback(true).build()
@@ -397,12 +371,13 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
     .setSeekParameters(SeekParameters.EXACT).setEffects(framing(layer)).build()
 
   private fun retainedImage(asset: File, layer: JSONObject, pts: Long, effects: List<Effect>): File {
-    val key = listOf("held-v3-srgb", asset.path, asset.length(), asset.lastModified(), pts,
+    val key = listOf("held-v4-sdr", asset.path, asset.length(), asset.lastModified(), pts,
       layer.getString("fit"), layer.getJSONObject("cropPx"), outputWidth, outputHeight).joinToString("|")
     return stillFile(key) {
       FrameExtractor.Builder(application, MediaItem.fromUri(Uri.fromFile(asset))).setSeekParameters(SeekParameters.EXACT)
         .setEffects(effects).build().use { extractor ->
-          forSrgbImage(readFrameAt(pts / 1000, request = extractor::getFrame).bitmap)
+          // Media3's default SDR pipeline preserves the same code values for video and PNG.
+          readFrameAt(pts / 1000, request = extractor::getFrame).bitmap
         }
     }
   }
@@ -459,12 +434,9 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
     if (target.isFile) return target
     val temporary = File.createTempFile("frame", ".png", directory)
     try {
+      // The inspector may share this bitmap with another request for the same picture.
       val bitmap = frame()
-      try {
-        temporary.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
-      } finally {
-        bitmap.recycle()
-      }
+      temporary.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
       check(temporary.renameTo(target) || target.isFile)
     } finally {
       temporary.delete()

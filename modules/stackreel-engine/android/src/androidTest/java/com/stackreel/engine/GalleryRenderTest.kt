@@ -1,6 +1,7 @@
 package com.stackreel.engine
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.media.MediaExtractor
@@ -699,6 +700,26 @@ class GalleryRenderTest {
     }
     File(directory, "loop-dissolve.csv").writeText(samples.joinToString("\n", postfix = "\n"))
     assertTrue(differences.joinToString("\n"), differences.isEmpty())
+  }
+
+  @Test fun retainingAPicturePreservesItsDecodedPixelsForOtherFrameReaders() {
+    writeNumberedVideo(File(directory, "numbered.mp4"))
+    val reel = reel("numbered-between-samples", 270)
+    val shot = reel.videos.single()
+    // Both trim boundaries sit between samples. The retained picture is source frame 11.
+    val positionMs = 458L
+    reel.frameExtractor(shot).use { inspector ->
+      val shared = readFrameAt(positionMs, request = inspector::getFrame).bitmap
+      val expected = shared.copy(Bitmap.Config.ARGB_8888, false)
+      assertEquals(11, sourceFrameNumber(expected))
+      val item = reel.build().sequences[1].editedMediaItems.single().mediaItem
+      val retained = BitmapFactory.decodeFile(requireNotNull(item.localConfiguration?.uri?.path))
+      assertTrue("The retained PNG must keep the original SDR samples", expected.sameAs(retained))
+      assertTrue("An existing frame reader must still own a usable picture", !shared.isRecycled)
+      assertTrue("Saving the PNG must leave every shared pixel intact", expected.sameAs(shared))
+      val again = readFrameAt(positionMs, request = inspector::getFrame).bitmap
+      assertTrue("A duplicate seek must still return the original picture", expected.sameAs(again))
+    }
   }
 
   @Test fun oneTimelineFrameBetweenSourceSamplesUsesTheFrameVisibleAtTrimIn() {
