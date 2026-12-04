@@ -16,6 +16,9 @@ const {
 } = require(path.join(root, "apps/mobile/src/template-editor.ts"));
 const { createTrimmedClipSource } = require(path.join(root, "apps/mobile/src/clip-source.ts"));
 const { footageTemplate } = require(path.join(root, "apps/mobile/src/footage-reel.ts"));
+const { createProject, resolve } = require(
+  require.resolve("@stackreel/core", { paths: [path.join(root, "apps/mobile")] }),
+);
 
 const destination = process.argv[2];
 mkdirSync(destination, { recursive: true });
@@ -216,6 +219,53 @@ timedItem.fadeInUs = 1_600_000;
 writeFileSync(
   path.join(destination, "half-speed-fade.json"),
   createTemplateSource(timedTemplate, { [timedSlot.id]: timedClip }),
+);
+for (const [frames, trimInUs, trimOutUs, rate, fps, startUs] of [
+  [26, 100_000, 300_000, 0.25, 30, 0],
+  [31, 100_000, 300_000, 0.25, 30, 0],
+  [45, 0, 366_667, 0.75, 30, 0],
+  [30, 120_000, 280_000, 0.75, 25, 40_000],
+  [151, 133_333, 2_633_333, 1.25, 30, 0],
+]) {
+  const loopTemplate = footageTemplate([{ id: "shot-1", frames }]);
+  const loopSlot = loopTemplate.slots.find((slot) => slot.kind === "video");
+  loopSlot.shortClipPolicy = "loop";
+  loopTemplate.canvas.fps = fps;
+  loopTemplate.durationUs = Math.round((frames * 1_000_000) / fps);
+  const item = loopTemplate.tracks.find((track) => track.type === "video").items[0];
+  Object.assign(item, { speed: rate, startUs, durationUs: loopTemplate.durationUs - startUs });
+  // Custom projects support video loops. The mobile editor uses freeze for video slots.
+  const project = createProject(loopTemplate);
+  const assetUri = "slot:shot-1";
+  project.bindings[loopSlot.id] = { assetUri, trimInUs, trimOutUs };
+  const plan = resolve(project, { assets: { [assetUri]: { width: timedClip.width, height: timedClip.height } } });
+  if (plan.layers.find((layer) => layer.kind === "video").source.afterEnd !== "loop")
+    throw new Error("Expected a video loop");
+  writeFileSync(
+    path.join(destination, `shortened-video-loop-${frames}.json`),
+    JSON.stringify({ plan, assets: { [assetUri]: "numbered.mp4" } }),
+  );
+}
+const dissolveTemplate = footageTemplate([
+  { id: "outgoing", frames: 21 },
+  { id: "incoming", frames: 18 },
+]);
+dissolveTemplate.slots.find((slot) => slot.id === "outgoing").shortClipPolicy = "loop";
+const dissolveItems = dissolveTemplate.tracks.find((track) => track.type === "video").items;
+dissolveItems[0].speed = 0.25;
+dissolveItems[1].transitionIn = { type: "crossfade", durationUs: 400_000 };
+const dissolveProject = createProject(dissolveTemplate);
+dissolveProject.bindings = {
+  outgoing: { assetUri: "slot:outgoing", trimInUs: 100_000, trimOutUs: 300_000 },
+  incoming: { assetUri: "slot:incoming", trimInUs: 0, trimOutUs: 1_000_000 },
+};
+const dissolveAssets = { "slot:outgoing": "numbered.mp4", "slot:incoming": "white.mp4" };
+const dissolvePlan = resolve(dissolveProject, {
+  assets: Object.fromEntries(Object.keys(dissolveAssets).map((id) => [id, { width: 160, height: 288 }])),
+});
+writeFileSync(
+  path.join(destination, "loop-dissolve.json"),
+  JSON.stringify({ plan: dissolvePlan, assets: dissolveAssets }),
 );
 const offsetTemplate = footageTemplate([
   { id: "shot-1", frames: 48 },

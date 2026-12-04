@@ -11,11 +11,12 @@ import android.os.SystemClock
 import java.io.File
 import kotlin.math.roundToLong
 
-/** Encode each real 24 fps source frame's index in five vertical black/white bands, low bit first. */
-internal fun writeNumberedVideo(file: File) {
+/** Encode each 24 fps source index in vertical black/white bands, low bit first. */
+internal fun writeNumberedVideo(file: File, frameCount: Int = 24, fixedNumber: Int? = null) {
   val width = 160
   val height = 288
   val fps = 24
+  val bands = maxOf(5, Int.SIZE_BITS - Integer.numberOfLeadingZeros(frameCount - 1))
   val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
     setInteger(MediaFormat.KEY_FRAME_RATE, fps)
     setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
@@ -32,10 +33,10 @@ internal fun writeNumberedVideo(file: File) {
     var frame = 0
     val deadline = SystemClock.elapsedRealtime() + 60_000
     while (SystemClock.elapsedRealtime() < deadline) {
-      if (frame <= fps) {
+      if (frame <= frameCount) {
         val input = encoder.dequeueInputBuffer(10_000)
         if (input >= 0) {
-          val end = frame == fps
+          val end = frame == frameCount
           if (!end) {
             checkNotNull(encoder.getInputImage(input)).use { image ->
               for ((index, plane) in image.planes.withIndex()) {
@@ -43,7 +44,7 @@ internal fun writeNumberedVideo(file: File) {
                 val rows = if (index == 0) height else height / 2
                 val pixels = plane.buffer
                 for (y in 0 until rows) for (x in 0 until cols) {
-                  val value = if (index > 0) 128 else if ((frame shr (5 * x / width)) and 1 == 1) 224 else 32
+                  val value = if (index > 0) 128 else if (((fixedNumber ?: frame) shr (bands * x / width)) and 1 == 1) 224 else 32
                   pixels.put(y * plane.rowStride + x * plane.pixelStride, value.toByte())
                 }
               }
@@ -78,10 +79,10 @@ internal fun writeNumberedVideo(file: File) {
   }
 }
 
-internal fun sourceFrameNumber(image: Bitmap): Int {
+internal fun sourceFrameNumber(image: Bitmap, bands: Int = 5): Int {
   var number = 0
-  for (bit in 0 until 5) {
-    val x = (bit * 2 + 1) * image.width / 10
+  for (bit in 0 until bands) {
+    val x = (bit * 2 + 1) * image.width / (2 * bands)
     if (Color.red(image.getPixel(x, image.height / 2)) > 128) number = number or (1 shl bit)
   }
   return number

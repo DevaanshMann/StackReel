@@ -133,6 +133,7 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
   val directPlayback = videoLanes.size == 1 && videos.isNotEmpty() && transitions.isEmpty() &&
     videos.first().start == 0L && videos.last().end == durationUs &&
     videos.zipWithNext().all { (a, b) -> a.end == b.start } &&
+    videos.none { it.getJSONObject("source").getString("afterEnd") == "loop" } &&
     videos.all { holdStart(it) == it.end && it.getLong("fadeInUs") == 0L && it.getLong("fadeOutUs") == 0L && it.f("opacity") == 1f }
 
   fun build(direct: Boolean = false, scratch: RenderScratch? = null): Composition {
@@ -220,6 +221,10 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
         return until
       }
     }
+    if (video && source.getString("afterEnd") == "loop") {
+      addVideoLoop(sequence, layer, asset, start, end, rate, until, visualEffects)
+      return until
+    }
     if (video && source.getString("afterEnd") == "hold" && duration - cycle > 500) {
       addVideo(sequence, layer, asset, start, end, rate, visualEffects, directPlayback)
       val holdAt = layer.start + cycle
@@ -264,17 +269,89 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
     return time
   }
 
+  private fun addVideoLoop(sequence: EditedMediaItemSequence.Builder, layer: JSONObject, asset: File,
+                           start: Long, end: Long, rate: Double, timelineEnd: Long, effects: List<Effect>) {
+    val span = end - start
+    fun tickTime(tick: Long) = (tick * 1_000_000.0 / fps).roundToLong()
+    fun tickAtOrAfter(time: Long): Long {
+      val tick = time * fps / 1_000_000L
+      return if (tickTime(tick) < time) tick + 1 else tick
+    }
+    fun elapsed(time: Long) = ((time - layer.start) * rate).roundToLong()
+    fun picture(time: Long): Long = LocalMedia.videoFrame(asset, layer.videoSourceTime(time), start, end)
+    fun appendPicture(pts: Long, duration: Long) {
+      if (duration > 0) sequence.addItem(imageItem(retainedImage(asset, layer, pts, effects), duration, emptyList()))
+    }
+    // At a wrap, Media3's nearest-timestamp compositor can select the next pass
+    // early. Give each boundary its exact visible pictures on the global canvas clock.
+    // Consecutive ticks of the same picture use a single image item.
+    fun boundary(from: Long, until: Long, initial: Long) {
+      var pts = initial
+      var since = from
+      var tick = tickAtOrAfter(from)
+      while (tickTime(tick) < until) {
+        if (Thread.currentThread().isInterrupted) throw InterruptedException("Reading the video loop was cancelled.")
+        val time = tickTime(tick++)
+        val next = picture(time)
+        if (next != pts) {
+          appendPicture(pts, time - since)
+          since = time
+          pts = next
+        }
+      }
+      appendPicture(pts, until - since)
+    }
+
+    var from = layer.start
+    var firstTick = tickAtOrAfter(from)
+    val afterLayer = tickAtOrAfter(timelineEnd)
+    while (firstTick < afterLayer) {
+      val pass = elapsed(tickTime(firstTick)) / span
+      // Locate the next visible wrap using cumulative source time. Rounding a
+      // single pass to microseconds and repeating it can lose the final tick.
+      if (Thread.currentThread().isInterrupted) throw InterruptedException("Reading the video loop was cancelled.")
+      var nextTick = firstTick + 1
+      while (nextTick < afterLayer && elapsed(tickTime(nextTick)) / span == pass) nextTick++
+      val until = if (nextTick == afterLayer) timelineEnd else tickTime(nextTick)
+      val first = picture(tickTime(firstTick))
+      val last = picture(tickTime(nextTick - 1))
+      if (first == last) {
+        appendPicture(first, until - from)
+      } else {
+        // Stream the interior between original source samples. The ends retain
+        // their full selection even when the last repetition is shortened.
+        fun sourceAt(tick: Long) = (start + elapsed(tickTime(tick)) - pass * span).coerceIn(first, last)
+        val left = sourceAt(firstTick + 1)
+        val right = sourceAt(nextTick - 2)
+        val streamIn = LocalMedia.videoFrame(asset, left, left, last + 1)
+        val streamOut = LocalMedia.videoFrame(asset, right, first, right + 1)
+        val bodyStart = layer.start + ((pass * span + streamIn - start) / rate).roundToLong()
+        val bodyEnd = bodyStart + ((streamOut - streamIn) / rate).roundToLong()
+        if (streamIn < streamOut && bodyStart > from && bodyEnd < until) {
+          boundary(from, bodyStart, first)
+          addVideo(sequence, layer, asset, streamIn, streamOut, rate, effects, false, holdThroughCut = false)
+          boundary(bodyEnd, until, streamOut)
+        } else boundary(from, until, first)
+      }
+      from = until
+      firstTick = nextTick
+    }
+    // A sub-frame layer still occupies time before the following shot.
+    if (from < timelineEnd) appendPicture(picture(from), timelineEnd - from)
+  }
+
   private fun addVideo(sequence: EditedMediaItemSequence.Builder, layer: JSONObject, asset: File,
-                       start: Long, end: Long, rate: Double, effects: List<Effect>, directPlayback: Boolean) {
+                       start: Long, end: Long, rate: Double, effects: List<Effect>, directPlayback: Boolean,
+                       holdThroughCut: Boolean = true) {
     val first = LocalMedia.videoFrame(asset, start, start, end)
     val retimed = abs(rate - 1) > 0.0001
     fun offset(pts: Long) = ((pts - start) / rate).roundToLong()
-    // The final partial repetition of a loop can fit between two source samples.
+    // A clipped interval can fit between two source samples.
     if (first < start) {
       sequence.addItem(imageItem(retainedImage(asset, layer, first, effects), offset(end).coerceAtLeast(1), emptyList()))
       return
     }
-    val tail = LocalMedia.cutTail(asset, start, end, (rate * 1_000_000 / fps).roundToLong())
+    val tail = LocalMedia.cutTail(asset, start, end, (rate * 1_000_000 / fps).roundToLong(), holdThroughCut)
     val prefixEnd = tail.firstOrNull() ?: end
     // The speed effect anchors at its first decoded picture. When trim-in falls
     // between samples, keep that picture visible through the scaled leading interval
@@ -292,7 +369,7 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
       if (singleAtSpeed) {
         val picture = retainedImage(asset, layer, first, effects)
         sequence.addItem(imageItem(picture, (offset(prefixEnd) - lead).coerceAtLeast(1),
-          emptyList(), if (tail.isEmpty()) fps else 1))
+          emptyList(), if (tail.isEmpty() && holdThroughCut) fps else 1))
       } else {
         // Transformer.setSpeed installs an A/V-synchronized effect that waits for
         // audio callbacks. This video-only sequence has no audio processor to drive it.
@@ -310,7 +387,7 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
       val next = offset(tail.getOrNull(index + 1) ?: end)
       if (next > at) {
         val picture = retainedImage(asset, layer, pts, effects)
-        val frameRate = if (index == tail.lastIndex) fps else 1
+        val frameRate = if (index == tail.lastIndex && holdThroughCut) fps else 1
         sequence.addItem(imageItem(picture, next - at, emptyList(), frameRate))
       }
     }
