@@ -255,7 +255,9 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
           if (boostDb > 0) add(ReelBoost(10.0.pow(boostDb.coerceAtMost(12.0) / 20)))
           add(GainProcessor(ReelGain(layer, time + head)))
         }
-        if (video) addVideo(sequence, layer, asset, first, last, rate, visualEffects, directPlayback)
+        if (video && length < cycle && source.getString("afterEnd") == "loop") {
+          addLoopRemainder(sequence, layer, asset, start, end, cutEnd, time, length, rate, visualEffects, directPlayback)
+        } else if (video) addVideo(sequence, layer, asset, first, last, rate, visualEffects, directPlayback)
         else sequence.addItem(clippedItem(asset, first, last, rate, false, Effects(audioEffects, emptyList())))
         if (tail > 0) sequence.addGap(tail)
       }
@@ -264,12 +266,48 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
     return time
   }
 
+  private fun addLoopRemainder(sequence: EditedMediaItemSequence.Builder, layer: JSONObject, asset: File,
+                               start: Long, selectedEnd: Long, cutEnd: Long, time: Long, length: Long,
+                               rate: Double, effects: List<Effect>, directPlayback: Boolean) {
+    // Shortening a repetition limits its screen time. Its source selection remains
+    // the same as a full pass, including the nearest picture beyond the shortened out.
+    val last = LocalMedia.videoFrame(asset, cutEnd - 1, start, selectedEnd)
+    if (last < cutEnd) {
+      addVideo(sequence, layer, asset, start, cutEnd, rate, effects, directPlayback)
+      return
+    }
+    val previous = LocalMedia.videoFrame(asset, cutEnd - 1, start, cutEnd)
+    var body = 0L
+    if (previous >= start) {
+      // Find the first authored canvas tick closer to the later picture. Ties
+      // stay on the earlier one, matching paused seeks and the native compositor.
+      var low = time * fps / 1_000_000L
+      var high = (time + length) * fps / 1_000_000L + 2
+      fun tickTime(tick: Long) = (tick * 1_000_000.0 / fps).roundToLong()
+      val midpoint = previous + (last - previous) / 2
+      while (low < high) {
+        val tick = low + (high - low) / 2
+        val sourceTime = start + ((tickTime(tick) - time) * rate).roundToLong()
+        if (sourceTime > midpoint) high = tick else low = tick + 1
+      }
+      body = (tickTime(low) - time).coerceIn(0, length)
+      if (body > 0) {
+        val bodyEnd = if (body == length) cutEnd else start + (body * rate).roundToLong()
+        addVideo(sequence, layer, asset, start, bodyEnd, rate, effects, directPlayback)
+      }
+    }
+    if (body < length) {
+      val picture = retainedImage(asset, layer, last, effects)
+      sequence.addItem(imageItem(picture, length - body, emptyList()))
+    }
+  }
+
   private fun addVideo(sequence: EditedMediaItemSequence.Builder, layer: JSONObject, asset: File,
                        start: Long, end: Long, rate: Double, effects: List<Effect>, directPlayback: Boolean) {
     val first = LocalMedia.videoFrame(asset, start, start, end)
     val retimed = abs(rate - 1) > 0.0001
     fun offset(pts: Long) = ((pts - start) / rate).roundToLong()
-    // The final partial repetition of a loop can fit between two source samples.
+    // A clipped interval can fit between two source samples.
     if (first < start) {
       sequence.addItem(imageItem(retainedImage(asset, layer, first, effects), offset(end).coerceAtLeast(1), emptyList()))
       return

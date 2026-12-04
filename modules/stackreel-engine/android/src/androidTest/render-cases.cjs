@@ -16,6 +16,9 @@ const {
 } = require(path.join(root, "apps/mobile/src/template-editor.ts"));
 const { createTrimmedClipSource } = require(path.join(root, "apps/mobile/src/clip-source.ts"));
 const { footageTemplate } = require(path.join(root, "apps/mobile/src/footage-reel.ts"));
+const { createProject, resolve } = require(
+  require.resolve("@stackreel/core", { paths: [path.join(root, "apps/mobile")] }),
+);
 
 const destination = process.argv[2];
 mkdirSync(destination, { recursive: true });
@@ -217,14 +220,23 @@ writeFileSync(
   path.join(destination, "half-speed-fade.json"),
   createTemplateSource(timedTemplate, { [timedSlot.id]: timedClip }),
 );
-const loopTemplate = footageTemplate([{ id: "shot-1", frames: 26 }]);
-const loopSlot = loopTemplate.slots.find((slot) => slot.kind === "video");
-loopSlot.shortClipPolicy = "loop";
-loopTemplate.tracks.find((track) => track.type === "video").items[0].speed = 0.5;
-writeFileSync(
-  path.join(destination, "shortened-video-loop.json"),
-  createTemplateSource(loopTemplate, { [loopSlot.id]: { ...timedClip, trimInUs: 90_000, trimOutUs: 290_000 } }),
-);
+for (const frames of [26, 31]) {
+  const loopTemplate = footageTemplate([{ id: "shot-1", frames }]);
+  const loopSlot = loopTemplate.slots.find((slot) => slot.kind === "video");
+  loopSlot.shortClipPolicy = "loop";
+  loopTemplate.tracks.find((track) => track.type === "video").items[0].speed = 0.25;
+  // Custom projects support video loops. The mobile editor uses freeze for video slots.
+  const project = createProject(loopTemplate);
+  const assetUri = "slot:shot-1";
+  project.bindings[loopSlot.id] = { assetUri, trimInUs: 100_000, trimOutUs: 300_000 };
+  const plan = resolve(project, { assets: { [assetUri]: { width: timedClip.width, height: timedClip.height } } });
+  if (plan.layers.find((layer) => layer.kind === "video").source.afterEnd !== "loop")
+    throw new Error("Expected a video loop");
+  writeFileSync(
+    path.join(destination, `shortened-video-loop-${frames}.json`),
+    JSON.stringify({ plan, assets: { [assetUri]: "numbered.mp4" } }),
+  );
+}
 const offsetTemplate = footageTemplate([
   { id: "shot-1", frames: 48 },
   { id: "shot-2", frames: 6 },

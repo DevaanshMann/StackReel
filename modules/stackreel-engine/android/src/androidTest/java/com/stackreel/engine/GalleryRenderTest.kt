@@ -614,26 +614,28 @@ class GalleryRenderTest {
   @Test fun shortenedVideoLoopKeepsTheFirstRetainedPictureInPreviewAndExport() {
     val source = File(directory, "numbered.mp4")
     writeNumberedVideo(source)
-    val retained = videoTimes(source).filter { it in 90_000L until 290_000L }
+    val retained = videoTimes(source).filter { it in 100_000L until 300_000L }
       .associateWith { sourceFrameNumber(frame(source, it)) }
-    assertEquals(listOf(3, 4, 5, 6), retained.values.toList())
-    val plan = reel("shortened-video-loop", 270)
-    val preview = ReelStill(context, plan)
-    val output = export(plan)
-    verifyCadence(output, 26)
-    val expected = mutableListOf<Int>()
-    val paused = mutableListOf<Int>()
-    val exported = mutableListOf<Int>()
-    for (tick in 0 until 26) {
-      val time = (tick * 1_000_000.0 / 30).roundToLong()
-      val sourceTime = 90_000L + (time % 400_000L) / 2
-      expected.add(retained.getValue(retained.keys.minBy { abs(it - sourceTime) }))
-      paused.add(sourceFrameNumber(runBlocking { preview.render(time) }))
-      exported.add(sourceFrameNumber(frame(output, time)))
+    assertEquals((3..7).toList(), retained.values.toList())
+    val failures = mutableListOf<String>()
+    for (length in listOf(26, 31)) {
+      val plan = reel("shortened-video-loop-$length", 270)
+      val preview = ReelStill(context, plan)
+      val output = encode(plan.build(), "loop-$length.mp4")
+      verifyCadence(output, length)
+      val rows = mutableListOf("tick,source,paused,exported")
+      for (tick in 0 until length) {
+        val time = (tick * 1_000_000.0 / 30).roundToLong()
+        val sourceTime = 100_000L + ((time % 800_000L) * 0.25).roundToLong()
+        val expected = retained.getValue(retained.keys.minBy { abs(it - sourceTime) })
+        val paused = sourceFrameNumber(runBlocking { preview.render(time) })
+        val exported = sourceFrameNumber(frame(output, time))
+        rows.add("$tick,$expected,$paused,$exported")
+        if (paused != expected || exported != expected) failures.add("$length ticks, frame $tick: expected $expected, paused $paused, exported $exported")
+      }
+      File(directory, "loop-$length.csv").writeText(rows.joinToString("\n", postfix = "\n"))
     }
-    assertEquals(listOf(3, 3), expected.takeLast(2))
-    assertEquals("Paused loop", expected, paused)
-    assertEquals("Exported loop", expected, exported)
+    assertTrue(failures.joinToString("\n"), failures.isEmpty())
   }
 
   @Test fun oneTimelineFrameBetweenSourceSamplesUsesTheFrameVisibleAtTrimIn() {
