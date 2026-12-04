@@ -596,6 +596,48 @@ class GalleryRenderTest {
     assertEquals("Decoded paused and exported indices on all 30 ticks", exportFrames, previewFrames)
   }
 
+  @Test fun directContainAndCoverShowTheAuthoredCanvasOnThePlaybackSurface() {
+    val white = File(directory, "square-cropped.mp4").also { writeNumberedVideo(it, fixedNumber = 31) }
+    val matte = Color.rgb(66, 96, 122)
+    val whiteSample = frame(white, 200_000).getPixel(135, 240)
+    val results = mutableListOf("fit,moment,source,red,green,blue")
+    val mismatches = mutableListOf<String>()
+    fun rgb(pixel: Int) = listOf(Color.red(pixel), Color.green(pixel), Color.blue(pixel))
+    for (fit in listOf("contain", "cover")) {
+      val source = JSONObject(asset("two-dissolves.json").readText())
+      val plan = source.getJSONObject("plan")
+      val shot = plan.getJSONArray("layers").objects().first { it.getString("kind") == "video" }
+      shot.put("fit", fit).put("endUs", 1_000_000)
+      shot.getJSONObject("source").put("sourceStartUs", 0).put("sourceEndUs", 1_000_000)
+      shot.getJSONObject("sourceSize").put("width", 160).put("height", 288)
+      shot.getJSONObject("cropPx").put("x", 0).put("y", 64).put("width", 160).put("height", 160)
+      plan.getJSONObject("canvas").put("background", "#42607A")
+      plan.put("durationUs", 1_000_000).put("layers", org.json.JSONArray().put(shot))
+        .put("transitions", org.json.JSONArray()).put("audio", org.json.JSONArray())
+      source.getJSONObject("assets").put("slot:first", Uri.fromFile(white).toString())
+      val reel = ReelComposition(context, source.toString(), 360)
+      assertTrue("Single trimmed footage should use direct playback", reel.directPlayback)
+      val paused = sampleSize(runBlocking { ReelStill(context, reel).render(200_000) })
+      val movie = encode(reel, "direct-$fit.mp4")
+      verifyCadence(movie, 30)
+      val exported = frame(movie, 200_000)
+      fun samples(image: Bitmap) = listOf(48, 240, 432).map { y -> image.getPixel(135, y) }
+      val modes = mapOf("paused" to samples(paused), "playback" to directPreviewColors(reel), "export" to samples(exported))
+      for ((mode, colors) in modes) for ((index, pixel) in colors.withIndex()) {
+        val expected = if (fit == "contain" && index != 1) matte else whiteSample
+        val named = listOf("top", "center", "bottom")[index]
+        val actual = rgb(pixel)
+        val target = rgb(expected)
+        results.add("$fit,$named,$mode," + actual.joinToString(","))
+        if (actual.indices.any { abs(actual[it] - target[it]) > 7 }) {
+          mismatches.add("$fit $mode $named: $actual vs $target")
+        }
+      }
+    }
+    File(directory, "direct-framing.csv").writeText(results.joinToString("\n", postfix = "\n"))
+    assertTrue(mismatches.joinToString(", "), mismatches.isEmpty())
+  }
+
   @Test fun productionResolutionMaintainsColorAndTextureOnBothSidesOfCuts() {
     val full = reel("fractional-cuts")
     assertEquals(720, full.outputWidth)
