@@ -220,15 +220,24 @@ writeFileSync(
   path.join(destination, "half-speed-fade.json"),
   createTemplateSource(timedTemplate, { [timedSlot.id]: timedClip }),
 );
-for (const frames of [26, 31]) {
+for (const [frames, trimInUs, trimOutUs, rate, fps, startUs] of [
+  [26, 100_000, 300_000, 0.25, 30, 0],
+  [31, 100_000, 300_000, 0.25, 30, 0],
+  [45, 0, 366_667, 0.75, 30, 0],
+  [30, 120_000, 280_000, 0.75, 25, 40_000],
+  [151, 133_333, 2_633_333, 1.25, 30, 0],
+]) {
   const loopTemplate = footageTemplate([{ id: "shot-1", frames }]);
   const loopSlot = loopTemplate.slots.find((slot) => slot.kind === "video");
   loopSlot.shortClipPolicy = "loop";
-  loopTemplate.tracks.find((track) => track.type === "video").items[0].speed = 0.25;
+  loopTemplate.canvas.fps = fps;
+  loopTemplate.durationUs = Math.round((frames * 1_000_000) / fps);
+  const item = loopTemplate.tracks.find((track) => track.type === "video").items[0];
+  Object.assign(item, { speed: rate, startUs, durationUs: loopTemplate.durationUs - startUs });
   // Custom projects support video loops. The mobile editor uses freeze for video slots.
   const project = createProject(loopTemplate);
   const assetUri = "slot:shot-1";
-  project.bindings[loopSlot.id] = { assetUri, trimInUs: 100_000, trimOutUs: 300_000 };
+  project.bindings[loopSlot.id] = { assetUri, trimInUs, trimOutUs };
   const plan = resolve(project, { assets: { [assetUri]: { width: timedClip.width, height: timedClip.height } } });
   if (plan.layers.find((layer) => layer.kind === "video").source.afterEnd !== "loop")
     throw new Error("Expected a video loop");

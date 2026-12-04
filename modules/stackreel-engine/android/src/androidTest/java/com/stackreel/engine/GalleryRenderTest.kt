@@ -611,26 +611,55 @@ class GalleryRenderTest {
     assertTrue("Quarter-speed cut mismatches ${errors.joinToString()}", errors.isEmpty())
   }
 
-  @Test fun shortenedVideoLoopKeepsTheFirstRetainedPictureInPreviewAndExport() {
+  @Test fun loopedVideoKeepsItsSelectedPicturesInPreviewPlaybackAndExport() {
     val source = File(directory, "numbered.mp4")
     writeNumberedVideo(source)
-    val retained = videoTimes(source).filter { it in 100_000L until 300_000L }
-      .associateWith { sourceFrameNumber(frame(source, it)) }
-    assertEquals((3..7).toList(), retained.values.toList())
+    val longSource = File(directory, "numbered-long.mp4")
+    writeNumberedVideo(longSource, 72)
+    val counters = listOf(source, longSource).associateWith { input ->
+      val bands = if (input == longSource) 7 else 5
+      videoTimes(input).associateWith { sourceFrameNumber(frame(input, it), bands) }
+    }
     val failures = mutableListOf<String>()
-    for (length in listOf(26, 31)) {
-      val plan = reel("shortened-video-loop-$length", 270)
+    data class Loop(val length: Int, val start: Long, val end: Long, val rate: Double,
+                    val fps: Int = 30, val layerStart: Long = 0)
+    for ((length, start, end, rate, fps, layerStart) in listOf(Loop(45, 0, 366_667, .75),
+      Loop(26, 100_000, 300_000, .25), Loop(31, 100_000, 300_000, .25),
+      Loop(30, 120_000, 280_000, .75, 25, 40_000), Loop(151, 133_333, 2_633_333, 1.25))) {
+      val input = if (length == 151) longSource else source
+      val bands = if (input == longSource) 7 else 5
+      val retained = counters.getValue(input).filterKeys { it in start until end }
+      val plan = reel("shortened-video-loop-$length", 270, mapOf("numbered.mp4" to input))
       val preview = ReelStill(context, plan)
-      val output = encode(plan.build(), "loop-$length.mp4")
-      verifyCadence(output, length)
-      val rows = mutableListOf("tick,source,paused,exported")
+      val stills = File(context.cacheDir, "StackReelStills")
+      val cached = stills.list()?.size ?: 0
+      val started = SystemClock.elapsedRealtime()
+      val built = plan.build()
+      if (input == longSource) {
+        val count = (stills.list()?.size ?: 0) - cached
+        android.util.Log.i("GalleryRenderTest", "Prepared the long loop in ${SystemClock.elapsedRealtime() - started} ms using $count new boundary images")
+      }
+      val output = encode(built, "loop-$length.mp4")
+      verifyCadence(output, length, fps)
+      val proxy = if (input == longSource) {
+        assertTrue("The multi-second clip streams its original media", built.sequences.any { sequence ->
+          sequence.editedMediaItems.any { it.mediaItem.localConfiguration?.uri == Uri.fromFile(input) }
+        })
+        assertTrue("Loop playback uses the authored output clock", !plan.directPlayback)
+        val movie = runBlocking { withContext(Dispatchers.Main) { PreviewMovies.prepare(context, input.path, plan) } }
+        verifyCadence(movie, length, fps)
+        movie.copyTo(File(directory, "loop-$length-playback.mp4"))
+      } else null
+      val rows = mutableListOf("tick,source,paused,exported" + if (proxy != null) ",playback" else "")
       for (tick in 0 until length) {
-        val time = (tick * 1_000_000.0 / 30).roundToLong()
-        val sourceTime = 100_000L + ((time % 800_000L) * 0.25).roundToLong()
-        val expected = retained.getValue(retained.keys.minBy { abs(it - sourceTime) })
-        val paused = sourceFrameNumber(runBlocking { preview.render(time) })
-        val exported = sourceFrameNumber(frame(output, time))
-        rows.add("$tick,$expected,$paused,$exported")
+        val time = (tick * 1_000_000.0 / fps).roundToLong()
+        val sourceTime = start + ((time - layerStart) * rate).roundToLong() % (end - start)
+        val expected = if (time < layerStart) 0 else retained.getValue(retained.keys.minBy { abs(it - sourceTime) })
+        val paused = sourceFrameNumber(runBlocking { preview.render(time) }, bands)
+        val exported = sourceFrameNumber(frame(output, time), bands)
+        val playback = proxy?.let { sourceFrameNumber(frame(it, time), bands) }
+        rows.add("$tick,$expected,$paused,$exported" + (playback?.let { ",$it" } ?: ""))
+        if (playback != null && playback != expected) failures.add("$length ticks, playback frame $tick: expected $expected, got $playback")
         if (paused != expected || exported != expected) failures.add("$length ticks, frame $tick: expected $expected, paused $paused, exported $exported")
       }
       File(directory, "loop-$length.csv").writeText(rows.joinToString("\n", postfix = "\n"))
