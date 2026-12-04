@@ -125,6 +125,26 @@ class GalleryRenderTest {
     return delta.toDouble() / channels
   }
 
+  // Project the decoded colors onto the line between the two original pictures.
+  // Use the unobstructed center of the footage, so captions and edge scaling do not affect the estimate.
+  private fun incomingShare(picture: Bitmap, before: Bitmap, after: Bitmap): Double {
+    var projection = 0.0
+    var energy = 0.0
+    for (y in 182 until 258 step 2) for (x in 91 until 200 step 2) {
+      val from = before.getPixel(x, y)
+      val to = after.getPixel(x, y)
+      val rendered = picture.getPixel(x, y)
+      for (shift in listOf(0, 8, 16)) {
+        val base = (from ushr shift) and 255
+        val delta = ((to ushr shift) and 255) - base
+        projection += (((rendered ushr shift) and 255) - base) * delta
+        energy += delta * delta
+      }
+    }
+    require(energy > 0) { "The dissolve fixture needs distinguishable pictures." }
+    return projection / energy
+  }
+
   private fun meanLuma(frame: Bitmap): Double {
     var sum = 0.0
     var count = 0
@@ -190,18 +210,23 @@ class GalleryRenderTest {
     val firstSource = frame(before, 3_400_000)
     assertTrue("Footage immediately before the cut changed", distance(first, firstSource) < 12)
 
-    // At 3.6333 s the 300 ms dissolve has substantial contributions from both moving shots.
-    val mid = frame(output, 3_633_333)
-    val outgoing = frame(before, 3_633_333)
-    val incoming = frame(after, 1_133_333)
-    val separation = distance(outgoing, incoming)
-    assertTrue("Fixture shots must be distinguishable", separation > 10)
-    assertTrue("Missing outgoing footage in dissolve", distance(mid, incoming) > separation * .16)
-    assertTrue("Missing incoming footage in dissolve", distance(mid, outgoing) > separation * .16)
-    val fromIncoming = distance(mid, incoming)
-    val fromOutgoing = distance(mid, outgoing)
-    assertTrue("Dissolve distances outgoing=$fromOutgoing incoming=$fromIncoming sources=$separation",
-      fromIncoming + fromOutgoing < separation + 14)
+    val previewPlan = reel("before-after", 360, mapOf("balcony-before.mp4" to before))
+    val playback = runBlocking {
+      kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+        PreviewMovies.prepare(context, directory.path, previewPlan)
+      }
+    }
+    playback.copyTo(File(directory, "balcony-playback.mp4"))
+    for (tick in 105..114) {
+      val time = (tick * 1_000_000.0 / 30).roundToLong()
+      val beforeFrame = frame(before, time.coerceAtMost(3_766_667))
+      val afterFrame = frame(after, 1_000_000 + time - 3_500_000)
+      val expected = (time - 3_500_000) / 300_000.0
+      for ((name, movie) in listOf("export" to output, "playback" to playback)) {
+        val fraction = incomingShare(frame(movie, time), beforeFrame, afterFrame)
+        assertEquals("$name incoming picture share at tick $tick", expected, fraction, .10)
+      }
+    }
 
     val later = frame(output, 5_000_000)
     val selected = distance(later, frame(after, 2_500_000))
