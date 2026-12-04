@@ -58,6 +58,17 @@ class FrameReadTest {
     }
   }
 
+  @Test fun aLostCallbackEndsTheWaitAndCancelsItsPendingFuture() {
+    val pending = CompletableFuture<Int>()
+    var calls = 0
+    val error = assertThrows(IOException::class.java) {
+      readFrameAt<Int>(291L, timeoutMs = 40) { calls++; pending }
+    }
+    assertTrue(error.message!!.contains("Try again"))
+    assertTrue(pending.isCancelled)
+    assertEquals(1, calls)
+  }
+
   @Test fun anInterruptedWaitCancelsItsPendingRequest() {
     val pending = CompletableFuture<Int>()
     var calls = 0

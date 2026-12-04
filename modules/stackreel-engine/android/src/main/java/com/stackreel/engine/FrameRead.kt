@@ -1,17 +1,23 @@
 package com.stackreel.engine
 
 import androidx.media3.common.VideoFrameProcessingException
+import java.io.IOException
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
-/** Media3 rebuilds its failed player on the next frame request. Re-submit the same
- * timestamp once when its video processor times out, keeping the authored picture. */
-internal fun <T> readFrameAt(positionMs: Long, request: (Long) -> Future<T>): T {
+/** Media3 rebuilds its failed player on the next frame request. Both attempts share
+ * one deadline so a lost callback cannot leave the editor or an export waiting forever. */
+internal fun <T> readFrameAt(positionMs: Long, timeoutMs: Long = 20_000, request: (Long) -> Future<T>): T {
+  val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
   fun read(): T {
     val future = request(positionMs)
-    try { return future.get() }
-    finally { future.cancel(false) }
+    try {
+      return future.get((deadline - System.nanoTime()).coerceAtLeast(0), TimeUnit.NANOSECONDS)
+    } catch (_: TimeoutException) {
+      throw IOException("The video decoder took too long to read this frame. Try again.")
+    } finally { future.cancel(false) }
   }
 
   try {

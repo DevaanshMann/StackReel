@@ -3,7 +3,7 @@ package com.stackreel.engine
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.media3.effect.BitmapOverlay
-import androidx.media3.inspector.FrameExtractor
+import androidx.media3.inspector.frame.FrameExtractor
 import org.json.JSONObject
 import kotlin.math.roundToLong
 

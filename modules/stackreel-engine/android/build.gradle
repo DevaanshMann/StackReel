@@ -28,10 +28,17 @@ tasks.matching { it.name.startsWith('merge') && it.name.endsWith('AndroidTestAss
 }
 
 dependencies {
-  // Keep the Media3 pipeline aligned with expo-video in the mobile app.
-  implementation 'androidx.media3:media3-transformer:1.9.1'
-  implementation 'androidx.media3:media3-effect:1.9.1'
-  implementation 'androidx.media3:media3-inspector:1.9.1'
+  def media3Version = '1.10.1'
+  implementation "androidx.media3:media3-transformer:$media3Version"
+  implementation "androidx.media3:media3-effect:$media3Version"
+  implementation "androidx.media3:media3-inspector-frame:$media3Version"
+  // Expo Video also supplies these optional modules to the app. Keep them on the
+  // same runtime as the engine while leaving apps without Expo Video unaffected.
+  constraints {
+    ['session', 'exoplayer-dash', 'exoplayer-hls', 'ui', 'datasource-okhttp'].each { module ->
+      implementation "androidx.media3:media3-${module}:$media3Version"
+    }
+  }
   androidTestImplementation 'androidx.test:runner:1.6.2'
   testImplementation 'junit:junit:4.13.2'
   androidTestImplementation 'junit:junit:4.13.2'

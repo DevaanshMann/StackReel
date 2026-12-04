@@ -18,7 +18,7 @@ import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.effect.Crop
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.exoplayer.SeekParameters
-import androidx.media3.inspector.FrameExtractor
+import androidx.media3.inspector.frame.FrameExtractor
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.SpeedChangeEffect
 import androidx.media3.transformer.Composition
@@ -402,7 +402,7 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
     return stillFile(key) {
       FrameExtractor.Builder(application, MediaItem.fromUri(Uri.fromFile(asset))).setSeekParameters(SeekParameters.EXACT)
         .setEffects(effects).build().use { extractor ->
-          forSrgbImage(readFrameAt(pts / 1000, extractor::getFrame).bitmap)
+          forSrgbImage(readFrameAt(pts / 1000, request = extractor::getFrame).bitmap)
         }
     }
   }
