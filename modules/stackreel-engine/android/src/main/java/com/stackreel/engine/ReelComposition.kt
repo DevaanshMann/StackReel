@@ -153,8 +153,7 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
         }
         val streamEnd = dissolve?.start ?: layer.end
         if (streamEnd > layer.start) addMedia(sequence, layer, streamEnd, true, directPlayback = direct)
-        if (dissolve != null) addOutgoingPictures(sequence, layer, dissolve.start)
-        time = layer.end
+        time = streamEnd
       }
       if (time < durationUs) addBlack(sequence, durationUs - time)
       sequences.add(sequence.build())
@@ -187,12 +186,15 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
     }
     sequences.addAll(lanes.map { it.sequence.build() })
 
-    val captions = if (layers.any { it.getString("kind") == "text" }) listOf(OverlayEffect(listOf(ReelOverlay(application, this))))
-      else emptyList()
+    val overlays = buildList {
+      val dissolves = transitions.filter { it.getString("type") == "crossfade" && !it.isNull("fromLayerId") }
+      if (dissolves.isNotEmpty()) add(DissolveOverlay(application, this@ReelComposition, dissolves))
+      if (layers.any { it.getString("kind") == "text" }) add(ReelOverlay(application, this@ReelComposition))
+    }
     return Composition.Builder(sequences)
       .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
       .apply { if (!direct) setVideoCompositorSettings(compositor) }
-      .setEffects(Effects(emptyList(), captions))
+      .setEffects(Effects(emptyList(), if (overlays.isEmpty()) emptyList() else listOf(OverlayEffect(overlays))))
       .build()
   }
 
@@ -313,43 +315,15 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
     }
   }
 
-  // The resolver extends the outgoing shot to the end of its crossfade. Give each
-  // output tick its own source picture there: overlapping decoder surfaces can
-  // otherwise show the incoming image even when both textures have the correct PTS.
-  private fun addOutgoingPictures(sequence: EditedMediaItemSequence.Builder, layer: JSONObject, from: Long) {
-    val asset = file(layer)
-    val source = layer.getJSONObject("source")
-    val sourceIn = source.getLong("sourceStartUs")
-    val sourceOut = source.getLong("sourceEndUs")
-    val effects = framing(layer)
-    fun tick(frame: Long) = (frame * 1_000_000.0 / fps).roundToLong()
-    var frame = from * fps / 1_000_000
-    if (tick(frame) < from) frame++
-    var at = from
-    frameExtractor(asset, effects).use { extractor ->
-      while (at < layer.end) {
-        if (Thread.currentThread().isInterrupted) throw InterruptedException("Dissolve preparation was cancelled.")
-        val instant = tick(frame).coerceIn(at, layer.end - 1)
-        val sample = LocalMedia.videoFrame(asset, layer.videoSourceTime(instant), sourceIn, sourceOut)
-        val next = minOf(tick(++frame), layer.end)
-        val image = retainedImage(asset, layer, sample, effects, extractor)
-        sequence.addItem(imageItem(image, next - at, emptyList()))
-        at = next
-      }
-    }
-  }
+  fun frameExtractor(layer: JSONObject) = FrameExtractor.Builder(application, MediaItem.fromUri(Uri.fromFile(file(layer))))
+    .setSeekParameters(SeekParameters.EXACT).setEffects(framing(layer)).build()
 
-  private fun frameExtractor(asset: File, effects: List<Effect>) =
-    FrameExtractor.Builder(application, MediaItem.fromUri(Uri.fromFile(asset)))
-      .setSeekParameters(SeekParameters.EXACT).setEffects(effects).build()
-
-  private fun retainedImage(asset: File, layer: JSONObject, pts: Long, effects: List<Effect>,
-                            extractor: FrameExtractor? = null): File {
+  private fun retainedImage(asset: File, layer: JSONObject, pts: Long, effects: List<Effect>): File {
     val key = listOf("held-v3-srgb", asset.path, asset.length(), asset.lastModified(), pts,
       layer.getString("fit"), layer.getJSONObject("cropPx"), outputWidth, outputHeight).joinToString("|")
     return stillFile(key) {
-      if (extractor != null) forSrgbImage(extractor.getFrame(pts / 1000).get().bitmap)
-      else frameExtractor(asset, effects).use { forSrgbImage(it.getFrame(pts / 1000).get().bitmap) }
+      FrameExtractor.Builder(application, MediaItem.fromUri(Uri.fromFile(asset))).setSeekParameters(SeekParameters.EXACT)
+        .setEffects(effects).build().use { forSrgbImage(it.getFrame(pts / 1000).get().bitmap) }
     }
   }
 
