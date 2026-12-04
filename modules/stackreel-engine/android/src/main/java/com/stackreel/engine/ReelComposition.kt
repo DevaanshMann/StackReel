@@ -15,12 +15,14 @@ import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.GainProcessor
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.effect.Crop
+import androidx.media3.effect.MultipleInputVideoGraph
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.inspector.frame.FrameExtractor
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.SpeedChangeEffect
 import androidx.media3.transformer.Composition
+import androidx.media3.transformer.CompositionPlayer
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
@@ -31,6 +33,8 @@ import java.security.MessageDigest
 import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToLong
+
+private const val SOLID_SIZE = 16
 
 internal fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
 internal val JSONObject.start get() = getLong("startUs")
@@ -76,6 +80,19 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
   }
   val compositor = ShotCompositor(outputWidth, outputHeight, videoLanes, transitions)
   val background: Int get() = reelColor(canvas.getString("background"))
+
+  private val coloredCanvas get() = Color.alpha(background) > 0 && (background and 0x00ffffff) != 0
+
+  // Crop dimensions, rather than the camera's full dimensions, determine letterboxing.
+  private val directNeedsCanvas get() = coloredCanvas && videos.any { layer ->
+    val crop = layer.getJSONObject("cropPx")
+    layer.getString("fit") == "contain" &&
+      abs(crop.getDouble("width") * outputHeight - crop.getDouble("height") * outputWidth) > 0.001
+  }
+
+  fun directPlayer(): CompositionPlayer = CompositionPlayer.Builder(application).apply {
+    if (directNeedsCanvas) setVideoGraphFactory(MultipleInputVideoGraph.Factory())
+  }.build()
 
   fun file(layer: JSONObject): File = LocalMedia.file(assets.getString(layer.getJSONObject("source").getString("assetUri")))
 
@@ -135,6 +152,24 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
       sequences.add(sequence.build())
     }
 
+    // Media3 clears to transparent black before blending its inputs. Draw the
+    // authored color behind the footage for gaps, fades and translucent layers.
+    val needsCanvas = if (direct) directNeedsCanvas else coloredCanvas && !sequential
+    val base = if (direct) VideoCompositorSettings.DEFAULT else footageCompositor
+    val outputCompositor = if (needsCanvas) {
+      val canvasId = sequences.size
+      val matte = imageItem(canvasFile(), durationUs, emptyList(), frameRate = 1)
+      sequences.add(EditedMediaItemSequence.withVideoFrom(listOf(matte)))
+      val canvasSettings = object : OverlaySettings {
+        private val scale = AndroidPair(outputWidth.toFloat() / SOLID_SIZE, outputHeight.toFloat() / SOLID_SIZE)
+        override fun getScale() = scale
+      }
+      object : VideoCompositorSettings by base {
+        override fun getOverlaySettings(inputId: Int, presentationTimeUs: Long): OverlaySettings =
+          if (inputId == canvasId) canvasSettings else base.getOverlaySettings(inputId, presentationTimeUs)
+      }
+    } else base
+
     // Allocate overlapping music and clip audio to separate sequences and reuse lanes across cuts.
     data class Lane(val sequence: EditedMediaItemSequence.Builder, var end: Long)
     val lanes = mutableListOf<Lane>()
@@ -169,7 +204,7 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
     }
     return Composition.Builder(sequences)
       .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
-      .apply { if (!direct) setVideoCompositorSettings(footageCompositor) }
+      .setVideoCompositorSettings(outputCompositor)
       .setEffects(Effects(emptyList(), if (overlays.isEmpty()) emptyList() else listOf(OverlayEffect(overlays))))
       .build()
   }
@@ -420,10 +455,12 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
       .setEffects(Effects(emptyList(), effects)).build()
   }
 
+  private fun canvasFile() = stillFile(canvas.getString("background")) {
+    Bitmap.createBitmap(SOLID_SIZE, SOLID_SIZE, Bitmap.Config.ARGB_8888).apply { eraseColor(background) }
+  }
+
   private fun addBlack(sequence: EditedMediaItemSequence.Builder, duration: Long) {
-    val color = canvas.getString("background")
-    val file = stillFile(color) { Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).apply { eraseColor(reelColor(color)) } }
-    sequence.addItem(imageItem(file, duration, listOf(Presentation.createForWidthAndHeight(outputWidth, outputHeight,
+    sequence.addItem(imageItem(canvasFile(), duration, listOf(Presentation.createForWidthAndHeight(outputWidth, outputHeight,
       Presentation.LAYOUT_STRETCH_TO_FIT))))
   }
 

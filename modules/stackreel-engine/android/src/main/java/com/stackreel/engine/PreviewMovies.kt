@@ -22,7 +22,7 @@ internal object PreviewMovies {
     ExportFiles.recover(directory)
     val version = source + reel.assetVersions()
     val hash = MessageDigest.getInstance("SHA-256").digest(version.toByteArray()).joinToString("") { "%02x".format(it) }
-    val target = File(directory, "v11-$hash.mp4")
+    val target = File(directory, "v12-$hash.mp4")
     if (target.isFile && target.length() > 0) {
       target.setLastModified(System.currentTimeMillis())
       return target

@@ -358,6 +358,24 @@ class GalleryRenderTest {
     }
   }
 
+  @Test fun fadesAndTranslucentFootageCompositeOverTheAuthoredCanvas() {
+    val reel = reel("dissolve-with-gaps", 360)
+    reel.videos.forEach { it.put("opacity", 0.6) }
+    reel.videos.first().put("fadeInUs", 300_000)
+    reel.videos.last().put("fadeOutUs", 300_000)
+    val movie = export(reel)
+    verifyCadence(movie, 120)
+    val stills = ReelStill(context, reel)
+    // Compare ordinary footage, both ends of the fades, the dissolve and its adjoining frames.
+    for (tick in listOf(3, 6, 7, 10, 15, 35, 40, 45, 55, 78, 94, 105, 110, 113, 119)) {
+      val time = (tick * 1_000_000.0 / 30).roundToLong()
+      val paused = sampleSize(runBlocking { stills.render(time) })
+      val output = frame(movie, time)
+      val error = distance(paused, output)
+      assertTrue("Translucent footage over the colored canvas at tick $tick differs by $error", error < 8)
+    }
+  }
+
   @Test fun cancellingDuringADissolveLeavesTheNextPreviewAndExportUsable() {
     val stills = File(context.cacheDir, "StackReelStills")
     fun snapshot() = stills.listFiles().orEmpty().associate { it.name to it.length() }

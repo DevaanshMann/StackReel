@@ -213,7 +213,7 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
       try {
         val value: Player = if (plan.directPlayback) {
           val composition = runInterruptible(Dispatchers.IO) { plan.build(direct = true) }
-          CompositionPlayer.Builder(context).build().apply { setComposition(composition, positionUs / 1000) }
+          plan.directPlayer().apply { setComposition(composition, positionUs / 1000) }
         } else {
           // Overlapping shots use the exact export compositor. Edits use individual decoded
           // frames, so scrubbing, typing and trim gestures do not generate playback movies.
