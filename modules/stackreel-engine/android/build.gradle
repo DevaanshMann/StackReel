@@ -33,5 +33,6 @@ dependencies {
   implementation 'androidx.media3:media3-effect:1.9.1'
   implementation 'androidx.media3:media3-inspector:1.9.1'
   androidTestImplementation 'androidx.test:runner:1.6.2'
+  testImplementation 'junit:junit:4.13.2'
   androidTestImplementation 'junit:junit:4.13.2'
 }

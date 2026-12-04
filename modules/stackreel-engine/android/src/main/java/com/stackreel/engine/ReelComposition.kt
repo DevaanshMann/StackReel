@@ -401,7 +401,9 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
       layer.getString("fit"), layer.getJSONObject("cropPx"), outputWidth, outputHeight).joinToString("|")
     return stillFile(key) {
       FrameExtractor.Builder(application, MediaItem.fromUri(Uri.fromFile(asset))).setSeekParameters(SeekParameters.EXACT)
-        .setEffects(effects).build().use { forSrgbImage(it.getFrame(pts / 1000).get().bitmap) }
+        .setEffects(effects).build().use { extractor ->
+          forSrgbImage(readFrameAt(pts / 1000, extractor::getFrame).bitmap)
+        }
     }
   }
 

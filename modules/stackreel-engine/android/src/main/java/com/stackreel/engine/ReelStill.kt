@@ -75,10 +75,7 @@ internal class ReelStill(private val context: Context, private val reel: ReelCom
     // The inspector seeks in milliseconds. Approach the chosen sample from below.
     val sampleUs = LocalMedia.videoFrame(asset, sourceUs, start, end)
     fun read(extractor: FrameExtractor): Bitmap {
-      val future = extractor.getFrame(sampleUs / 1000)
-      try {
-        return future.get().bitmap.also { frames.put(key, it) }
-      } finally { future.cancel(false) }
+      return readFrameAt(sampleUs / 1000, extractor::getFrame).bitmap.also { frames.put(key, it) }
     }
     return if (extractors == null) reel.frameExtractor(shot).use(::read)
       else read(extractors.getOrPut(shot) { reel.frameExtractor(shot) })
