@@ -667,6 +667,40 @@ class GalleryRenderTest {
     assertTrue(failures.joinToString("\n"), failures.isEmpty())
   }
 
+  @Test fun outgoingLoopWrapsUnderTheCrossfadeAtItsAuthoredOpacity() {
+    val numbered = File(directory, "numbered.mp4").also { writeNumberedVideo(it) }
+    val white = File(directory, "white.mp4").also { writeNumberedVideo(it, fixedNumber = 31) }
+    val plan = reel("loop-dissolve", 270, mapOf("numbered.mp4" to numbered, "white.mp4" to white))
+    val movie = encode(plan.build(), "loop-dissolve.mp4")
+    verifyCadence(movie, 39)
+    val stills = ReelStill(context, plan)
+    val pictures = videoTimes(numbered).filter { it in 100_000L until 300_000L }
+      .associateWith { frame(numbered, it) }
+    val incoming = frame(white, 0)
+    fun red(image: Bitmap, band: Int) = Color.red(image.getPixel((2 * band + 1) * image.width / 10, image.height / 2))
+    val differences = mutableListOf<String>()
+    val samples = mutableListOf("tick,band,source,opacity,expected,paused,exported")
+    for (tick in 19..34) {
+      val time = (tick * 1_000_000.0 / 30).roundToLong()
+      val wanted = 100_000L + (time * .25).roundToLong() % 200_000L
+      val outgoing = pictures.getValue(pictures.keys.minBy { abs(it - wanted) })
+      val opacity = ((time - 700_000) / 400_000.0).coerceIn(0.0, 1.0)
+      val paused = runBlocking { stills.render(time) }
+      val exported = frame(movie, time)
+      for (band in 0 until 5) {
+        val expected = (red(outgoing, band) * (1.0 - opacity) + red(incoming, band) * opacity).roundToInt()
+        val previewValue = red(paused, band)
+        val exportValue = red(exported, band)
+        samples.add("$tick,$band,${sourceFrameNumber(outgoing)},$opacity,$expected,$previewValue,$exportValue")
+        if (abs(previewValue - expected) > 12 || abs(exportValue - expected) > 12) {
+          differences.add("tick $tick band $band expected $expected, paused $previewValue, export $exportValue")
+        }
+      }
+    }
+    File(directory, "loop-dissolve.csv").writeText(samples.joinToString("\n", postfix = "\n"))
+    assertTrue(differences.joinToString("\n"), differences.isEmpty())
+  }
+
   @Test fun oneTimelineFrameBetweenSourceSamplesUsesTheFrameVisibleAtTrimIn() {
     val source = File(directory, "numbered.mp4")
     writeNumberedVideo(source)

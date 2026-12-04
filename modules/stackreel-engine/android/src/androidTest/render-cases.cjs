@@ -246,6 +246,27 @@ for (const [frames, trimInUs, trimOutUs, rate, fps, startUs] of [
     JSON.stringify({ plan, assets: { [assetUri]: "numbered.mp4" } }),
   );
 }
+const dissolveTemplate = footageTemplate([
+  { id: "outgoing", frames: 21 },
+  { id: "incoming", frames: 18 },
+]);
+dissolveTemplate.slots.find((slot) => slot.id === "outgoing").shortClipPolicy = "loop";
+const dissolveItems = dissolveTemplate.tracks.find((track) => track.type === "video").items;
+dissolveItems[0].speed = 0.25;
+dissolveItems[1].transitionIn = { type: "crossfade", durationUs: 400_000 };
+const dissolveProject = createProject(dissolveTemplate);
+dissolveProject.bindings = {
+  outgoing: { assetUri: "slot:outgoing", trimInUs: 100_000, trimOutUs: 300_000 },
+  incoming: { assetUri: "slot:incoming", trimInUs: 0, trimOutUs: 1_000_000 },
+};
+const dissolveAssets = { "slot:outgoing": "numbered.mp4", "slot:incoming": "white.mp4" };
+const dissolvePlan = resolve(dissolveProject, {
+  assets: Object.fromEntries(Object.keys(dissolveAssets).map((id) => [id, { width: 160, height: 288 }])),
+});
+writeFileSync(
+  path.join(destination, "loop-dissolve.json"),
+  JSON.stringify({ plan: dissolvePlan, assets: dissolveAssets }),
+);
 const offsetTemplate = footageTemplate([
   { id: "shot-1", frames: 48 },
   { id: "shot-2", frames: 6 },

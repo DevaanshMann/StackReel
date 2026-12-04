@@ -12,7 +12,7 @@ import java.io.File
 import kotlin.math.roundToLong
 
 /** Encode each 24 fps source index in vertical black/white bands, low bit first. */
-internal fun writeNumberedVideo(file: File, frameCount: Int = 24) {
+internal fun writeNumberedVideo(file: File, frameCount: Int = 24, fixedNumber: Int? = null) {
   val width = 160
   val height = 288
   val fps = 24
@@ -44,7 +44,7 @@ internal fun writeNumberedVideo(file: File, frameCount: Int = 24) {
                 val rows = if (index == 0) height else height / 2
                 val pixels = plane.buffer
                 for (y in 0 until rows) for (x in 0 until cols) {
-                  val value = if (index > 0) 128 else if ((frame shr (bands * x / width)) and 1 == 1) 224 else 32
+                  val value = if (index > 0) 128 else if (((fixedNumber ?: frame) shr (bands * x / width)) and 1 == 1) 224 else 32
                   pixels.put(y * plane.rowStride + x * plane.pixelStride, value.toByte())
                 }
               }

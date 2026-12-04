@@ -222,7 +222,7 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
       }
     }
     if (video && source.getString("afterEnd") == "loop") {
-      addVideoLoop(sequence, layer, asset, start, end, rate, visualEffects)
+      addVideoLoop(sequence, layer, asset, start, end, rate, until, visualEffects)
       return until
     }
     if (video && source.getString("afterEnd") == "hold" && duration - cycle > 500) {
@@ -270,7 +270,7 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
   }
 
   private fun addVideoLoop(sequence: EditedMediaItemSequence.Builder, layer: JSONObject, asset: File,
-                           start: Long, end: Long, rate: Double, effects: List<Effect>) {
+                           start: Long, end: Long, rate: Double, timelineEnd: Long, effects: List<Effect>) {
     val span = end - start
     fun tickTime(tick: Long) = (tick * 1_000_000.0 / fps).roundToLong()
     fun tickAtOrAfter(time: Long): Long {
@@ -304,7 +304,7 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
 
     var from = layer.start
     var firstTick = tickAtOrAfter(from)
-    val afterLayer = tickAtOrAfter(layer.end)
+    val afterLayer = tickAtOrAfter(timelineEnd)
     while (firstTick < afterLayer) {
       val pass = elapsed(tickTime(firstTick)) / span
       // Locate the next visible wrap using cumulative source time. Rounding a
@@ -312,7 +312,7 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
       if (Thread.currentThread().isInterrupted) throw InterruptedException("Reading the video loop was cancelled.")
       var nextTick = firstTick + 1
       while (nextTick < afterLayer && elapsed(tickTime(nextTick)) / span == pass) nextTick++
-      val until = if (nextTick == afterLayer) layer.end else tickTime(nextTick)
+      val until = if (nextTick == afterLayer) timelineEnd else tickTime(nextTick)
       val first = picture(tickTime(firstTick))
       val last = picture(tickTime(nextTick - 1))
       if (first == last) {
@@ -337,7 +337,7 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
       firstTick = nextTick
     }
     // A sub-frame layer still occupies time before the following shot.
-    if (from < layer.end) appendPicture(picture(from), layer.end - from)
+    if (from < timelineEnd) appendPicture(picture(from), timelineEnd - from)
   }
 
   private fun addVideo(sequence: EditedMediaItemSequence.Builder, layer: JSONObject, asset: File,
