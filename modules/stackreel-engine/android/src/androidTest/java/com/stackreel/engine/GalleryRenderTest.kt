@@ -611,6 +611,31 @@ class GalleryRenderTest {
     assertTrue("Quarter-speed cut mismatches ${errors.joinToString()}", errors.isEmpty())
   }
 
+  @Test fun shortenedVideoLoopKeepsTheFirstRetainedPictureInPreviewAndExport() {
+    val source = File(directory, "numbered.mp4")
+    writeNumberedVideo(source)
+    val retained = videoTimes(source).filter { it in 90_000L until 290_000L }
+      .associateWith { sourceFrameNumber(frame(source, it)) }
+    assertEquals(listOf(3, 4, 5, 6), retained.values.toList())
+    val plan = reel("shortened-video-loop", 270)
+    val preview = ReelStill(context, plan)
+    val output = export(plan)
+    verifyCadence(output, 26)
+    val expected = mutableListOf<Int>()
+    val paused = mutableListOf<Int>()
+    val exported = mutableListOf<Int>()
+    for (tick in 0 until 26) {
+      val time = (tick * 1_000_000.0 / 30).roundToLong()
+      val sourceTime = 90_000L + (time % 400_000L) / 2
+      expected.add(retained.getValue(retained.keys.minBy { abs(it - sourceTime) }))
+      paused.add(sourceFrameNumber(runBlocking { preview.render(time) }))
+      exported.add(sourceFrameNumber(frame(output, time)))
+    }
+    assertEquals(listOf(3, 3), expected.takeLast(2))
+    assertEquals("Paused loop", expected, paused)
+    assertEquals("Exported loop", expected, exported)
+  }
+
   @Test fun oneTimelineFrameBetweenSourceSamplesUsesTheFrameVisibleAtTrimIn() {
     val source = File(directory, "numbered.mp4")
     writeNumberedVideo(source)

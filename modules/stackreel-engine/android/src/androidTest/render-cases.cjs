@@ -217,6 +217,14 @@ writeFileSync(
   path.join(destination, "half-speed-fade.json"),
   createTemplateSource(timedTemplate, { [timedSlot.id]: timedClip }),
 );
+const loopTemplate = footageTemplate([{ id: "shot-1", frames: 26 }]);
+const loopSlot = loopTemplate.slots.find((slot) => slot.kind === "video");
+loopSlot.shortClipPolicy = "loop";
+loopTemplate.tracks.find((track) => track.type === "video").items[0].speed = 0.5;
+writeFileSync(
+  path.join(destination, "shortened-video-loop.json"),
+  createTemplateSource(loopTemplate, { [loopSlot.id]: { ...timedClip, trimInUs: 90_000, trimOutUs: 290_000 } }),
+);
 const offsetTemplate = footageTemplate([
   { id: "shot-1", frames: 48 },
   { id: "shot-2", frames: 6 },
