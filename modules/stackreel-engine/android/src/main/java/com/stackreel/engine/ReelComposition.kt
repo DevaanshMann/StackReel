@@ -135,7 +135,7 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
     videos.zipWithNext().all { (a, b) -> a.end == b.start } &&
     videos.all { holdStart(it) == it.end && it.getLong("fadeInUs") == 0L && it.getLong("fadeOutUs") == 0L && it.f("opacity") == 1f }
 
-  fun build(direct: Boolean = false): Composition {
+  fun build(direct: Boolean = false, scratch: RenderScratch? = null): Composition {
     // Media3 uses the primary stream for frame timestamps. A small invisible image supplies
     // the authored cadence even when the other streams mix 24, 30, 60 or variable-rate footage.
     val sequences = mutableListOf<EditedMediaItemSequence>()
@@ -148,8 +148,12 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
       var time = 0L
       for (layer in lane) {
         if (time < layer.start) addBlack(sequence, layer.start - time)
-        addMedia(sequence, layer, layer.end, true, directPlayback = direct)
-        time = layer.end
+        val dissolve = transitions.firstOrNull {
+          it.getString("type") == "crossfade" && it.optString("fromLayerId") == layer.getString("id")
+        }
+        val streamEnd = dissolve?.start ?: layer.end
+        if (streamEnd > layer.start) addMedia(sequence, layer, streamEnd, true, directPlayback = direct)
+        time = streamEnd
       }
       if (time < durationUs) addBlack(sequence, durationUs - time)
       sequences.add(sequence.build())
@@ -182,12 +186,16 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
     }
     sequences.addAll(lanes.map { it.sequence.build() })
 
-    val captions = if (layers.any { it.getString("kind") == "text" }) listOf(OverlayEffect(listOf(ReelOverlay(application, this))))
-      else emptyList()
+    val overlays = buildList {
+      val dissolves = transitions.filter { it.getString("type") == "crossfade" && !it.isNull("fromLayerId") }
+      if (dissolves.isNotEmpty()) add(DissolveOverlay(application, this@ReelComposition, dissolves,
+        requireNotNull(scratch) { "Dissolve pictures must belong to an active render." }))
+      if (layers.any { it.getString("kind") == "text" }) add(ReelOverlay(application, this@ReelComposition))
+    }
     return Composition.Builder(sequences)
       .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
       .apply { if (!direct) setVideoCompositorSettings(compositor) }
-      .setEffects(Effects(emptyList(), captions))
+      .setEffects(Effects(emptyList(), if (overlays.isEmpty()) emptyList() else listOf(OverlayEffect(overlays))))
       .build()
   }
 
@@ -308,14 +316,15 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
     }
   }
 
+  fun frameExtractor(layer: JSONObject) = FrameExtractor.Builder(application, MediaItem.fromUri(Uri.fromFile(file(layer))))
+    .setSeekParameters(SeekParameters.EXACT).setEffects(framing(layer)).build()
+
   private fun retainedImage(asset: File, layer: JSONObject, pts: Long, effects: List<Effect>): File {
     val key = listOf("held-v3-srgb", asset.path, asset.length(), asset.lastModified(), pts,
       layer.getString("fit"), layer.getJSONObject("cropPx"), outputWidth, outputHeight).joinToString("|")
     return stillFile(key) {
-      FrameExtractor.Builder(application, MediaItem.fromUri(Uri.fromFile(asset)))
-        .setSeekParameters(SeekParameters.EXACT).setEffects(effects).build().use {
-          forSrgbImage(it.getFrame(pts / 1000).get().bitmap)
-        }
+      FrameExtractor.Builder(application, MediaItem.fromUri(Uri.fromFile(asset))).setSeekParameters(SeekParameters.EXACT)
+        .setEffects(effects).build().use { forSrgbImage(it.getFrame(pts / 1000).get().bitmap) }
     }
   }
 

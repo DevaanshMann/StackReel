@@ -7,10 +7,15 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.SystemClock
+import android.util.Log
 import androidx.media3.common.MediaItem
+import androidx.media3.effect.CanvasOverlay
+import androidx.media3.effect.OverlayEffect
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
+import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
@@ -21,7 +26,9 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -39,7 +46,7 @@ class GalleryRenderTest {
 
   @After fun cleanUp() {
     if (InstrumentationRegistry.getArguments().getString("keepRenders") == "true") {
-      android.util.Log.i("GalleryRenderTest", "Retained test videos and sources in ${directory.path}")
+      Log.i("GalleryRenderTest", "Retained test videos and sources in ${directory.path}")
     } else {
       directory.deleteRecursively()
     }
@@ -61,7 +68,7 @@ class GalleryRenderTest {
       val input = inputs[name] ?: when {
         name in setOf("short-before.mp4", "gapped.mp4", "tone.mp4", "shifted-60fps.mp4", "numbered.mp4") -> File(directory, name)
         key == "slot:item1" -> File(directory, "winner.mp4").also {
-          val picture = encode(reel("winner-source").build(), "winner-picture.mp4")
+          val picture = encode(reel("winner-source"), "winner-picture.mp4")
           verifyCadence(picture, 120)
           makeAudibleSource(picture, asset("music/daybreak.m4a"), it, 4_000_000)
         }
@@ -76,7 +83,11 @@ class GalleryRenderTest {
     return ReelComposition(context, source.toString(), outputWidth)
   }
 
-  private fun export(reel: ReelComposition) = encode(reel.build(), "render.mp4")
+  private fun export(reel: ReelComposition) = encode(reel, "render.mp4")
+
+  private fun encode(plan: ReelComposition, name: String): File = RenderScratch(context.cacheDir).use {
+    encode(plan.build(scratch = it), name)
+  }
 
   private fun encode(composition: Composition, name: String): File {
     val target = File(directory, name)
@@ -123,6 +134,26 @@ class GalleryRenderTest {
       channels += 3
     }
     return delta.toDouble() / channels
+  }
+
+  // Project the decoded colors onto the line between the two original pictures.
+  // Use the unobstructed center of the footage, so captions and edge scaling do not affect the estimate.
+  private fun incomingShare(picture: Bitmap, before: Bitmap, after: Bitmap): Double {
+    var projection = 0.0
+    var energy = 0.0
+    for (y in 182 until 258 step 2) for (x in 91 until 200 step 2) {
+      val from = before.getPixel(x, y)
+      val to = after.getPixel(x, y)
+      val rendered = picture.getPixel(x, y)
+      for (shift in 0..16 step 8) {
+        val base = (from ushr shift) and 255
+        val delta = ((to ushr shift) and 255) - base
+        projection += (((rendered ushr shift) and 255) - base) * delta
+        energy += delta * delta
+      }
+    }
+    require(energy > 0) { "The dissolve fixture needs distinguishable pictures." }
+    return projection / energy
   }
 
   private fun meanLuma(frame: Bitmap): Double {
@@ -190,18 +221,23 @@ class GalleryRenderTest {
     val firstSource = frame(before, 3_400_000)
     assertTrue("Footage immediately before the cut changed", distance(first, firstSource) < 12)
 
-    // At 3.6333 s the 300 ms dissolve has substantial contributions from both moving shots.
-    val mid = frame(output, 3_633_333)
-    val outgoing = frame(before, 3_633_333)
-    val incoming = frame(after, 1_133_333)
-    val separation = distance(outgoing, incoming)
-    assertTrue("Fixture shots must be distinguishable", separation > 10)
-    assertTrue("Missing outgoing footage in dissolve", distance(mid, incoming) > separation * .16)
-    assertTrue("Missing incoming footage in dissolve", distance(mid, outgoing) > separation * .16)
-    val fromIncoming = distance(mid, incoming)
-    val fromOutgoing = distance(mid, outgoing)
-    assertTrue("Dissolve distances outgoing=$fromOutgoing incoming=$fromIncoming sources=$separation",
-      fromIncoming + fromOutgoing < separation + 14)
+    val inputs = mapOf("balcony-before.mp4" to File(directory, "audible-balcony-before.mp4"))
+    val reduced = encode(reel("before-after", 720, inputs), "balcony-720.mp4")
+    val previewPlan = reel("before-after", 360, inputs)
+    val playback = runBlocking {
+      withContext(Dispatchers.Main) {
+        PreviewMovies.prepare(context, directory.path, previewPlan)
+      }
+    }
+    playback.copyTo(File(directory, "balcony-playback.mp4"))
+    for ((name, movie) in listOf("1080p" to output, "720p" to reduced, "playback" to playback)) {
+      val shares = (105..114).map { tick ->
+        val time = (tick * 1_000_000.0 / 30).roundToLong()
+        incomingShare(frame(movie, time), frame(before, time.coerceAtMost(3_766_667)),
+          frame(after, 1_000_000 + time - 3_500_000))
+      }
+      verifyDissolve(name, shares)
+    }
 
     val later = frame(output, 5_000_000)
     val selected = distance(later, frame(after, 2_500_000))
@@ -224,6 +260,135 @@ class GalleryRenderTest {
     // The half-amplitude input passes through the template's -5 dB music gain and the user's 50% level.
     assertTrue("Expected muted clip and a half-level offset soundtrack, peaks $beforeTone, $tone, $afterTone",
       beforeTone < 0.002 && tone in 0.11..0.17 && afterTone < 0.002)
+  }
+
+  private fun verifyDissolve(name: String, shares: List<Double>) {
+    // Decode and calibrate against the pure pictures in this rendition. Decoder color
+    // conversion and quantization can shift both endpoints relative to the source file.
+    assertTrue("$name did not begin with outgoing footage: ${shares.first()}", abs(shares.first()) < .15)
+    assertTrue("$name did not reach incoming footage: ${shares.last()}", shares.last() > .8)
+    val range = shares.last() - shares.first()
+    shares.forEachIndexed { tick, share ->
+      assertEquals("$name dissolved picture at tick $tick", tick.toDouble() / shares.lastIndex,
+        (share - shares.first()) / range, .065)
+    }
+  }
+
+  @Test fun theSecondDissolveKeepsTheOutgoingPictureOnTheOppositeLane() {
+    val plan = reel("two-dissolves", 720)
+    assertEquals(listOf(2, 1), plan.videoLanes.map { it.size })
+    val movie = encode(plan, "two-dissolves.mp4")
+    val before = asset("samples/balcony-before.mp4")
+    val after = asset("samples/balcony-after.mp4")
+    val shares = (60..69).map { tick ->
+      val elapsed = ((tick - 60) * 1_000_000.0 / 30).roundToLong()
+      incomingShare(frame(movie, 2_000_000 + elapsed), frame(after, 1_000_000 + minOf(elapsed, 266_667)),
+        frame(before, elapsed))
+    }
+    verifyDissolve("Second dissolve", shares)
+  }
+
+  @Test fun bothDissolvesRenderEveryGrayStepOnTheOutputClock() {
+    fun colorSource(color: String, name: String): File {
+      val png = File(directory, "$name.png")
+      val solid = Bitmap.createBitmap(144, 256, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.parseColor(color)) }
+      png.outputStream().use { solid.compress(Bitmap.CompressFormat.PNG, 100, it) }
+      solid.recycle()
+      val input = MediaItem.Builder().setUri(Uri.fromFile(png)).setImageDurationMs(1_500).build()
+      val item = EditedMediaItem.Builder(input).setRemoveAudio(true).setFrameRate(30).build()
+      return encode(Composition.Builder(EditedMediaItemSequence.withVideoFrom(listOf(item))).build(), name)
+    }
+    val dark = colorSource("#222222", "dark.mp4")
+    val light = colorSource("#DDDDDD", "light.mp4")
+    val reel = reel("two-dissolves", 360, mapOf("balcony-before.mp4" to dark, "balcony-after.mp4" to light))
+    val output = encode(reel, "gray-dissolves.mp4")
+    verifyCadence(output, 90)
+    for (start in listOf(30, 60)) {
+      val gray = (start..start + 9).map { tick -> meanLuma(frame(output, (tick * 1_000_000.0 / 30).roundToLong())) }
+      assertTrue("The two sources need distinguishable levels", abs(gray.last() - gray.first()) > 100)
+      gray.forEachIndexed { tick, value ->
+        assertEquals("Gray dissolve starting at $start at tick $tick", tick / 9.0,
+          (value - gray.first()) / (gray.last() - gray.first()), .025)
+      }
+    }
+  }
+
+  @Test fun cancellingDuringADissolveLeavesTheNextPreviewAndExportUsable() {
+    val stills = File(context.cacheDir, "StackReelStills")
+    fun snapshot() = stills.listFiles().orEmpty().associate { it.name to it.length() }
+    fun report(label: String, old: Map<String, Long>, started: Long) {
+      val added = snapshot().filterKeys { it !in old }
+      Log.i("DissolveCache", "$label: ${SystemClock.elapsedRealtime() - started} ms, " +
+        "${added.size} new retained images (${added.values.sum()} bytes)")
+    }
+
+    val full = reel("before-after")
+    var old = snapshot()
+    var started = SystemClock.elapsedRealtime()
+    val scratch = RenderScratch(context.cacheDir)
+    val fullComposition = full.build(scratch = scratch)
+    assertTrue("The dissolve needs temporary pictures", scratch.bytes > 0)
+    Log.i("DissolveCache", "1080p active scratch: ${scratch.bytes} bytes")
+    report("1080p ordinary cut-boundary preparation", old, started)
+    val prepared = snapshot()
+    val entered = CountDownLatch(1)
+    val probe = object : CanvasOverlay(false) {
+      init { setCanvasSize(1, 1) }
+      override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {
+        if (presentationTimeUs in 3_533_000 until 3_800_000) entered.countDown()
+      }
+    }
+    val monitored = Composition.Builder(fullComposition.sequences)
+      .setVideoCompositorSettings(fullComposition.videoCompositorSettings)
+      .setHdrMode(fullComposition.hdrMode)
+      .setEffects(Effects(emptyList(),
+        fullComposition.effects.videoEffects + OverlayEffect(listOf(probe))))
+      .build()
+    val target = ExportFiles(directory)
+    lateinit var encoder: Transformer
+    instrumentation.runOnMainSync {
+      encoder = reelEncoder(context).build()
+      encoder.start(monitored, target.workingFile.path)
+    }
+    try {
+      assertTrue("The export never reached the opening frames of the dissolve", entered.await(120, TimeUnit.SECONDS))
+    } finally {
+      instrumentation.runOnMainSync {
+        finishCancelledExport({ encoder.cancel() }, { scratch.close(); target.workingFile.delete() }, {}, {})
+      }
+    }
+    assertTrue("A cancelled movie was left on disk", !target.workingFile.exists())
+    assertEquals("The active dissolve created disk images", prepared, snapshot())
+    report("1080p overlap plus cancellation", prepared, started)
+
+    val inputs = mapOf("balcony-before.mp4" to File(directory, "audible-balcony-before.mp4"))
+    val edited = reel("before-after", 360, inputs)
+    val trimmed = edited.videos.last().getJSONObject("source")
+    trimmed.put("sourceStartUs", trimmed.getLong("sourceStartUs") + 33_333L)
+    old = snapshot()
+    started = SystemClock.elapsedRealtime()
+    RenderScratch(context.cacheDir).use { working ->
+      edited.build(scratch = working)
+      Log.i("DissolveCache", "360p active scratch: ${working.bytes} bytes")
+    }
+    report("360p edited ordinary cut-boundary preparation", old, started)
+    val editedBoundaryFiles = snapshot()
+    fun play(): File = runBlocking {
+      withContext(Dispatchers.Main) {
+        PreviewMovies.prepare(context, directory.path + "-edited", edited)
+      }
+    }
+    started = SystemClock.elapsedRealtime()
+    val cold = play()
+    report("360p edited play to ready", editedBoundaryFiles, started)
+    verifyCadence(cold, 240)
+    started = SystemClock.elapsedRealtime()
+    assertEquals(cold, play())
+    report("360p repeated play to ready", editedBoundaryFiles, started)
+    assertEquals("Replaying the changed dissolve retained extra pictures", editedBoundaryFiles, snapshot())
+    val saved = encode(edited, "after-cancel.mp4")
+    verifyCadence(saved, 240)
+    assertEquals("Exporting the changed dissolve retained extra pictures", editedBoundaryFiles, snapshot())
   }
 
   @Test fun countdownTypesOneLineAtATimeAndHoldsTheLastIncludedFrame() {
@@ -491,7 +656,7 @@ class GalleryRenderTest {
       levels[0] < .02 && levels[1] > .2 && levels[2] < .02)
     assertTrue("Half-speed source identities disagree: ${differences.joinToString()}", differences.isEmpty())
 
-    val faded = encode(reel("half-speed-fade", 270).build(), "faded.mp4")
+    val faded = encode(reel("half-speed-fade", 270), "faded.mp4")
     val windows = arrayOf(740_000L..810_000L, 1_000_000L..1_070_000L)
     val baseline = audioPeaks(rendered, *windows)
     val ramped = audioPeaks(faded, *windows)
@@ -506,8 +671,8 @@ class GalleryRenderTest {
     val second = first.copyTo(File(directory, "same-footage-at-another-path.mp4"))
     assertEquals(2, sourceFrameNumber(frame(first, 83_333)))
     assertEquals(3, sourceFrameNumber(frame(first, 125_000)))
-    val full = encode(reel("numbered-24fps", 270).build(), "full.mp4")
-    val trimmed = encode(reel("numbered-from-100ms", 270).build(), "trimmed.mp4")
+    val full = encode(reel("numbered-24fps", 270), "full.mp4")
+    val trimmed = encode(reel("numbered-from-100ms", 270), "trimmed.mp4")
     assertEquals(2, sourceFrameNumber(frame(full, 100_000)))
     assertEquals(3, sourceFrameNumber(frame(trimmed, 0)))
 
@@ -576,7 +741,7 @@ class GalleryRenderTest {
   }
 
   @Test fun shortOutgoingClipHoldsThroughTheDissolve() {
-    val outgoing = encode(reel("short-before-source").build(), "short-before.mp4")
+    val outgoing = encode(reel("short-before-source"), "short-before.mp4")
     verifyCadence(outgoing, 105)
     val rendered = export(reel("held-dissolve"))
     verifyCadence(rendered, 240)
@@ -611,11 +776,11 @@ class GalleryRenderTest {
       return encode(Composition.Builder(listOf(audio)).build(), "$name.m4a")
     }
     val first = File(directory, "gapped.mp4")
-    val firstVideo = encode(reel("gapped-source").build(), "first-video.mp4")
+    val firstVideo = encode(reel("gapped-source"), "first-video.mp4")
     makeAudibleSource(firstVideo, tone("first"), first, 5_000_000, audioStartUs = 1_000_000)
     verifyCadence(first, 150)
     val next = File(directory, "tone.mp4")
-    val nextVideo = encode(reel("tone-source").build(), "next-video.mp4")
+    val nextVideo = encode(reel("tone-source"), "next-video.mp4")
     makeAudibleSource(nextVideo, tone("second"), next, 3_000_000)
     verifyCadence(next, 90)
     val audio = LocalMedia.probe(first, false)
