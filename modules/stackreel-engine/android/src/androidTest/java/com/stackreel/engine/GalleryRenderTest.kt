@@ -336,6 +336,28 @@ class GalleryRenderTest {
     }
   }
 
+  @Test fun leadingInteriorAndTrailingGapsKeepTheCanvasColor() {
+    val reel = reel("dissolve-with-gaps", 360)
+    val movie = export(reel)
+    verifyCadence(movie, 120)
+    val stills = ReelStill(context, reel)
+    // Check both edges of all three gaps, including the final encoded picture.
+    for (tick in listOf(0, 5, 66, 83, 114, 119)) {
+      val time = (tick * 1_000_000.0 / 30).roundToLong()
+      val paused = runBlocking { stills.render(time) }.getPixel(180, 320)
+      assertEquals("Paused canvas at tick $tick", Color.rgb(66, 96, 122), paused)
+      val output = frame(movie, time).getPixel(135, 240)
+      for (shift in listOf(16, 8, 0)) assertTrue("Encoded canvas at tick $tick: ${Integer.toHexString(output)}",
+        abs((output ushr shift and 255) - (paused ushr shift and 255)) <= 4)
+    }
+    for (tick in listOf(6, 35, 36, 40, 45, 65, 84, 113)) {
+      val time = (tick * 1_000_000.0 / 30).roundToLong()
+      val paused = sampleSize(runBlocking { stills.render(time) })
+      val error = distance(paused, frame(movie, time))
+      assertTrue("Footage adjoining a gap or dissolve at tick $tick differs by $error", error < 12)
+    }
+  }
+
   @Test fun cancellingDuringADissolveLeavesTheNextPreviewAndExportUsable() {
     val stills = File(context.cacheDir, "StackReelStills")
     fun snapshot() = stills.listFiles().orEmpty().associate { it.name to it.length() }

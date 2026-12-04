@@ -121,7 +121,7 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
       } && videos.zipWithNext().all { (outgoing, incoming) -> streamEnd(outgoing) <= incoming.start }
     val footageLanes = if (sequential) listOf(videos) else videoLanes
     val footageCompositor = if (sequential)
-      ShotCompositor(outputWidth, outputHeight, footageLanes, emptyList(), ::streamEnd) else compositor
+      ShotCompositor(outputWidth, outputHeight, footageLanes, emptyList(), opaqueFootageSequence = true) else compositor
     for (lane in footageLanes) {
       val sequence = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_VIDEO))
       var time = 0L
@@ -448,7 +448,7 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
 internal class ShotCompositor(
   private val width: Int, private val height: Int,
   private val lanes: List<List<JSONObject>>, private val transitions: List<JSONObject>,
-  private val visibleUntil: (JSONObject) -> Long = { it.end }
+  private val opaqueFootageSequence: Boolean = false
 ) : VideoCompositorSettings {
   private val hidden = object : OverlaySettings { override fun getAlphaScale() = 0f }
   private val opaque = object : OverlaySettings {}
@@ -460,8 +460,10 @@ internal class ShotCompositor(
 
   override fun getOverlaySettings(inputId: Int, presentationTimeUs: Long): OverlaySettings {
     if (inputId == 0) return hidden
+    // This sequence already fills its gaps with the authored canvas color.
+    if (opaqueFootageSequence) return opaque
     val lane = inputId - 1
-    val shot = lanes.getOrNull(lane)?.firstOrNull { presentationTimeUs in it.start until visibleUntil(it) } ?: return hidden
+    val shot = lanes.getOrNull(lane)?.firstOrNull { presentationTimeUs in it.start until it.end } ?: return hidden
     val id = shot.getString("id")
     var opacity = shot.f("opacity") * minOf(ramp(presentationTimeUs - shot.start, shot.optLong("fadeInUs")),
       ramp(shot.end - presentationTimeUs, shot.optLong("fadeOutUs")))
