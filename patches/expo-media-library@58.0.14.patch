@@ -1,3 +1,15 @@
+diff --git a/android/build.gradle b/android/build.gradle
+index 8eb0fea..8121f98 100644
+--- a/android/build.gradle
++++ b/android/build.gradle
+@@ -15,6 +15,7 @@ android {
+ }
+ 
+ dependencies {
++  testImplementation 'junit:junit:4.13.2'
+   implementation "androidx.annotation:annotation:1.9.1"
+   api "androidx.exifinterface:exifinterface:1.4.1"
+   implementation 'androidx.activity:activity-ktx:1.11.0'
 diff --git a/android/src/main/java/expo/modules/medialibrary/next/extensions/resolver/AssetExtensions.kt b/android/src/main/java/expo/modules/medialibrary/next/extensions/resolver/AssetExtensions.kt
 index 858d676..380226d 100644
 --- a/android/src/main/java/expo/modules/medialibrary/next/extensions/resolver/AssetExtensions.kt
