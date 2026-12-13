@@ -12,6 +12,7 @@ import {
   setTemplateClipTrim,
 } from "../src/template-editor";
 import { createShotMonitor, trimPlayheadFrame } from "../src/template-shot-preview";
+import { trimMonitorTimeUs } from "../src/trim-filmstrip";
 
 const template = mobileTemplates.find((item) => item.id === "before-after")!;
 const after = getVideoSlots(template).find((slot) => slot.id === "after")!;
@@ -34,6 +35,25 @@ function picture(source: string) {
 }
 
 describe("shot inspector preview", () => {
+  it("keeps a single After monitor cued to the retained frame across nudges and a drag release", () => {
+    const monitor = createShotMonitor(template, after.id, clip, media, 0, reel, cueUs);
+    expect(monitor).not.toBeNull();
+    const origin = 17;
+    for (const startFrame of [origin, origin + 1, origin + 2, 67, origin]) {
+      const trimmed = setTemplateClipTrim(after, clip, startFrame);
+      const cut = createTemplatePreviewSource(template, { after: trimmed }, overrides)!;
+      expect(createShotMonitor(template, after.id, trimmed, media, 0, cut, cueUs)).toBe(monitor);
+      const offset = getReframePreviewCueUs(cut, after.id, cueUs, trimmed.trimInUs);
+      const parkedFrame = trimPlayheadFrame(startFrame, 135, offset, fps);
+      const time = trimMonitorTimeUs(origin, fps, 0, null, parkedFrame);
+      const drag = { boundary: "startFrame" as const, frame: parkedFrame };
+      expect(trimMonitorTimeUs(origin, fps, 0, drag, origin)).toBe(time);
+      // After begins at 3.5 s, so the inspected five-second picture is 45 frames into the cut.
+      expect(time).toBeGreaterThan(frameToUs(startFrame - origin + 45, fps));
+      expect(time).toBeLessThan(frameToUs(startFrame - origin + 46, fps));
+    }
+  });
+
   it("matches the composed crop, fit, canvas and visible wording across full-source drag frames", () => {
     const monitor = createShotMonitor(template, after.id, clip, media, 0, reel, cueUs)!;
     for (const source of [monitor, createShotMonitor(template, after.id, clip, media, -10, null, cueUs)]) {

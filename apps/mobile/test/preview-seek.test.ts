@@ -21,6 +21,20 @@ function setup() {
 }
 
 describe("preview seeking", () => {
+  it("waits for the reapplied cue and lets Play retry it after a failed initial seek", async () => {
+    const { seeker, seek, onReached, onError, finish } = setup();
+    seeker.jump(5, 8, false);
+    expect(onReached).not.toHaveBeenCalled();
+    await finish(new Error("player interrupted"));
+    expect(onError).toHaveBeenCalledOnce();
+    expect(onReached).not.toHaveBeenCalled();
+    seeker.jump(5, 8, true);
+    expect(onReached).not.toHaveBeenCalled();
+    await finish();
+    expect(seek.mock.calls).toEqual([[5], [5]]);
+    expect(onReached).toHaveBeenCalledExactlyOnceWith({ seconds: 5, held: false, playing: true });
+  });
+
   it("keeps both TalkBack directions available until the exact playhead endpoints", () => {
     const positions = [0, 1 / 240, 0.5, 239 / 240, 1];
     expect(positions.map(accessiblePlayheadPercent)).toEqual([0, 1, 50, 99, 100]);

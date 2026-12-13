@@ -42,6 +42,7 @@ export function PreviewFrame({
   maxWidth = previewMaxWidth,
   expanded = false,
   edgeToEdge = false,
+  hidden = false,
   testID,
 }: {
   canvas: PreviewCanvas;
@@ -49,6 +50,7 @@ export function PreviewFrame({
   maxWidth?: number;
   expanded?: boolean;
   edgeToEdge?: boolean;
+  hidden?: boolean;
   testID?: string | undefined;
 }) {
   const [available, setAvailable] = useState<PreviewCanvas>({ width: 0, height: 0 });
@@ -66,6 +68,7 @@ export function PreviewFrame({
         testID={testID}
         style={[
           styles.frame,
+          hidden && styles.hidden,
           edgeToEdge && styles.fullFrame,
           expanded ? [styles.fullFrame, { width, height }] : inlineSize,
         ]}
@@ -117,12 +120,23 @@ export function ClipPreview({
   /** Show the last retained frame after an Out edit, then play the cut from its beginning. */
   trimOut?: ReturnType<typeof trimOutAudition> | undefined;
   roughCut?: { gaps: readonly RoughCutGap[]; ready: number; total: number; durationUs: number } | undefined;
-  viewport?: { maxWidth: number; props: ViewProps; videoStyle: ViewStyle; overlay?: ReactNode };
+  viewport?: {
+    maxWidth: number;
+    props: ViewProps;
+    videoStyle: ViewStyle;
+    overlay?: ReactNode;
+    waitForCue?: boolean;
+  };
   safeZoneGuide?: SafeZoneGuide | null;
   fullScreen?: { active: boolean; disabled: boolean; onChange: (expanded: boolean) => void };
 }) {
   const preview = useRef<StackReelPreviewViewRef>(null);
   const initialCueUs = trimOut?.stillUs ?? initialPositionUs;
+  // The new reel can display frame zero before the first seek. Keep the shot monitor visible until it lands.
+  const [pendingCue, setPendingCue] = useState<number | null>(
+    viewport?.waitForCue && initialCueUs !== undefined ? initialCueUs / US_PER_SECOND : null,
+  );
+  const waitingForCue = pendingCue !== null;
   const cueBeforeReady = useRef<number | null>(initialCueUs === undefined ? null : initialCueUs / US_PER_SECOND);
   const replayFromUs = useRef(trimOut?.playFromUs);
   const [duration, setDuration] = useState(0);
@@ -144,6 +158,7 @@ export function ClipPreview({
         setError(null);
       },
       onReached({ seconds, held, playing: nextPlaying }) {
+        setPendingCue(null);
         setPosition(seconds);
         if (held) return;
         if (nextPlaying !== undefined) setPlaying(nextPlaying);
@@ -160,7 +175,7 @@ export function ClipPreview({
   );
 
   useLayoutEffect(() => () => seeker.cancel(), [seeker]);
-  const visiblePosition = scrubPosition ?? position;
+  const visiblePosition = scrubPosition ?? pendingCue ?? position;
   const playheadUs = Math.max(
     0,
     Math.min(Math.round(visiblePosition * US_PER_SECOND), Math.round(duration * US_PER_SECOND) - 1),
@@ -171,10 +186,10 @@ export function ClipPreview({
     [source, editableCaptionIds, workspace],
   );
   const frameUs = canvas.fps ? frameToUs(usToFrame(playheadUs, canvas.fps), canvas.fps) : playheadUs;
-  const seeking = scrubPosition !== null || seeker.dragging || seeker.targetSeconds !== null;
+  const seeking = waitingForCue || scrubPosition !== null || seeker.dragging || seeker.targetSeconds !== null;
   const visibleCaptions = seeking ? [] : captionsAtTime(captionLayers, frameUs, captionBounds, canvas);
   const settleBeforeSheet = useEffectEvent(() => {
-    if (shotTimeline || singleWorkspace) {
+    if (shotTimeline || singleWorkspace || waitingForCue) {
       // Keep the release seek queued when a tool opens before the native player catches up.
       if (seeker.dragging) seeker.jump(visiblePosition, duration);
     } else {
@@ -214,7 +229,11 @@ export function ClipPreview({
       setPlaying(false);
       const seconds = timeUs / US_PER_SECOND;
       if (duration > 0 && !suspended) seeker.jump(seconds, duration, false);
-      else cueBeforeReady.current = seconds;
+      else {
+        cueBeforeReady.current = seconds;
+        // Apply can mount a new editor player while the inspector is closing.
+        if (duration === 0) setPendingCue(seconds);
+      }
     },
   }));
 
@@ -235,6 +254,10 @@ export function ClipPreview({
     setError(null);
     if (!playing && replayFromUs.current !== undefined) {
       seeker.jump(replayFromUs.current / US_PER_SECOND, duration, true);
+      return;
+    }
+    if (waitingForCue) {
+      seeker.jump(visiblePosition, duration, true);
       return;
     }
     setPlaying((wasPlaying) => !wasPlaying);
@@ -494,6 +517,7 @@ export function ClipPreview({
       {!workspace && fullScreenControl}
       <PreviewFrame
         canvas={canvas}
+        hidden={waitingForCue && !!viewport?.waitForCue}
         edgeToEdge={workspace}
         maxWidth={viewport?.maxWidth ?? inlineWidth}
         expanded={expanded}
@@ -539,7 +563,13 @@ export function ClipPreview({
           )}
           {viewport?.overlay}
           {showSafeZones && safeZoneGuide && <SafeZoneOverlay canvas={canvas} guide={safeZoneGuide} />}
-          {duration === 0 && !error && <Text style={textStyles.muted}>Preparing preview…</Text>}
+          {waitingForCue ? (
+            <View style={styles.preparing} pointerEvents="none">
+              <Text style={textStyles.muted}>{error ? "Preview unavailable" : "Preparing preview…"}</Text>
+            </View>
+          ) : (
+            duration === 0 && !error && <Text style={textStyles.muted}>Preparing preview…</Text>
+          )}
         </View>
       </PreviewFrame>
       {inlineWorkspace ? (
@@ -580,6 +610,13 @@ export function timeLabel(seconds: number) {
 }
 
 const styles = StyleSheet.create({
+  preparing: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: darkColors.bg,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  hidden: { opacity: 0 },
   frame: {
     width: "100%",
     alignSelf: "center",
