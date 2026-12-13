@@ -3,9 +3,10 @@ import { darkColors, fontSize, MIN_HIT_TARGET, radius, space } from "@stackreel/
 import { File } from "expo-file-system";
 import { useKeepAwake } from "expo-keep-awake";
 import { useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Image, Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { AccessibilityInfo, ActivityIndicator, Image, Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { Action, Screen, textStyles } from "./Screen";
 import type { SingleClipResolution } from "./clip-source";
+import { exportStatus } from "./export-status";
 
 type ExportSheetProps = {
   title: string;
@@ -154,12 +155,8 @@ export function ExportSheet({
           )}
           {rendering ? (
             <View style={styles.controls}>
-              <ExportProgress progress={operation.progress} />
-              <Action
-                label={operation.cancelling ? "Cancelling…" : "Cancel export"}
-                disabled={operation.cancelling}
-                onPress={onCancelExport}
-              />
+              <ExportProgress progress={operation.progress} cancelling={operation.cancelling} />
+              <Action label="Cancel export" disabled={operation.cancelling} onPress={onCancelExport} />
             </View>
           ) : (
             <View style={styles.controls}>
@@ -242,25 +239,32 @@ function ExportPoster({ uri }: { uri: string }) {
   ) : null;
 }
 
-function ExportProgress({ progress }: { progress: number }) {
+function ExportProgress({ progress, cancelling }: { progress: number; cancelling: boolean }) {
   useKeepAwake();
-  const percentage = Math.floor(progress * 100);
+  const { label, value } = exportStatus(progress, cancelling);
 
   return (
     <View
       accessible
       accessibilityRole="progressbar"
-      accessibilityLabel="Exporting MP4"
-      accessibilityValue={{ min: 0, now: percentage, max: 100, text: `${percentage}%` }}
+      accessibilityLabel={label}
+      accessibilityValue={value}
+      accessibilityLiveRegion={value ? "none" : "polite"}
       style={styles.controls}
     >
-      <View style={styles.header}>
-        <Text style={styles.label}>Exporting MP4</Text>
-        <Text style={styles.percentage}>{percentage}%</Text>
+      <View style={styles.header} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        <Text style={styles.label}>{label}</Text>
+        {value ? (
+          <Text style={styles.percentage}>{value.text}</Text>
+        ) : (
+          <ActivityIndicator accessible={false} size="small" color={darkColors.accent} />
+        )}
       </View>
-      <View style={styles.track}>
-        <View style={[styles.fill, { width: `${percentage}%` }]} />
-      </View>
+      {value && (
+        <View style={styles.track}>
+          <View style={[styles.fill, { width: `${value.now}%` }]} />
+        </View>
+      )}
     </View>
   );
 }
