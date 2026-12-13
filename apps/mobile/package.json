@@ -5,6 +5,7 @@
   "main": "index.ts",
   "scripts": {
     "build:shared": "pnpm -w exec turbo run build --filter='@stackreel/mobile^...'",
+    "eas-build-post-install": "pnpm build:shared",
     "dev": "pnpm start",
     "start": "pnpm build:shared && expo start --dev-client",
     "ios": "pnpm build:shared && expo run:ios",

@@ -116,7 +116,17 @@ jobs:
         working-directory: apps/mobile/android
         run: |
           ./gradlew --no-daemon --max-workers=2 \
+            :app:processReleaseManifestForPackage \
             :stackreel-engine:generateReelRenderCases \
             :stackreel-engine:compileDebugKotlin \
             :stackreel-engine:testDebugUnitTest \
             :stackreel-engine:compileDebugAndroidTestKotlin
+      - name: Check the merged release permissions
+        working-directory: apps/mobile/android
+        run: |
+          manifest=app/build/intermediates/packaged_manifests/release/processReleaseManifestForPackage/AndroidManifest.xml
+          test -s "$manifest"
+          if grep -E 'android\.permission\.(SYSTEM_ALERT_WINDOW|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|READ_MEDIA_[A-Z_]+|CAMERA|RECORD_AUDIO)"' "$manifest"; then
+            echo "Unexpected camera, microphone, media, storage or overlay access in release"
+            exit 1
+          fi

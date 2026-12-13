@@ -499,6 +499,38 @@ class GalleryRenderTest {
     assertTrue("Expected audible winning footage then silence, got peaks $playing and $silent", playing > .01 && silent < .002)
   }
 
+  @Test fun photosEditSkipsPrerollAndKeepsTheLastVisiblePicture() {
+    val source = asset("samples/balcony-after.mp4")
+    val cut = asset("photos-cut.mp4")
+    val metadata = LocalMedia.probe(cut, true)
+    assertEquals(0.0, metadata.getValue("startUs"), 0.0)
+    assertEquals(1_200_000.0, metadata.getValue("durationUs"), 1.0)
+    assertEquals(0L, LocalMedia.videoFrame(cut, 0, 0, 1_200_000))
+    assertEquals(1_166_667.0, LocalMedia.videoFrame(cut, 1_199_999, 0, 1_200_000).toDouble(), 1.0)
+    val rendered = export(reel("photos-cut", 540, mapOf("photos-cut.mp4" to cut)))
+    verifyCadence(rendered, 36)
+    for (timeUs in listOf(0L, 600_000L, 1_166_667L)) {
+      val actual = frame(rendered, timeUs)
+      val expected = distance(actual, frame(source, timeUs + 1_000_000))
+      val untrimmed = distance(actual, frame(source, timeUs))
+      assertTrue("At $timeUs expected error $expected vs untrimmed $untrimmed", expected < 12 && expected < untrimmed)
+    }
+  }
+
+  @Test fun firstTickCanBeginBetweenTwoPhotosSamples() {
+    val cut = asset("photos-between.mp4")
+    val reel = reel("photos-between", 540, mapOf("photos-between.mp4" to cut))
+    val paused = runBlocking { ReelStill(context, reel).render(0) }
+    val rendered = export(reel)
+    verifyCadence(rendered, 1)
+    val actual = frame(rendered, 0)
+    assertTrue("The exported frame must match the inspector", distance(actual, sampleSize(paused)) < 12)
+    val source = asset("samples/balcony-after.mp4")
+    // One second at the adjusted 24 fps media clock starts at frame 24 of the original.
+    assertTrue("The cut must not rewind to the hidden keyframe",
+      distance(actual, frame(source, 800_000)) < distance(actual, frame(source, 0)))
+  }
+
   @Test fun trimUsesAbsoluteSourceTimeAndTheProjectCadence() {
     val original = asset("samples/balcony-before.mp4")
     val shifted = File(directory, "shifted-60fps.mp4")

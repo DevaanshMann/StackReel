@@ -16,7 +16,8 @@ android {
 def repo = file('../../..')
 def renderCases = layout.buildDirectory.dir('generated/androidTest/renderCases')
 def generateRenderCases = tasks.register('generateReelRenderCases', Exec) {
-  inputs.files(file('src/androidTest/render-cases.cjs'), fileTree("${repo}/templates/examples"),
+  inputs.files(file('src/androidTest/render-cases.cjs'), file("${repo}/apps/mobile/assets/samples/balcony-after.mp4"),
+    fileTree("${repo}/templates/examples"),
     fileTree("${repo}/apps/mobile/src") { include '**/*.ts' },
     fileTree("${repo}/packages/core/dist"), fileTree("${repo}/packages/template-schema/dist"))
   outputs.dir(renderCases)

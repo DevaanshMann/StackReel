@@ -239,6 +239,35 @@ Both mobile platforms use a native Expo build. Web displays an unsupported-platf
 `apps/mobile/ios` and `apps/mobile/android` projects are ignored. To generate iOS project files without building, run
 `pnpm --filter @stackreel/mobile exec expo prebuild --platform ios --no-install`.
 
+## Beta builds
+
+Open **Studio → Help** for the local privacy summary, version and third-party notices. **Draft a GitHub issue**
+opens an editable public issue form with three questions. Opening the form does not submit anything. Leave
+private footage, filenames and logs out of public reports.
+
+The [build profiles](eas.json) use the shared workspace build after dependency installation. Generate native
+projects from a clean checkout so an older ignored manifest cannot reintroduce Android storage permissions.
+The release manifest check runs after Android merges permissions from libraries.
+
+Run EAS CLI from `apps/mobile` with a team account after [project linking](https://github.com/DevaanshMann/StackReel/issues/3).
+Confirm the owner and project ID with the maintainer before sharing builds or setting up signing.
+
+| Purpose          | Command                                          | Output                                                            |
+| ---------------- | ------------------------------------------------ | ----------------------------------------------------------------- |
+| Simulator        | `eas build --profile simulator --platform ios`   | iOS Simulator app                                                 |
+| Internal Android | `eas build --profile preview --platform android` | Installable APK                                                   |
+| Internal iPhone  | `eas build --profile preview --platform ios`     | Ad hoc build for registered devices                               |
+| Store testing    | `eas build --profile production --platform all`  | Signed Android App Bundle and iOS archive for separate submission |
+
+Keep signing credentials with the release owner. Send testers the platform, build ID and source commit with
+the install link. Include those details in a report only when appropriate. Check a signed upgrade over the last
+tester build with a saved draft before inviting more testers.
+
+Run `node scripts/generate-notices.mjs` here after dependency or bundled license changes. Commit the refreshed
+`src/notices.json`. Run `node scripts/generate-notices.mjs --check` to check freshness and
+`node scripts/generate-notices.mjs --check-map <path-to-metro-map>` on each production bundle to detect
+unlisted JavaScript packages. Review any additional native libraries in the signed archives separately.
+
 ## Smoke test
 
 On a fresh install, open **Watch example** for each template. Check that the movie starts, pauses, and resumes.

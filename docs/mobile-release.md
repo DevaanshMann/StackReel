@@ -5,6 +5,23 @@
 | iOS      | Template and multi-clip footage editing             | Passed the sample, blank-template and original-footage journeys on iPhone 17. The measured runs and decoded files are described below. |
 | Android  | Shared editor and native preview, import and export | Passed sample, blank-template and original-footage first exports on Pixel 7. Android 10 folder saving has its own result below.        |
 
+## Beta checks on December 13, 2026
+
+The endurance runs used the starting release at `bc768d0`. Each platform kept a single app process alive through 50 completed exports. Separate checks after the streak cancelled an active export, retried it and sent the app to the background during another export.
+
+| Platform                      | Endurance result                                                                                                                                                                      | Recovery and upgrade checks                                                                                                                                                                                                                                                          |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| iPhone 17 simulator, iOS 27.2 | 50 new eight-second Balcony MP4s at 1080 × 1920. Export 44 outlasted a 100-second test wait under host load. The same process completed it and continued through 50.                  | Cancel kept the last completed movie. Retry and background return published new files. The upgraded app reopened the existing draft. A new Balcony edit returned to five seconds after both caption and trim changes and reached MP4 ready in 32.74 seconds from opening the sample. |
+| Pixel 7 emulator, API 36      | 50 different captions over a 1.2-second cut at 720 × 1280. All 1,800 frames decoded at 30 fps. The driver tapped again on run 48 after missing the button during the sheet animation. | Retry and background return produced playable files. The upgraded release reopened the original failed Photos edit and exported it without replacing the source.                                                                                                                     |
+
+Before the Android streak, a separate 1.2-second source trimmed with AVFoundation failed to export. The original keyframe was one second before the visible edit. Android treated this negative presentation timestamp as the end of the stream. The fix follows the selected track through the hidden frames. All 36 frames from the reopened draft matched the moving source with luminance correlation above 0.995. Native tests also cover an edit that begins between two 24 fps pictures and lasts one 30 fps tick.
+
+On both upgraded apps, **Studio → Help** showed local notices and opened external links without submitting a report. A simulated storage failure during a draft write left no partial project, and the same clips imported after retry. The Android release APK had no camera, microphone, media library, external storage or overlay permissions.
+
+The initial five iOS first-responsive-frame measurements averaged 2.86 seconds. Five Android Activity launches had a median of 2.63 seconds. These measure different milestones under shared host load. The two-second physical-device target, sustained encoding on real hardware, phone calls, cloud-only media, actual disk exhaustion and team-signed distribution remain open.
+
+[iOS Help](ios-help.jpg) · [Licenses](ios-notices.jpg) · [Android Help](android-help.jpg) · [Failed Photos cut](android-photos-before.jpg) · [Same draft after upgrade](android-photos-ready.jpg)
+
 ## Balcony in bloom
 
 Start from a terminated app in portrait. Open **Balcony in bloom**, seek to **0:05.0**, change the bottom caption to “Summer on the balcony,” move the second shot’s 4.5-second source window, then export. Compare the edited words and footage against the frame at the same timestamp in the MP4. Both sample clips are silent. Use **Daybreak** for a separate soundtrack check.

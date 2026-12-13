@@ -16,6 +16,10 @@ class FrameReadTest {
   private fun failed(cause: Throwable) = CompletableFuture<Int>().apply { completeExceptionally(cause) }
   private fun graphicsTimeout() = IllegalStateException("Renderer failed", VideoFrameProcessingException(TimeoutException()))
 
+  @Test fun aPictureSpanningTheEditOriginIsReadAtZero() {
+    assertEquals(0L, readFrameAt(-4L) { time -> CompletableFuture.completedFuture(time) })
+  }
+
   @Test fun aNormalReadRequestsOnlyTheSelectedInstant() {
     val times = mutableListOf<Long>()
     val result = readFrameAt(291L) { time ->

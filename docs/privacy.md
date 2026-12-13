@@ -1,6 +1,6 @@
 # StackReel privacy policy
 
-Last updated December 1, 2026
+Last updated December 13, 2026
 
 StackReel collects no data about the reels you edit. The iOS and Android editors preview and export your reel on your device. Your clips, music, captions and editing activity stay on your device unless you choose to share them or use a cloud provider. You don’t need a StackReel account.
 
@@ -25,5 +25,7 @@ The server saves the installation ID. To list recent development sessions, it ca
 StackReel has no crash-reporting service of its own. If we add one, it will be off by default and will send reports only if you turn it on. You can manage Apple’s separate device analytics in iOS Settings under **Privacy & Security → Analytics & Improvements**. [Apple’s device analytics and privacy](https://www.apple.com/legal/privacy/data/en/device-analytics/)
 
 ## Contact
+
+**Studio → Help** shows a privacy summary and software notices offline. Opening the full policy or drafting feedback takes you to GitHub, where [GitHub’s privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) applies. The issue draft contains only questions. StackReel adds no media, logs, device information or project details. You decide what to include and whether to post it. Submitted issues are public under your GitHub account.
 
 You can ask general privacy questions in our public issue tracker. Please leave personal details, private media, and diagnostic logs out of your post. [StackReel’s GitHub Issues](https://github.com/DevaanshMann/StackReel/issues)

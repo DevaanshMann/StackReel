@@ -9,6 +9,7 @@ import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, useWindowDim
 import type { ViewProps, ViewStyle } from "react-native";
 import { useSafeAreaFrame, useSafeAreaInsets } from "react-native-safe-area-context";
 import { PreviewEditTargets } from "./PreviewEditTargets";
+import { errorMessage } from "./error-message";
 import type { trimOutAudition } from "./trim-filmstrip";
 import { ReelTimeline } from "./ReelTimeline";
 import { SafeZoneOverlay } from "./SafeZoneOverlay";
@@ -562,10 +563,7 @@ export function ClipPreview({
   );
 }
 
-export function errorMessage(summary: string, cause: unknown) {
-  const message = cause instanceof Error ? cause.message : cause;
-  return typeof message === "string" && message ? `${summary} ${message}` : summary;
-}
+export { errorMessage };
 
 export function tryPreviewSource(createSource: () => string | null, summary: string) {
   try {
