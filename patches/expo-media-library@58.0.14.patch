@@ -1,0 +1,379 @@
+diff --git a/android/src/main/java/expo/modules/medialibrary/next/extensions/resolver/AssetExtensions.kt b/android/src/main/java/expo/modules/medialibrary/next/extensions/resolver/AssetExtensions.kt
+index 858d676..380226d 100644
+--- a/android/src/main/java/expo/modules/medialibrary/next/extensions/resolver/AssetExtensions.kt
++++ b/android/src/main/java/expo/modules/medialibrary/next/extensions/resolver/AssetExtensions.kt
+@@ -106,11 +106,11 @@ suspend fun ContentResolver.insertPendingAsset(
+ }
+ 
+ @RequiresApi(Build.VERSION_CODES.Q)
+-fun ContentResolver.publishPendingAsset(uri: Uri) {
++fun ContentResolver.publishPendingAsset(uri: Uri): Int {
+   val contentValues = ContentValues().apply {
+     put(MediaStore.MediaColumns.IS_PENDING, 0)
+   }
+-  safeUpdate(uri, contentValues)
++  return safeUpdate(uri, contentValues)
+ }
+ 
+ fun ContentResolver.safeUpdate(
+diff --git a/android/src/main/java/expo/modules/medialibrary/next/extensions/resolver/PendingAssetWrite.kt b/android/src/main/java/expo/modules/medialibrary/next/extensions/resolver/PendingAssetWrite.kt
+new file mode 100644
+index 0000000..a2efe77
+--- /dev/null
++++ b/android/src/main/java/expo/modules/medialibrary/next/extensions/resolver/PendingAssetWrite.kt
+@@ -0,0 +1,46 @@
++package expo.modules.medialibrary.next.extensions.resolver
++
++import java.io.IOException
++import java.io.InputStream
++import java.io.OutputStream
++
++/** This transaction owns only its newly inserted, still-hidden MediaStore row. */
++internal inline fun writePendingAsset(
++  expectedBytes: Long?,
++  openInput: () -> InputStream?,
++  openOutput: () -> OutputStream?,
++  storedBytes: () -> Long,
++  publish: () -> Int,
++  discard: () -> Int
++) {
++  try {
++    val copied = (openInput() ?: throw IOException("Could not open the media to save.")).use { input ->
++      (openOutput() ?: throw IOException("Could not open the new media file.")).use { output ->
++        input.copyTo(output)
++      }
++    }
++    if (copied == 0L || (expectedBytes != null && copied != expectedBytes) || copied != storedBytes()) {
++      throw IOException("The saved media is incomplete.")
++    }
++    if (publish() != 1) throw IOException("Could not publish the saved media.")
++  } catch (failure: Exception) {
++    try {
++      if (discard() != 1) throw IOException("Could not discard the incomplete media.")
++    } catch (cleanupFailure: Exception) {
++      val detail = if (cleanupFailure === failure) IOException("Could not discard the incomplete media.") else cleanupFailure
++      failure.addSuppressed(detail)
++    }
++    throw failure
++  }
++}
++
++/** Android may reject a heavily reused name when inserting the row or when publishing it. */
++internal inline fun <T> withUniqueNameRetry(attempt: (uniqueName: Boolean) -> T): T {
++  try {
++    return attempt(false)
++  } catch (failure: IllegalStateException) {
++    val collision = failure.message?.contains("Failed to build unique file", ignoreCase = true) == true
++    if (!collision || failure.suppressed.isNotEmpty()) throw failure
++  }
++  return attempt(true)
++}
+diff --git a/android/src/main/java/expo/modules/medialibrary/next/extensions/resolver/TransferExtensions.kt b/android/src/main/java/expo/modules/medialibrary/next/extensions/resolver/TransferExtensions.kt
+index ce2de9a..4949e58 100644
+--- a/android/src/main/java/expo/modules/medialibrary/next/extensions/resolver/TransferExtensions.kt
++++ b/android/src/main/java/expo/modules/medialibrary/next/extensions/resolver/TransferExtensions.kt
+@@ -2,6 +2,7 @@ package expo.modules.medialibrary.next.extensions.resolver
+ 
+ import android.content.ContentResolver
+ import android.net.Uri
++import java.io.IOException
+ import kotlin.io.copyTo
+ 
+ fun ContentResolver.copyUriContent(from: Uri, to: Uri) {
+@@ -13,3 +14,21 @@ fun ContentResolver.copyUriContent(from: Uri, to: Uri) {
+     }
+   }
+ }
++
++/** MediaStore exposes local file lengths. A provider using a pipe may only expose its contents. */
++internal fun ContentResolver.pendingAssetLength(uri: Uri): Long {
++  val file = openAssetFileDescriptor(uri, "r") ?: throw IOException("Could not verify the saved media.")
++  return file.use {
++    val length = it.length
++    if (length >= 0) length else it.createInputStream().use { input ->
++      val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
++      var total = 0L
++      var count = input.read(buffer)
++      while (count != -1) {
++        total += count
++        count = input.read(buffer)
++      }
++      total
++    }
++  }
++}
+diff --git a/android/src/main/java/expo/modules/medialibrary/next/objects/asset/factories/AssetModernFactory.kt b/android/src/main/java/expo/modules/medialibrary/next/objects/asset/factories/AssetModernFactory.kt
+index b259547..e1f5345 100644
+--- a/android/src/main/java/expo/modules/medialibrary/next/objects/asset/factories/AssetModernFactory.kt
++++ b/android/src/main/java/expo/modules/medialibrary/next/objects/asset/factories/AssetModernFactory.kt
+@@ -1,12 +1,15 @@
+ package expo.modules.medialibrary.next.objects.asset.factories
+ 
++import android.content.ContentResolver
+ import android.content.Context
+ import android.net.Uri
+ import android.os.Build
+ import androidx.annotation.RequiresApi
+ import expo.modules.medialibrary.next.exceptions.ContentResolverNotObtainedException
+ import expo.modules.medialibrary.next.extensions.getOrThrow
+-import expo.modules.medialibrary.next.extensions.resolver.copyUriContent
++import expo.modules.medialibrary.next.extensions.resolver.pendingAssetLength
++import expo.modules.medialibrary.next.extensions.resolver.writePendingAsset
++import expo.modules.medialibrary.next.extensions.resolver.withUniqueNameRetry
+ import expo.modules.medialibrary.next.extensions.resolver.insertPendingAsset
+ import expo.modules.medialibrary.next.extensions.resolver.publishPendingAsset
+ import expo.modules.medialibrary.next.objects.wrappers.RelativePath
+@@ -22,6 +25,7 @@ import expo.modules.medialibrary.next.permissions.MediaStorePermissionsDelegate
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.ensureActive
+ import kotlinx.coroutines.withContext
++import java.io.File
+ import java.lang.ref.WeakReference
+ 
+ @RequiresApi(Build.VERSION_CODES.R)
+@@ -58,41 +62,37 @@ class AssetModernFactory(
+     return Asset(assetDelegate)
+   }
+ 
+-  override suspend fun create(filePath: Uri, relativePath: RelativePath?): Asset {
+-    return createAssetInternal(filePath, relativePath, forceUniqueName = false)
+-  }
+-
+-  private suspend fun createAssetInternal(
+-    filePath: Uri,
+-    relativePath: RelativePath?,
+-    forceUniqueName: Boolean
+-  ): Asset = withContext(Dispatchers.IO) {
++  override suspend fun create(filePath: Uri, relativePath: RelativePath?): Asset = withContext(Dispatchers.IO) {
+     val mimeType = contentResolver.getType(filePath)?.let { MimeType(it) }
+       ?: MimeType.from(filePath)
+-    val displayName = if (forceUniqueName) {
+-      buildUniqueDisplayName(filePath)
+-    } else {
+-      filePath.lastPathSegment ?: "asset"
+-    }
+     val path = relativePath ?: RelativePath.create(mimeType)
+-
+-    val pendingUri = contentResolver.insertPendingAsset(displayName, mimeType, path)
+-    return@withContext try {
+-      ensureActive()
+-      contentResolver.copyUriContent(filePath, pendingUri)
+-      ensureActive()
+-      contentResolver.publishPendingAsset(pendingUri)
+-      create(pendingUri)
+-    } catch (e: IllegalStateException) {
+-      contentResolver.delete(pendingUri, null, null)
+-      // It occurs when trying to create too many assets with the same filename in the same album.
+-      // By default, the Content Resolver can resolve this issue for up to 32 assets, but then it throws this exception.
+-      val isCollisionError = e.message?.contains("Failed to build unique file", ignoreCase = true) == true
+-      if (isCollisionError && !forceUniqueName) {
+-        createAssetInternal(filePath, relativePath, forceUniqueName = true)
++    val expectedBytes = if (filePath.scheme == ContentResolver.SCHEME_FILE) {
++      File(requireNotNull(filePath.path)).length()
++    } else null
++    val uri = withUniqueNameRetry { forceUniqueName ->
++      val displayName = if (forceUniqueName) {
++        buildUniqueDisplayName(filePath)
+       } else {
+-        throw e
++        filePath.lastPathSegment ?: "asset"
+       }
++      ensureActive()
++      val pendingUri = contentResolver.insertPendingAsset(displayName, mimeType, path)
++      writePendingAsset(
++        expectedBytes = expectedBytes,
++        openInput = {
++          ensureActive()
++          contentResolver.openInputStream(filePath)
++        },
++        openOutput = { contentResolver.openOutputStream(pendingUri) },
++        storedBytes = { contentResolver.pendingAssetLength(pendingUri) },
++        publish = {
++          ensureActive()
++          contentResolver.publishPendingAsset(pendingUri)
++        },
++        discard = { contentResolver.delete(pendingUri, null, null) }
++      )
++      pendingUri
+     }
++    create(uri)
+   }
+ }
+diff --git a/android/src/test/java/expo/modules/medialibrary/next/extensions/resolver/PendingAssetWriteTest.kt b/android/src/test/java/expo/modules/medialibrary/next/extensions/resolver/PendingAssetWriteTest.kt
+new file mode 100644
+index 0000000..3d6bbfe
+--- /dev/null
++++ b/android/src/test/java/expo/modules/medialibrary/next/extensions/resolver/PendingAssetWriteTest.kt
+@@ -0,0 +1,172 @@
++package expo.modules.medialibrary.next.extensions.resolver
++
++import java.io.ByteArrayOutputStream
++import java.io.IOException
++import java.io.InputStream
++import java.io.OutputStream
++import java.util.concurrent.CancellationException
++import org.junit.Assert.*
++import org.junit.Test
++
++class PendingAssetWriteTest {
++  private val movie = ByteArray(20000) { (it % 251).toByte() }
++  private val committed = mutableMapOf(1 to byteArrayOf(1, 2, 3))
++  private val pending = mutableSetOf<Int>()
++  private var nextId = 2
++
++  private fun save(
++    sourceSize: Long? = movie.size.toLong(),
++    openInput: () -> InputStream? = { movie.inputStream() },
++    openOutput: (ByteArrayOutputStream) -> OutputStream? = { it },
++    storedBytes: (ByteArrayOutputStream) -> Long = { it.size().toLong() },
++    publishCount: () -> Int = { 1 },
++    cleanup: () -> Int = { 1 }
++  ) {
++    val id = nextId++
++    pending.add(id)
++    val bytes = ByteArrayOutputStream()
++    writePendingAsset(
++      sourceSize, openInput, { openOutput(bytes) }, { storedBytes(bytes) },
++      publish = {
++        val count = publishCount()
++        if (count == 1) {
++          assertTrue(pending.remove(id))
++          committed[id] = bytes.toByteArray()
++        }
++        count
++      },
++      discard = { assertTrue(pending.remove(id)); cleanup() }
++    )
++  }
++
++  private fun unchanged() {
++    assertTrue(pending.isEmpty())
++    assertEquals(setOf(1), committed.keys)
++    assertArrayEquals(byteArrayOf(1, 2, 3), committed[1])
++  }
++
++  @Test fun missingStreamsNeverPublish() {
++    assertThrows(IOException::class.java) { save(openInput = { null }) }
++    assertThrows(IOException::class.java) { save(openOutput = { null }) }
++    unchanged()
++  }
++
++  @Test fun emptyOrTruncatedInputNeverPublishes() {
++    assertThrows(IOException::class.java) { save(sourceSize = null, openInput = { byteArrayOf().inputStream() }) }
++    assertThrows(IOException::class.java) { save(openInput = { movie.copyOf(5).inputStream() }) }
++    unchanged()
++  }
++
++  @Test fun silentlyTruncatedOutputAndUnpublishedRowsAreDiscarded() {
++    assertThrows(IOException::class.java) {
++      save(openOutput = { destination ->
++        object : OutputStream() {
++          override fun write(b: Int) { if (destination.size() < 10) destination.write(b) }
++        }
++      })
++    }
++    assertThrows(IOException::class.java) { save(publishCount = { 0 }) }
++    unchanged()
++  }
++
++  @Test fun fullDestinationRetainsOriginalFailureAndCanRetry() {
++    val full = IOException("ENOSPC")
++    val failed = assertThrows(IOException::class.java) {
++      save(openOutput = { destination ->
++        object : OutputStream() {
++          override fun write(b: Int) {
++            if (destination.size() >= 4096) throw full
++            destination.write(b)
++          }
++        }
++      })
++    }
++    assertSame(full, failed)
++    unchanged()
++    save()
++    assertArrayEquals(movie, committed[3])
++    assertArrayEquals(byteArrayOf(1, 2, 3), committed[1])
++    assertTrue(pending.isEmpty())
++  }
++
++  @Test fun closeVerificationAndCancellationFailuresLeaveNoPublishedItem() {
++    assertThrows(IOException::class.java) {
++      save(openOutput = { object : ByteArrayOutputStream() {
++        override fun close() { throw IOException("flush failed") }
++      } })
++    }
++    assertThrows(IOException::class.java) { save(storedBytes = { throw IOException("stat failed") }) }
++    assertThrows(CancellationException::class.java) { save(publishCount = { throw CancellationException() }) }
++    unchanged()
++  }
++
++  @Test fun cleanupFailureDoesNotMaskTheWriteFailure() {
++    val failed = assertThrows(IOException::class.java) {
++      save(openOutput = { null }, cleanup = { throw SecurityException("cleanup denied") })
++    }
++    assertEquals("Could not open the new media file.", failed.message)
++    assertEquals("cleanup denied", failed.suppressed.single().message)
++  }
++
++  private fun collision() = IllegalStateException("Failed to build unique file")
++
++  @Test fun anInsertCollisionRetriesOnceWithANewName() {
++    val names = mutableListOf<Boolean>()
++    withUniqueNameRetry { unique ->
++      names.add(unique)
++      if (!unique) throw collision()
++      save()
++    }
++    assertEquals(listOf(false, true), names)
++    assertArrayEquals(movie, committed[2])
++  }
++
++  @Test fun aPublishCollisionDiscardsOnlyThatRowBeforeRetrying() {
++    withUniqueNameRetry { unique ->
++      if (!unique) save(publishCount = { throw collision() }) else {
++        unchanged()
++        save()
++      }
++    }
++    assertArrayEquals(movie, committed[3])
++    assertArrayEquals(byteArrayOf(1, 2, 3), committed[1])
++  }
++
++  @Test fun failuresWithoutAKnownCleanCollisionDoNotRetry() {
++    for (cleanup in listOf<() -> Int>({ 0 }, { throw SecurityException("denied") })) {
++      var attempts = 0
++      val reason = collision()
++      val thrown = assertThrows(IllegalStateException::class.java) {
++        withUniqueNameRetry {
++          attempts++
++          save(publishCount = { throw reason }, cleanup = cleanup)
++        }
++      }
++      assertSame(reason, thrown)
++      assertEquals(1, attempts)
++      assertEquals(1, thrown.suppressed.size)
++    }
++    var attempts = 0
++    assertThrows(IllegalStateException::class.java) {
++      withUniqueNameRetry {
++        attempts++
++        throw IllegalStateException("provider unavailable")
++      }
++    }
++    assertEquals(1, attempts)
++    attempts = 0
++    assertThrows(IllegalStateException::class.java) {
++      withUniqueNameRetry {
++        attempts++
++        throw collision()
++      }
++    }
++    assertEquals(2, attempts)
++  }
++
++  @Test fun sourceWithUnknownSizeCanStillPublishVerifiedBytes() {
++    save(sourceSize = null)
++    assertArrayEquals(movie, committed[2])
++    assertTrue(pending.isEmpty())
++  }
++}

@@ -32,7 +32,7 @@ jobs:
           # A multi-commit push may precede our shallow checkout. Compile in that case.
           if git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null && git diff --quiet "$BASE_SHA" HEAD -- \
             .github/workflows/ci.yml .nvmrc .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml \
-            turbo.json tsconfig.base.json apps/mobile modules/stackreel-engine packages templates \
+            turbo.json tsconfig.base.json apps/mobile modules/stackreel-engine packages patches templates \
             ':(exclude,glob)modules/stackreel-engine/ios/**/*.swift' ':(exclude,glob)**/*.md'; then
             changed=false
           fi
@@ -119,6 +119,7 @@ jobs:
             :app:processReleaseManifestForPackage \
             :stackreel-engine:generateReelRenderCases \
             :stackreel-engine:compileDebugKotlin \
+            :expo-media-library:testDebugUnitTest \
             :stackreel-engine:testDebugUnitTest \
             :stackreel-engine:compileDebugAndroidTestKotlin
       - name: Check the merged release permissions
