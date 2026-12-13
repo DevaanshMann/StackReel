@@ -144,6 +144,14 @@ function box(type) {
 const duration = (edited.readUInt32BE(box("mvhd") + 12) * 12) / 10;
 const editList = box("elst");
 const oneSecond = edited.readUInt32BE(box("mdhd") + 12);
+// Play the samples slightly faster while the track edit still holds the last picture through 7 s.
+const heldEnd = Buffer.from(edited);
+heldEnd.writeUInt32BE(Math.round((oneSecond * 420) / 419), box("mdhd") + 12);
+writeFileSync(path.join(destination, "held-end.mp4"), heldEnd);
+const dwell = Buffer.from(edited);
+dwell.writeUInt32BE(0, editList + 16);
+writeFileSync(path.join(destination, "dwell.mp4"), dwell);
+
 edited.writeUInt32BE(duration, box("mvhd") + 16);
 edited.writeUInt32BE(duration, box("tkhd") + 20);
 edited.writeUInt32BE(duration, editList + 8);
