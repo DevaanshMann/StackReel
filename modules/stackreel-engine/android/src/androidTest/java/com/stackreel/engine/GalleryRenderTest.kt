@@ -34,6 +34,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -497,6 +498,23 @@ class GalleryRenderTest {
     }
     val (playing, silent) = audioPeaks(rendered, 20_000_000L..22_300_000L, 22_650_000L..24_700_000L)
     assertTrue("Expected audible winning footage then silence, got peaks $playing and $silent", playing > .01 && silent < .002)
+  }
+
+  @Test fun unsupportedMp4EditsKeepPlatformTiming() {
+    assertNull(mp4VideoDurationUs(asset("dwell.mp4")))
+  }
+
+  @Test fun videoDurationIncludesTheFinalHoldButNotExtraMusic() {
+    val held = asset("held-end.mp4")
+    assertEquals(7_000_000L, mp4VideoDurationUs(held))
+    assertEquals(7_000_000.0, LocalMedia.probe(held, true).getValue("durationUs"), 1.0)
+    assertEquals(1_200_000L, mp4VideoDurationUs(asset("photos-cut.mp4")))
+
+    val song = asset("music/daybreak.m4a")
+    val shorterVideo = File(directory, "longer-music.mp4")
+    makeAudibleSource(asset("samples/balcony-before.mp4"), song, shorterVideo, 6_000_000, videoSpeed = 2)
+    assertEquals(3_000_000.0, LocalMedia.probe(shorterVideo, true).getValue("durationUs"), 20_000.0)
+    assertEquals(6_000_000.0, LocalMedia.probe(shorterVideo, false).getValue("durationUs"), 90_000.0)
   }
 
   @Test fun photosEditSkipsPrerollAndKeepsTheLastVisiblePicture() {

@@ -37,14 +37,19 @@ internal object LocalMedia {
     try {
       extractor.setDataSource(file.path)
       val prefix = if (video) "video/" else "audio/"
-      val track = (0 until extractor.trackCount).firstOrNull {
+      val tracks = (0 until extractor.trackCount).filter {
         extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith(prefix) == true
-      } ?: error("This file has no ${if (video) "video" else "audio"} track.")
+      }
+      val track = tracks.firstOrNull() ?: error("This file has no ${if (video) "video" else "audio"} track.")
       val format = extractor.getTrackFormat(track)
       extractor.selectTrack(track)
       val start = extractor.sampleTime.coerceAtLeast(0)
       val reported = format.getLong(MediaFormat.KEY_DURATION)
-      val duration = if (start > 0) playableDuration(extractor, start, reported, format) else reported
+      val duration = when {
+        start > 0 -> playableDuration(extractor, start, reported, format)
+        video && tracks.size == 1 -> mp4VideoDurationUs(file) ?: reported
+        else -> reported
+      }
       require(duration > 0) { "The media track has no playable duration." }
       val result = mutableMapOf("startUs" to start.toDouble(), "durationUs" to duration.toDouble())
       if (video) {
