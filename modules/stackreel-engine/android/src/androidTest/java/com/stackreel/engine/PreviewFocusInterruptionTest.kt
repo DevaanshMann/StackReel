@@ -101,9 +101,18 @@ class PreviewFocusInterruptionTest {
           !value.isPlaying && value.playWhenReady &&
             value.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS
         }
-        val stopped = main { value.currentPosition }
+        // CompositionPlayer can report suppression before its audio thread posts
+        // the last timestamp. Check that the clock settles, then stays fixed.
+        val positions = mutableListOf(main { value.currentPosition })
+        repeat(4) {
+          SystemClock.sleep(25)
+          positions.add(main { value.currentPosition })
+        }
+        val stopped = positions.last()
+        assertEquals("Audio clock did not settle: $positions", positions[positions.lastIndex - 1], stopped)
         SystemClock.sleep(250)
-        assertEquals(stopped, main { value.currentPosition })
+        assertEquals("Audio clock moved during focus loss: $positions", stopped, main { value.currentPosition })
+        assertTrue(main { !value.isPlaying && value.playWhenReady })
         return stopped
       }
 
