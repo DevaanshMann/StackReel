@@ -142,7 +142,7 @@ export function TrimPreview({
         collapsable={false}
         accessibilityElementsHidden={monitoring}
         importantForAccessibility={monitoring ? "no-hide-descendants" : "auto"}
-        style={standby && !monitoring && styles.foreground}
+        style={[standby && styles.foreground, standby && monitoring && styles.hidden]}
       >
         <ClipPreview
           {...(previewRef !== undefined && { ref: previewRef })}

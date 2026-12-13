@@ -133,7 +133,10 @@ export function ClipPreview({
   const preview = useRef<StackReelPreviewViewRef>(null);
   const initialCueUs = trimOut?.stillUs ?? initialPositionUs;
   // The new reel can display frame zero before the first seek. Keep the shot monitor visible until it lands.
-  const [waitingForCue, setWaitingForCue] = useState(!!viewport?.waitForCue && initialCueUs !== undefined);
+  const [pendingCue, setPendingCue] = useState<number | null>(
+    viewport?.waitForCue && initialCueUs !== undefined ? initialCueUs / US_PER_SECOND : null,
+  );
+  const waitingForCue = pendingCue !== null;
   const cueBeforeReady = useRef<number | null>(initialCueUs === undefined ? null : initialCueUs / US_PER_SECOND);
   const replayFromUs = useRef(trimOut?.playFromUs);
   const [duration, setDuration] = useState(0);
@@ -155,7 +158,7 @@ export function ClipPreview({
         setError(null);
       },
       onReached({ seconds, held, playing: nextPlaying }) {
-        setWaitingForCue(false);
+        setPendingCue(null);
         setPosition(seconds);
         if (held) return;
         if (nextPlaying !== undefined) setPlaying(nextPlaying);
@@ -172,8 +175,7 @@ export function ClipPreview({
   );
 
   useLayoutEffect(() => () => seeker.cancel(), [seeker]);
-  const visiblePosition =
-    scrubPosition ?? (waitingForCue && initialCueUs !== undefined ? initialCueUs / US_PER_SECOND : position);
+  const visiblePosition = scrubPosition ?? pendingCue ?? position;
   const playheadUs = Math.max(
     0,
     Math.min(Math.round(visiblePosition * US_PER_SECOND), Math.round(duration * US_PER_SECOND) - 1),
@@ -184,7 +186,7 @@ export function ClipPreview({
     [source, editableCaptionIds, workspace],
   );
   const frameUs = canvas.fps ? frameToUs(usToFrame(playheadUs, canvas.fps), canvas.fps) : playheadUs;
-  const seeking = scrubPosition !== null || seeker.dragging || seeker.targetSeconds !== null;
+  const seeking = waitingForCue || scrubPosition !== null || seeker.dragging || seeker.targetSeconds !== null;
   const visibleCaptions = seeking ? [] : captionsAtTime(captionLayers, frameUs, captionBounds, canvas);
   const settleBeforeSheet = useEffectEvent(() => {
     if (shotTimeline || singleWorkspace || waitingForCue) {
@@ -227,7 +229,11 @@ export function ClipPreview({
       setPlaying(false);
       const seconds = timeUs / US_PER_SECOND;
       if (duration > 0 && !suspended) seeker.jump(seconds, duration, false);
-      else cueBeforeReady.current = seconds;
+      else {
+        cueBeforeReady.current = seconds;
+        // Apply can mount a new editor player while the inspector is closing.
+        if (duration === 0) setPendingCue(seconds);
+      }
     },
   }));
 
@@ -511,7 +517,7 @@ export function ClipPreview({
       {!workspace && fullScreenControl}
       <PreviewFrame
         canvas={canvas}
-        hidden={waitingForCue}
+        hidden={waitingForCue && !!viewport?.waitForCue}
         edgeToEdge={workspace}
         maxWidth={viewport?.maxWidth ?? inlineWidth}
         expanded={expanded}
@@ -557,7 +563,13 @@ export function ClipPreview({
           )}
           {viewport?.overlay}
           {showSafeZones && safeZoneGuide && <SafeZoneOverlay canvas={canvas} guide={safeZoneGuide} />}
-          {duration === 0 && !error && <Text style={textStyles.muted}>Preparing preview…</Text>}
+          {waitingForCue ? (
+            <View style={styles.preparing} pointerEvents="none">
+              <Text style={textStyles.muted}>{error ? "Preview unavailable" : "Preparing preview…"}</Text>
+            </View>
+          ) : (
+            duration === 0 && !error && <Text style={textStyles.muted}>Preparing preview…</Text>
+          )}
         </View>
       </PreviewFrame>
       {inlineWorkspace ? (
@@ -598,6 +610,12 @@ export function timeLabel(seconds: number) {
 }
 
 const styles = StyleSheet.create({
+  preparing: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: darkColors.bg,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   hidden: { opacity: 0 },
   frame: {
     width: "100%",
