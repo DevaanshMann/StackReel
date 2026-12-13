@@ -182,6 +182,7 @@ internal object LocalMedia {
     require(times.size <= 8) { "Request up to eight video thumbnails at a time." }
     return frames(file) { frames ->
       times.map { time ->
+        if (Thread.currentThread().isInterrupted) throw InterruptedException("Reading thumbnails was cancelled.")
         if (!time.isFinite() || time < 0) return@map null
         val bitmap = if (Build.VERSION.SDK_INT >= 27) {
           frames.getScaledFrameAtTime(time.toLong(), MediaMetadataRetriever.OPTION_CLOSEST, 160, 160)

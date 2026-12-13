@@ -48,8 +48,8 @@ class StackReelEngineModule : Module() {
       val context = requireNotNull(appContext.reactContext).applicationContext
       runInterruptible(Dispatchers.IO) { ScopedExportFile.save(context, sourceUri, treeUri, baseName) }
     }
-    AsyncFunction("getVideoThumbnails") { uri: String, timesUs: List<Double> ->
-      LocalMedia.thumbnails(LocalMedia.file(uri), timesUs)
+    AsyncFunction("getVideoThumbnails") Coroutine { uri: String, timesUs: List<Double> ->
+      runThumbnailBatch { LocalMedia.thumbnails(LocalMedia.file(uri), timesUs) }
     }
     AsyncFunction("exportMP4") { source: String, id: String, promise: Promise ->
       start(source, id, promise)
@@ -140,6 +140,11 @@ class StackReelEngineModule : Module() {
     )
   }
 }
+
+// Keep a single retriever active without making soundtrack imports wait on Expo's shared queue.
+private val thumbnailDispatcher = Dispatchers.IO.limitedParallelism(1)
+
+internal suspend fun <T> runThumbnailBatch(read: () -> T): T = runInterruptible(thumbnailDispatcher, read)
 
 // Drivers can throw while releasing an encoder that has already entered an error state.
 // The remaining cleanup and the caller's completion still belong to this cancellation.
