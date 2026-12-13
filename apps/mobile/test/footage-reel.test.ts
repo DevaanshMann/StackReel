@@ -5,6 +5,7 @@ import { validate } from "@stackreel/template-schema";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { FootageProgress } from "../src/footage-import";
 import { startFootageDraft } from "../src/footage-import";
+import { errorMessage } from "../src/error-message";
 import {
   arrangeFootage,
   footageFamily,
@@ -23,7 +24,7 @@ import { readLastOpened, rememberLastOpened } from "../src/recent-project";
 import { createTemplatePreviewSource } from "../src/template-editor";
 import { pickOrderedVideos } from "../src/video-picker";
 import { loadSingleClipDraft } from "../src/single-clip-draft";
-import { storage } from "./draft-filesystem-fixture";
+import { File, storage } from "./draft-filesystem-fixture";
 
 vi.mock("@stackreel/engine", () => ({ probeVideo: vi.fn() }));
 vi.mock("expo-file-system", () => import("./draft-filesystem-fixture"));
@@ -113,6 +114,29 @@ it("opens a single selection with its full range in the existing single-clip edi
   expect(result.clip.selection).toEqual({ startFrame: 0, endFrame: 180 });
   expect(loadSingleClipDraft(draftId)?.source).toBe(result.clip.source);
   expect(listTemplateDraftIds(footageFamily)).toEqual([]);
+});
+
+it("cleans up a failed draft write and lets the same footage import after freeing storage", async () => {
+  const original = File.prototype.writeSync;
+  const write = vi.spyOn(File.prototype, "writeSync");
+  try {
+    write.mockImplementation(function (this: File, data) {
+      if (this.name === "pending.json") throw new Error("ENOSPC: no space left on device, write " + this.uri);
+      original.call(this, data);
+    });
+    await expect(
+      startFootageDraft(draftId, "Photos", () => true).catch((cause) =>
+        errorMessage("Try selecting the clips again.", cause),
+      ),
+    ).resolves.toBe("Storage is full. Free up space on your device and try again.");
+  } finally {
+    write.mockRestore();
+  }
+  expect(listTemplateDraftIds(footageFamily)).toEqual([]);
+  expect([...storage.files.keys()].some((uri) => uri.includes(draftId))).toBe(false);
+  storage.files.set(first, "first clip");
+  storage.files.set(second, "second clip");
+  expect((await startFootageDraft(draftId, "Photos", () => true))?.kind).toBe("template");
 });
 
 it("leaves no partial project after a failed import or a cancelled picker", async () => {

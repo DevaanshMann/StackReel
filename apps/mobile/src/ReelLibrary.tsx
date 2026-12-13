@@ -2,6 +2,7 @@ import { darkColors, fontSize, MIN_HIT_TARGET, radius, space } from "@stackreel/
 import { Image, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import type { FootageProgress } from "./footage-import";
 import samplePoster from "../assets/samples/balcony-after.jpg";
+import { StudioHelp } from "./StudioHelp";
 import { CoverFrame } from "./ProjectCard";
 import type { RecentProject } from "./recent-project";
 import { getVideoSlots, mobileTemplates } from "./template-editor";
@@ -59,20 +60,23 @@ export function ReelLibrary({
         <Text accessibilityRole="header" style={styles.wordmark}>
           Stack Reel
         </Text>
-        <Pressable
-          testID="start-with-footage"
-          accessibilityRole="button"
-          accessibilityLabel="Start a new reel from footage"
-          accessibilityState={{ disabled: busy }}
-          disabled={busy}
-          onPress={onStartWithFootage}
-          style={({ pressed }) => [styles.create, pressed && styles.dim]}
-        >
-          <Text accessible={false} allowFontScaling={false} style={styles.plus}>
-            ＋
-          </Text>
-          <Text style={styles.createText}>New reel</Text>
-        </Pressable>
+        <View style={styles.headingActions}>
+          <StudioHelp disabled={busy} />
+          <Pressable
+            testID="start-with-footage"
+            accessibilityRole="button"
+            accessibilityLabel="Start a new reel from footage"
+            accessibilityState={{ disabled: busy }}
+            disabled={busy}
+            onPress={onStartWithFootage}
+            style={({ pressed }) => [styles.create, pressed && styles.dim]}
+          >
+            <Text accessible={false} allowFontScaling={false} style={styles.plus}>
+              ＋
+            </Text>
+            <Text style={styles.createText}>New reel</Text>
+          </Pressable>
+        </View>
       </View>
       {importing && (
         <View style={styles.importRow}>
@@ -224,6 +228,7 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
   },
   wordmark: { color: darkColors.text, fontSize: fontSize["3xl"], fontWeight: "800", letterSpacing: -1.1 },
+  headingActions: { flexDirection: "row", alignItems: "center", gap: space[2], flexWrap: "wrap" },
   create: {
     flexDirection: "row",
     alignItems: "center",

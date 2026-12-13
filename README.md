@@ -603,7 +603,7 @@ Premiere and CapCut use.
    - [ ] Edge cases: phone call during export, app backgrounded, low disk space, iCloud-only photos (download on demand), very long clips, variable frame rate footage
 2. **Public beta**
    - [ ] TestFlight external beta (up to 10k testers) and the Google Play open testing track
-   - [ ] In-app feedback button (opens a prefilled GitHub issue or email, with no automatic data)
+   - [x] Open an editable GitHub issue from **Studio → Help** with no automatic data.
    - [ ] Community: GitHub Discussions + Discord
 3. **Store assets**
    - [ ] App Store and Play listings: title, subtitle, keywords ("reels editor", "tiktok editor", "shorts maker", "no watermark")
@@ -612,7 +612,7 @@ Premiere and CapCut use.
    - [ ] Age rating questionnaires. Export compliance (uses only standard encryption).
 4. **Compliance**
    - [ ] Verify the licenses of bundled fonts (OFL), music (CC0), and models (MIT)
-   - [ ] Generate a third-party notices screen from dependency licenses
+   - [x] Generate an offline third-party notices screen from dependency licenses.
    - [ ] Final privacy policy and terms on the website
 5. **Launch**
    - [ ] Landing page (stackreel.app) with download links and the GitHub repo
