@@ -1,5 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <application>
+    <activity android:name="com.stackreel.engine.PreviewFocusTestActivity" android:exported="false" />
     <provider
       android:name="com.stackreel.engine.ExportTestDocumentsProvider"
       android:authorities="${applicationId}.export-test-documents"

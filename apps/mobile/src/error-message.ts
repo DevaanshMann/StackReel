@@ -12,3 +12,12 @@ export function errorMessage(summary: string, cause: unknown) {
   }
   return typeof message === "string" && message ? `${summary} ${message}` : summary;
 }
+
+export const audioPauseNotice = "Playback paused. Tap Play when audio is available.";
+
+export function previewMessage(event: { message: string; recoverable?: boolean }) {
+  if (event.recoverable && event.message === "Playback paused because audio focus is unavailable.") {
+    return audioPauseNotice;
+  }
+  return errorMessage("Couldn’t load the preview.", event.message);
+}

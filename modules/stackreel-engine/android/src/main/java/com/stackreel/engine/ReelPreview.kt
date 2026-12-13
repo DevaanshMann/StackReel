@@ -78,7 +78,7 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
       val value = player ?: return
       if (playing && value.isPlaying) {
         if (pendingSeek == null) {
-          positionUs = value.currentPosition * 1000
+          capturePlaybackPosition(value, wantedPlayback = true)
           reportPosition()
         }
         handler.postDelayed(this, 70)
@@ -104,9 +104,12 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
       if (value) play()
       else {
         val current = player
-        if (current != null && current.isPlaying && pendingSeek == null) positionUs = current.currentPosition * 1000
+        if (current != null && pendingSeek == null) {
+          capturePlaybackPosition(current, wantedPlayback = true)
+          reportPosition()
+        }
         playbackJob?.cancel()
-        current?.pause()
+        current?.setPreviewPlaying(false)
         handler.removeCallbacks(tick)
       }
     }
@@ -198,13 +201,13 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
   private fun play() {
     val plan = reel ?: return
     val input = source ?: return
-    if (activeExports > 0) return
+    if (activeExports > 0 || !isAttachedToWindow || windowVisibility != VISIBLE) return
     player?.let {
       if (it.playbackState == Player.STATE_ENDED || positionUs >= plan.durationUs) {
         positionUs = 0
         it.seekTo(0)
       }
-      it.play()
+      it.setPreviewPlaying(true)
       return
     }
     if (positionUs >= plan.durationUs) positionUs = 0
@@ -225,13 +228,21 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
         }
         player = value
         value.addListener(object : Player.Listener {
+          override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (value === player && playing && audioFocusStoppedPreview(playWhenReady, reason)) {
+              playing = false
+              onError(mapOf("message" to "Playback paused because audio focus is unavailable.", "recoverable" to true))
+            }
+          }
           override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (value !== player) return
             handler.removeCallbacks(tick)
             if (isPlaying) handler.post(tick)
           }
           override fun onRenderedFirstFrame() { playedFrame = true }
           override fun onPlaybackStateChanged(state: Int) {
             if (value === player && state == Player.STATE_ENDED && pendingSeek == null) {
+              playing = false
               positionUs = plan.durationUs
               reportPosition()
             }
@@ -245,8 +256,7 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
         })
         bindSurface()
         value.repeatMode = if (looping) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
-        value.playWhenReady = playing
-        value.prepare()
+        value.preparePreview { value === player && playing }
       } catch (error: CancellationException) { throw error }
       catch (error: Exception) { failure(error, recoverable = true) }
     }
@@ -281,6 +291,10 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
     lastShownUs = positionUs
     onPositionChange(mapOf("positionSeconds" to positionUs / 1_000_000.0))
   }
+  private fun capturePlaybackPosition(current: Player, wantedPlayback: Boolean) {
+    val durationUs = reel?.durationUs ?: return
+    positionUs = retainedPreviewPositionUs(positionUs, current.currentPosition, wantedPlayback, current.playbackState, durationUs)
+  }
   private fun failure(error: Exception, recoverable: Boolean = false) = onError(mapOf(
     "message" to (error.cause?.message ?: error.message ?: "Preview unavailable."),
     "recoverable" to recoverable
@@ -297,7 +311,7 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
     playbackJob = null
     handler.removeCallbacks(tick)
     val current = player
-    if (current != null && current.isPlaying && pendingSeek == null) positionUs = current.currentPosition * 1000
+    if (current != null && pendingSeek == null) capturePlaybackPosition(current, wantedPlayback = playing)
     player = null
     boundSurface = null
     releaseReelResource("playback decoder") { current?.release() }

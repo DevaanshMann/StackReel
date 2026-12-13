@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { errorMessage } from "../src/error-message";
+import { errorMessage, previewMessage } from "../src/error-message";
 
 it.each([
   Object.assign(new Error("Could not write"), { code: "ENOSPC" }),
@@ -15,4 +15,14 @@ it.each([
 it("preserves other failures and falls back to the operation when the error has no detail", () => {
   expect(errorMessage("Couldn’t export.", new Error("Missing media."))).toBe("Couldn’t export. Missing media.");
   expect(errorMessage("Couldn’t export.", null)).toBe("Couldn’t export.");
+});
+
+it("explains how to resume interrupted audio without masking a real preview failure", () => {
+  const message = "Playback paused because audio focus is unavailable.";
+  expect(previewMessage({ message, recoverable: true })).toBe("Playback paused. Tap Play when audio is available.");
+  expect(previewMessage({ message })).toBe(`Couldn’t load the preview. ${message}`);
+  expect(previewMessage({ message: "Decoder failed.", recoverable: true })).toBe(
+    "Couldn’t load the preview. Decoder failed.",
+  );
+  expect(previewMessage({ message: "ENOSPC", recoverable: true })).toContain("Free up space");
 });
