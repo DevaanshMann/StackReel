@@ -70,17 +70,19 @@ function SourceMonitor({
           />
         </PreviewFrame>
       </View>
-      <View style={styles.readout}>
-        {error ? (
-          <Text accessibilityRole="alert" style={textStyles.error}>
-            {error}
-          </Text>
-        ) : !ready ? (
-          <Text style={textStyles.muted}>Loading source frame…</Text>
-        ) : (
-          children
-        )}
-      </View>
+      {children && (
+        <View style={styles.readout}>
+          {error ? (
+            <Text accessibilityRole="alert" style={textStyles.error}>
+              {error}
+            </Text>
+          ) : !ready ? (
+            <Text style={textStyles.muted}>Loading source frame…</Text>
+          ) : (
+            children
+          )}
+        </View>
+      )}
     </>
   );
 }
@@ -92,6 +94,7 @@ export function TrimPreview({
   previewRef,
   monitorSource,
   monitorOffsetUs = 0,
+  standbyFrame,
   sourceStartFrame,
   drag,
   trimOut,
@@ -105,6 +108,7 @@ export function TrimPreview({
   previewRef?: Ref<ClipPreviewRef>;
   monitorSource: string | null;
   monitorOffsetUs?: number;
+  standbyFrame?: number;
   sourceStartFrame: number;
   drag: { boundary: keyof ClipFrameRange; frame: number; label?: string } | null;
   trimOut?: ReturnType<typeof trimOutAudition> | undefined;
@@ -114,9 +118,13 @@ export function TrimPreview({
   const { height } = useWindowDimensions();
   const maxWidth = Math.min(180, (height * 0.41 * canvas.width) / canvas.height);
   const monitoring = monitorSource !== null && drag !== null;
-  const monitorTimeUs = drag
-    ? monitorOffsetUs + trimBoundaryPreviewUs(sourceStartFrame, drag.boundary, drag.frame, canvas.fps)
-    : null;
+  const monitorFrame = drag?.frame ?? standbyFrame;
+  const monitorTimeUs =
+    monitorFrame === undefined
+      ? null
+      : monitorOffsetUs +
+        trimBoundaryPreviewUs(sourceStartFrame, drag?.boundary ?? "startFrame", monitorFrame, canvas.fps);
+  const standby = monitorSource !== null && standbyFrame !== undefined;
   const isOut = drag?.boundary === "endFrame";
   return (
     <View>
@@ -124,6 +132,7 @@ export function TrimPreview({
         collapsable={false}
         accessibilityElementsHidden={monitoring}
         importantForAccessibility={monitoring ? "no-hide-descendants" : "auto"}
+        style={standby && !monitoring && styles.foreground}
       >
         <ClipPreview
           {...(previewRef !== undefined && { ref: previewRef })}
@@ -133,7 +142,7 @@ export function TrimPreview({
           suspended={monitoring}
           {...(initialPositionUs !== undefined && { initialPositionUs })}
           trimOut={trimOut}
-          viewport={{ maxWidth, props: { testID }, videoStyle: StyleSheet.absoluteFill }}
+          viewport={{ maxWidth, props: { testID }, videoStyle: StyleSheet.absoluteFill, hasStandbyFrame: standby }}
         />
       </View>
       {/* Keep the paused full-source player ready across gestures and cut changes. Both frames share the same bounds. */}
@@ -143,7 +152,7 @@ export function TrimPreview({
           pointerEvents="none"
           accessibilityElementsHidden={!monitoring}
           importantForAccessibility={monitoring ? "auto" : "no-hide-descendants"}
-          style={[styles.monitor, !monitoring && styles.hidden]}
+          style={[styles.monitor, !monitoring && !standby && styles.hidden]}
         >
           <SourceMonitor
             key={monitorSource}
@@ -166,6 +175,7 @@ export function TrimPreview({
 }
 
 const styles = StyleSheet.create({
+  foreground: { zIndex: 1 },
   monitor: { ...StyleSheet.absoluteFill },
   readout: {
     backgroundColor: darkColors.bg,

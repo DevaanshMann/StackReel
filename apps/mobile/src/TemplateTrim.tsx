@@ -107,12 +107,13 @@ export function TemplateTrim({
     previewGainDb,
     reelCueUs,
   ]);
+  const playheadFrame = trimPlayheadFrame(selectedFrame, window.durationFrames, sourceCueUs, canvas.fps);
   const drag =
     dragFrame === null
       ? null
       : {
           boundary: "startFrame" as const,
-          frame: trimPlayheadFrame(dragFrame, window.durationFrames, sourceCueUs, canvas.fps),
+          frame: playheadFrame,
           label: "Playhead frame",
         };
 
@@ -170,6 +171,7 @@ export function TemplateTrim({
           previewRef={inspected}
           playbackRevision={playbackRevision}
           monitorSource={monitorSource}
+          standbyFrame={playheadFrame}
           sourceStartFrame={window.firstFrame}
           drag={drag}
           testID={`trim-preview-${slot.id}`}
