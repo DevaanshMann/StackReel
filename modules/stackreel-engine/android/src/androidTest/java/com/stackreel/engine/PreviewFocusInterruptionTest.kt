@@ -62,6 +62,7 @@ class PreviewFocusInterruptionTest {
       val media = MediaItem.fromUri(Uri.fromFile(file))
       val durationUs = LocalMedia.probe(file, video = false).getValue("durationUs").toLong()
       val interrupted = AtomicBoolean()
+      val held = AtomicBoolean()
       val value = main {
         val created = if (direct) {
           val item = EditedMediaItem.Builder(media).setDurationUs(durationUs).build()
@@ -73,6 +74,9 @@ class PreviewFocusInterruptionTest {
         player = created
         created.volume = 0f
         created.addListener(object : Player.Listener {
+          override fun onPlaybackSuppressionReasonChanged(reason: Int) {
+            held.set(reason == Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS)
+          }
           override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             if (audioFocusStoppedPreview(playWhenReady, reason)) interrupted.set(true)
           }
@@ -98,7 +102,7 @@ class PreviewFocusInterruptionTest {
       fun interruptTemporarily(): Long {
         takeFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
         awaitState("Transient focus loss must stop the running clock") {
-          !value.isPlaying && value.playWhenReady &&
+          held.get() && !value.isPlaying && value.playWhenReady &&
             value.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS
         }
         // CompositionPlayer can report suppression before its audio thread posts
@@ -120,7 +124,7 @@ class PreviewFocusInterruptionTest {
       val stopped = interruptTemporarily()
       returnFocus()
       awaitState("Regaining focus must resume from the held cue") {
-        value.isPlaying && value.currentPosition in (stopped + 1)..(stopped + 1500)
+        !held.get() && value.isPlaying && value.currentPosition in (stopped + 1)..(stopped + 1500)
       }
       interruptTemporarily()
       main { value.setPreviewPlaying(false) }

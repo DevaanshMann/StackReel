@@ -168,15 +168,19 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
     showFrame()
   }
 
-  private fun showFrame() {
+  private fun showFrame(interrupted: Player? = null) {
     frameJob?.cancel()
     val decoder = renderer ?: return
     val target = positionUs
     frameJob = scope.launch {
       try {
         val image = decoder.render(target)
+        // Focus can return, or the creator can seek, while the still is decoding.
+        if (interrupted != null && (player !== interrupted || interrupted.isPlaying ||
+            pendingSeek != null || positionUs != target)) return@launch
         still.setImageBitmap(image)
         still.visibility = View.VISIBLE
+        if (interrupted != null) return@launch
         positionUs = target
         reportPosition()
         // Notify JS only once the frame for its requested time is in the view hierarchy.
@@ -184,6 +188,10 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
         pendingSeek = null
       } catch (error: CancellationException) { throw error }
       catch (error: Exception) {
+        if (interrupted != null) {
+          android.util.Log.w("StackReel", "Could not replace the interrupted playback frame.")
+          return@launch
+        }
         val seek = pendingSeek
         pendingSeek = null
         if (seek != null) {
@@ -231,15 +239,24 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
           override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             if (value === player && playing && audioFocusStoppedPreview(playWhenReady, reason)) {
               playing = false
+              if (pendingSeek == null) showFrame(interrupted = value)
               onError(mapOf("message" to "Playback paused because audio focus is unavailable.", "recoverable" to true))
             }
+          }
+          override fun onPlaybackSuppressionReasonChanged(reason: Int) {
+            if (value !== player || !playing || pendingSeek != null ||
+                reason != Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS) return
+            // The display can drain queued video after the audio clock stops.
+            capturePlaybackPosition(value, wantedPlayback = true)
+            reportPosition()
+            showFrame(interrupted = value)
           }
           override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (value !== player) return
             handler.removeCallbacks(tick)
             if (isPlaying) handler.post(tick)
           }
-          override fun onRenderedFirstFrame() { playedFrame = true }
+          override fun onRenderedFirstFrame() { if (value === player) playedFrame = true }
           override fun onPlaybackStateChanged(state: Int) {
             if (value === player && state == Player.STATE_ENDED && pendingSeek == null) {
               playing = false
@@ -277,7 +294,7 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
   }
   override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = bindSurface()
   override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {
-    if (playing && playedFrame && pendingSeek == null) still.visibility = View.INVISIBLE
+    if (playing && player?.isPlaying == true && playedFrame && pendingSeek == null) still.visibility = View.INVISIBLE
   }
   override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
     boundSurface?.let { player?.clearVideoSurface(it) }
