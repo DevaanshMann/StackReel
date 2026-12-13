@@ -125,7 +125,7 @@ export function ClipPreview({
     props: ViewProps;
     videoStyle: ViewStyle;
     overlay?: ReactNode;
-    hasStandbyFrame?: boolean;
+    waitForCue?: boolean;
   };
   safeZoneGuide?: SafeZoneGuide | null;
   fullScreen?: { active: boolean; disabled: boolean; onChange: (expanded: boolean) => void };
@@ -133,7 +133,7 @@ export function ClipPreview({
   const preview = useRef<StackReelPreviewViewRef>(null);
   const initialCueUs = trimOut?.stillUs ?? initialPositionUs;
   // The new reel can display frame zero before the first seek. Keep the shot monitor visible until it lands.
-  const [waitingForCue, setWaitingForCue] = useState(!!viewport?.hasStandbyFrame && initialCueUs !== undefined);
+  const [waitingForCue, setWaitingForCue] = useState(!!viewport?.waitForCue && initialCueUs !== undefined);
   const cueBeforeReady = useRef<number | null>(initialCueUs === undefined ? null : initialCueUs / US_PER_SECOND);
   const replayFromUs = useRef(trimOut?.playFromUs);
   const [duration, setDuration] = useState(0);
@@ -163,7 +163,6 @@ export function ClipPreview({
         setScrubPosition(null);
       },
       onError(cause, lastReachedSeconds) {
-        setWaitingForCue(false);
         if (lastReachedSeconds !== undefined) setPosition(lastReachedSeconds);
         setPlaying(false);
         setScrubPosition(null);
@@ -173,7 +172,8 @@ export function ClipPreview({
   );
 
   useLayoutEffect(() => () => seeker.cancel(), [seeker]);
-  const visiblePosition = scrubPosition ?? position;
+  const visiblePosition =
+    scrubPosition ?? (waitingForCue && initialCueUs !== undefined ? initialCueUs / US_PER_SECOND : position);
   const playheadUs = Math.max(
     0,
     Math.min(Math.round(visiblePosition * US_PER_SECOND), Math.round(duration * US_PER_SECOND) - 1),
@@ -248,6 +248,10 @@ export function ClipPreview({
     setError(null);
     if (!playing && replayFromUs.current !== undefined) {
       seeker.jump(replayFromUs.current / US_PER_SECOND, duration, true);
+      return;
+    }
+    if (waitingForCue) {
+      seeker.jump(visiblePosition, duration, true);
       return;
     }
     setPlaying((wasPlaying) => !wasPlaying);
@@ -507,7 +511,7 @@ export function ClipPreview({
       {!workspace && fullScreenControl}
       <PreviewFrame
         canvas={canvas}
-        hidden={waitingForCue && !!viewport?.hasStandbyFrame}
+        hidden={waitingForCue}
         edgeToEdge={workspace}
         maxWidth={viewport?.maxWidth ?? inlineWidth}
         expanded={expanded}
@@ -528,7 +532,6 @@ export function ClipPreview({
             }}
             onError={({ nativeEvent }) => {
               seeker.cancel();
-              setWaitingForCue(false);
               cueBeforeReady.current = null;
               setScrubPosition(null);
               setPlaying(false);

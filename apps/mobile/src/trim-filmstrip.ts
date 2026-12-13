@@ -74,6 +74,19 @@ export function trimBoundaryPreviewUs(originFrame: number, boundary: keyof ClipF
   return Math.floor((frameToUs(target, fps) + frameToUs(target + 1, fps)) / 2);
 }
 
+/** Keep the selected shot cued after a drag, including while a new cut seeks back to the playhead. */
+export function trimMonitorTimeUs(
+  originFrame: number,
+  fps: number,
+  offsetUs: number,
+  drag: { boundary: keyof ClipFrameRange; frame: number } | null,
+  standbyFrame?: number,
+) {
+  const frame = drag?.frame ?? standbyFrame;
+  if (frame === undefined) return null;
+  return offsetUs + trimBoundaryPreviewUs(originFrame, drag?.boundary ?? "startFrame", frame, fps);
+}
+
 /** Display the source frame at the editor's integer frame rate as hours, minutes, seconds and frames. */
 export function trimTimecode(frame: number, fps: number) {
   const seconds = Math.floor(frame / fps);

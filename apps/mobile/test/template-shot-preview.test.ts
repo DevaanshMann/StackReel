@@ -12,7 +12,7 @@ import {
   setTemplateClipTrim,
 } from "../src/template-editor";
 import { createShotMonitor, trimPlayheadFrame } from "../src/template-shot-preview";
-import { trimBoundaryPreviewUs } from "../src/trim-filmstrip";
+import { trimMonitorTimeUs } from "../src/trim-filmstrip";
 
 const template = mobileTemplates.find((item) => item.id === "before-after")!;
 const after = getVideoSlots(template).find((slot) => slot.id === "after")!;
@@ -45,7 +45,9 @@ describe("shot inspector preview", () => {
       expect(createShotMonitor(template, after.id, trimmed, media, 0, cut, cueUs)).toBe(monitor);
       const offset = getReframePreviewCueUs(cut, after.id, cueUs, trimmed.trimInUs);
       const parkedFrame = trimPlayheadFrame(startFrame, 135, offset, fps);
-      const time = trimBoundaryPreviewUs(origin, "startFrame", parkedFrame, fps);
+      const time = trimMonitorTimeUs(origin, fps, 0, null, parkedFrame);
+      const drag = { boundary: "startFrame" as const, frame: parkedFrame };
+      expect(trimMonitorTimeUs(origin, fps, 0, drag, origin)).toBe(time);
       // After begins at 3.5 s, so the inspected five-second picture is 45 frames into the cut.
       expect(time).toBeGreaterThan(frameToUs(startFrame - origin + 45, fps));
       expect(time).toBeLessThan(frameToUs(startFrame - origin + 46, fps));

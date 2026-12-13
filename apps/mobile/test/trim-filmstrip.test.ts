@@ -9,6 +9,7 @@ import {
   remapTrimmedPlayhead,
   trimBoundaryPreviewUs,
   trimHandleAt,
+  trimMonitorTimeUs,
   trimOutPreviewUs,
   trimOutAudition,
   trimTimecode,
@@ -17,6 +18,14 @@ import {
 const bounds = { firstFrame: 12, sourceEndFrame: 112, durationFrames: 20 };
 
 describe("trim filmstrip", () => {
+  it("parks at zero, follows an exclusive Out drag, then restores the cue or idles without a standby frame", () => {
+    const drag = { boundary: "endFrame" as const, frame: 31 };
+    expect(trimMonitorTimeUs(0, 30, 500_000, null, 0)).toBe(516_666);
+    expect(trimMonitorTimeUs(0, 30, 500_000, drag, 0)).toBe(1_516_666);
+    expect(trimMonitorTimeUs(0, 30, 500_000, null, 0)).toBe(516_666);
+    expect(trimMonitorTimeUs(0, 30, 500_000, null)).toBeNull();
+  });
+
   it("leaves taps pending through small finger movements and recognizes a horizontal drag in either direction", () => {
     expect(filmstripIntent("pending", 0, 0)).toBe("pending");
     expect(filmstripIntent("pending", -5, 5)).toBe("pending");

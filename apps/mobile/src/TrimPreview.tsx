@@ -12,7 +12,7 @@ import { textStyles } from "./Screen";
 import type { ClipFrameRange } from "./clip-source";
 import { createPreviewSeeker } from "./preview-seek";
 import type { trimOutAudition } from "./trim-filmstrip";
-import { trimBoundaryPreviewUs, trimTimecode } from "./trim-filmstrip";
+import { trimMonitorTimeUs, trimTimecode } from "./trim-filmstrip";
 
 function SourceMonitor({
   source,
@@ -29,6 +29,7 @@ function SourceMonitor({
 }) {
   const player = useRef<StackReelPreviewViewRef>(null);
   const [ready, setReady] = useState<{ durationSeconds: number } | null>(null);
+  const [hasPicture, setHasPicture] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [seeker] = useState(() =>
     createPreviewSeeker({
@@ -37,7 +38,7 @@ function SourceMonitor({
         return player.current.seekTo(seconds);
       },
       onTarget: () => setError(null),
-      onReached: () => {},
+      onReached: () => setHasPicture(true),
       onError: (cause) => setError(errorMessage("Couldn’t show this trim frame.", cause)),
     }),
   );
@@ -51,7 +52,7 @@ function SourceMonitor({
   return (
     <>
       {/* Keep the native player attached while revealing it over the previously prepared cut. */}
-      <View collapsable={false} style={(!ready || !!error) && styles.hidden}>
+      <View collapsable={false} style={(!hasPicture || !!error) && styles.hidden}>
         <PreviewFrame canvas={canvas} maxWidth={maxWidth}>
           <StackReelPreviewView
             ref={player}
@@ -59,11 +60,13 @@ function SourceMonitor({
             playing={false}
             style={StyleSheet.absoluteFill}
             onReady={({ nativeEvent }) => {
+              setHasPicture(false);
               setError(null);
               setReady(nativeEvent);
             }}
             onError={({ nativeEvent }) => {
               seeker.cancel();
+              setHasPicture(false);
               if (!nativeEvent.recoverable) setReady(null);
               setError(errorMessage("Couldn’t load the trim preview.", nativeEvent.message));
             }}
@@ -76,7 +79,7 @@ function SourceMonitor({
             <Text accessibilityRole="alert" style={textStyles.error}>
               {error}
             </Text>
-          ) : !ready ? (
+          ) : !hasPicture ? (
             <Text style={textStyles.muted}>Loading source frame…</Text>
           ) : (
             children
@@ -118,16 +121,23 @@ export function TrimPreview({
   const { height } = useWindowDimensions();
   const maxWidth = Math.min(180, (height * 0.41 * canvas.width) / canvas.height);
   const monitoring = monitorSource !== null && drag !== null;
-  const monitorFrame = drag?.frame ?? standbyFrame;
-  const monitorTimeUs =
-    monitorFrame === undefined
-      ? null
-      : monitorOffsetUs +
-        trimBoundaryPreviewUs(sourceStartFrame, drag?.boundary ?? "startFrame", monitorFrame, canvas.fps);
-  const standby = monitorSource !== null && standbyFrame !== undefined;
+  const monitorTimeUs = trimMonitorTimeUs(sourceStartFrame, canvas.fps, monitorOffsetUs, drag, standbyFrame);
+  const standby = standbyFrame !== undefined;
   const isOut = drag?.boundary === "endFrame";
   return (
     <View>
+      {standby && (
+        <View
+          pointerEvents="none"
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={styles.monitor}
+        >
+          <PreviewFrame canvas={canvas} maxWidth={maxWidth}>
+            <Text style={textStyles.muted}>Preparing preview…</Text>
+          </PreviewFrame>
+        </View>
+      )}
       <View
         collapsable={false}
         accessibilityElementsHidden={monitoring}
@@ -142,7 +152,7 @@ export function TrimPreview({
           suspended={monitoring}
           {...(initialPositionUs !== undefined && { initialPositionUs })}
           trimOut={trimOut}
-          viewport={{ maxWidth, props: { testID }, videoStyle: StyleSheet.absoluteFill, hasStandbyFrame: standby }}
+          viewport={{ maxWidth, props: { testID }, videoStyle: StyleSheet.absoluteFill, waitForCue: standby }}
         />
       </View>
       {/* Keep the paused full-source player ready across gestures and cut changes. Both frames share the same bounds. */}
