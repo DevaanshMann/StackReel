@@ -9,7 +9,7 @@ import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, useWindowDim
 import type { ViewProps, ViewStyle } from "react-native";
 import { useSafeAreaFrame, useSafeAreaInsets } from "react-native-safe-area-context";
 import { PreviewEditTargets } from "./PreviewEditTargets";
-import { errorMessage } from "./error-message";
+import { audioPauseNotice, errorMessage, previewMessage } from "./error-message";
 import type { trimOutAudition } from "./trim-filmstrip";
 import { ReelTimeline } from "./ReelTimeline";
 import { SafeZoneOverlay } from "./SafeZoneOverlay";
@@ -499,7 +499,7 @@ export function ClipPreview({
       )}
       {!workspace && safeZoneControl}
       {error && (
-        <Text accessibilityRole="alert" style={textStyles.error}>
+        <Text accessibilityRole="alert" style={error === audioPauseNotice ? textStyles.body : textStyles.error}>
           {error}
         </Text>
       )}
@@ -542,7 +542,7 @@ export function ClipPreview({
               setScrubPosition(null);
               setPlaying(false);
               if (!nativeEvent.recoverable) setDuration(0);
-              setError(errorMessage("Couldn’t load the preview.", nativeEvent.message));
+              setError(previewMessage(nativeEvent));
             }}
           />
           {inlineWorkspace && !seekDisabled && (onEditShot || onEditCaption) && (

@@ -59,6 +59,7 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
   private val onPositionChange by EventDispatcher()
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
   private val handler = Handler(Looper.getMainLooper())
+  private val stack = FrameLayout(context)
   private val texture = TextureView(context)
   private val still = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_XY }
   private var surface: Surface? = null
@@ -78,7 +79,7 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
       val value = player ?: return
       if (playing && value.isPlaying) {
         if (pendingSeek == null) {
-          positionUs = value.currentPosition * 1000
+          capturePlaybackPosition(value, wantedPlayback = true)
           reportPosition()
         }
         handler.postDelayed(this, 70)
@@ -87,7 +88,6 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
   }
 
   init {
-    val stack = FrameLayout(context)
     stack.addView(texture, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
     stack.addView(still, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
     addView(stack, LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -104,9 +104,12 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
       if (value) play()
       else {
         val current = player
-        if (current != null && current.isPlaying && pendingSeek == null) positionUs = current.currentPosition * 1000
+        if (current != null && pendingSeek == null && !current.holdingForAudio) {
+          capturePlaybackPosition(current, wantedPlayback = true)
+          reportPosition()
+        }
         playbackJob?.cancel()
-        current?.pause()
+        current?.setPreviewPlaying(false)
         handler.removeCallbacks(tick)
       }
     }
@@ -165,15 +168,19 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
     showFrame()
   }
 
-  private fun showFrame() {
+  private fun showFrame(interrupted: Player? = null) {
     frameJob?.cancel()
     val decoder = renderer ?: return
     val target = positionUs
     frameJob = scope.launch {
       try {
         val image = decoder.render(target)
+        // Focus can return, or the creator can seek, while the still is decoding.
+        if (interrupted != null && (player !== interrupted || interrupted.isPlaying ||
+            pendingSeek != null || positionUs != target)) return@launch
         still.setImageBitmap(image)
         still.visibility = View.VISIBLE
+        if (interrupted != null) return@launch
         positionUs = target
         reportPosition()
         // Notify JS only once the frame for its requested time is in the view hierarchy.
@@ -181,6 +188,10 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
         pendingSeek = null
       } catch (error: CancellationException) { throw error }
       catch (error: Exception) {
+        if (interrupted != null) {
+          android.util.Log.w("StackReel", "Could not replace the interrupted playback frame.")
+          return@launch
+        }
         val seek = pendingSeek
         pendingSeek = null
         if (seek != null) {
@@ -198,13 +209,13 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
   private fun play() {
     val plan = reel ?: return
     val input = source ?: return
-    if (activeExports > 0) return
+    if (activeExports > 0 || !isAttachedToWindow || windowVisibility != VISIBLE) return
     player?.let {
       if (it.playbackState == Player.STATE_ENDED || positionUs >= plan.durationUs) {
         positionUs = 0
         it.seekTo(0)
       }
-      it.play()
+      it.setPreviewPlaying(true)
       return
     }
     if (positionUs >= plan.durationUs) positionUs = 0
@@ -217,7 +228,7 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
         } else {
           // Overlapping shots use the exact export compositor. Edits use individual decoded
           // frames, so scrubbing, typing and trim gestures do not generate playback movies.
-          val movie = PreviewMovies.prepare(context, input, plan)
+          val movie = stack.withPreviewNotice { PreviewMovies.prepare(context, input, plan) }
           ExoPlayer.Builder(context).build().apply {
             setSeekParameters(SeekParameters.EXACT)
             setMediaItem(MediaItem.fromUri(Uri.fromFile(movie)), positionUs / 1000)
@@ -225,13 +236,30 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
         }
         player = value
         value.addListener(object : Player.Listener {
+          override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (value === player && playing && audioFocusStoppedPreview(playWhenReady, reason)) {
+              playing = false
+              if (pendingSeek == null) showFrame(interrupted = value)
+              onError(mapOf("message" to "Playback paused because audio focus is unavailable.", "recoverable" to true))
+            }
+          }
+          override fun onPlaybackSuppressionReasonChanged(reason: Int) {
+            if (value !== player || !playing || pendingSeek != null ||
+                reason != Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS) return
+            // The display can drain queued video after the audio clock stops.
+            capturePlaybackPosition(value, wantedPlayback = true)
+            reportPosition()
+            showFrame(interrupted = value)
+          }
           override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (value !== player) return
             handler.removeCallbacks(tick)
             if (isPlaying) handler.post(tick)
           }
-          override fun onRenderedFirstFrame() { playedFrame = true }
+          override fun onRenderedFirstFrame() { if (value === player) playedFrame = true }
           override fun onPlaybackStateChanged(state: Int) {
             if (value === player && state == Player.STATE_ENDED && pendingSeek == null) {
+              playing = false
               positionUs = plan.durationUs
               reportPosition()
             }
@@ -245,8 +273,7 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
         })
         bindSurface()
         value.repeatMode = if (looping) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
-        value.playWhenReady = playing
-        value.prepare()
+        value.preparePreview { value === player && playing }
       } catch (error: CancellationException) { throw error }
       catch (error: Exception) { failure(error, recoverable = true) }
     }
@@ -267,7 +294,7 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
   }
   override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = bindSurface()
   override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {
-    if (playing && playedFrame && pendingSeek == null) still.visibility = View.INVISIBLE
+    if (playing && player?.isPlaying == true && playedFrame && pendingSeek == null) still.visibility = View.INVISIBLE
   }
   override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
     boundSurface?.let { player?.clearVideoSurface(it) }
@@ -280,6 +307,10 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
   private fun reportPosition() {
     lastShownUs = positionUs
     onPositionChange(mapOf("positionSeconds" to positionUs / 1_000_000.0))
+  }
+  private fun capturePlaybackPosition(current: Player, wantedPlayback: Boolean) {
+    val durationUs = reel?.durationUs ?: return
+    positionUs = retainedPreviewPositionUs(positionUs, current.currentPosition, wantedPlayback, current.playbackState, durationUs)
   }
   private fun failure(error: Exception, recoverable: Boolean = false) = onError(mapOf(
     "message" to (error.cause?.message ?: error.message ?: "Preview unavailable."),
@@ -297,7 +328,9 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
     playbackJob = null
     handler.removeCallbacks(tick)
     val current = player
-    if (current != null && current.isPlaying && pendingSeek == null) positionUs = current.currentPosition * 1000
+    if (current != null && pendingSeek == null && !current.holdingForAudio) {
+      capturePlaybackPosition(current, wantedPlayback = playing)
+    }
     player = null
     boundSurface = null
     releaseReelResource("playback decoder") { current?.release() }

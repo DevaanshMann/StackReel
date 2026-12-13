@@ -50,5 +50,10 @@
     "extends": [
       "@commitlint/config-conventional"
     ]
+  },
+  "pnpm": {
+    "patchedDependencies": {
+      "expo-media-library@58.0.14": "patches/expo-media-library@58.0.14.patch"
+    }
   }
 }
