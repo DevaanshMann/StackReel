@@ -242,25 +242,26 @@ function ExportPoster({ uri }: { uri: string }) {
 function ExportProgress({ progress, cancelling }: { progress: number; cancelling: boolean }) {
   useKeepAwake();
   const { label, value } = exportStatus(progress, cancelling);
+  const measured = value.now !== undefined;
 
   return (
     <View
       accessible
       accessibilityRole="progressbar"
-      accessibilityLabel={label}
+      accessibilityLabel="MP4 export"
       accessibilityValue={value}
-      accessibilityLiveRegion={value ? "none" : "polite"}
+      accessibilityLiveRegion={measured ? "none" : "polite"}
       style={styles.controls}
     >
       <View style={styles.header} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
         <Text style={styles.label}>{label}</Text>
-        {value ? (
+        {measured ? (
           <Text style={styles.percentage}>{value.text}</Text>
         ) : (
           <ActivityIndicator accessible={false} size="small" color={darkColors.accent} />
         )}
       </View>
-      {value && (
+      {measured && (
         <View style={styles.track}>
           <View style={[styles.fill, { width: `${value.now}%` }]} />
         </View>
