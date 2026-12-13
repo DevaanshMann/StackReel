@@ -102,8 +102,7 @@ class PreviewFocusInterruptionTest {
       fun interruptTemporarily(): Long {
         takeFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
         awaitState("Transient focus loss must stop the running clock") {
-          held.get() && !value.isPlaying && value.playWhenReady &&
-            value.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS
+          held.get() && value.holdingForAudio && !value.isPlaying && value.playWhenReady
         }
         // CompositionPlayer can report suppression before its audio thread posts
         // the last timestamp. Check that the clock settles, then stays fixed.
@@ -124,15 +123,20 @@ class PreviewFocusInterruptionTest {
       val stopped = interruptTemporarily()
       returnFocus()
       awaitState("Regaining focus must resume from the held cue") {
-        !held.get() && value.isPlaying && value.currentPosition in (stopped + 1)..(stopped + 1500)
+        !held.get() && !value.holdingForAudio && value.isPlaying && value.currentPosition in (stopped + 1)..(stopped + 1500)
       }
       interruptTemporarily()
       main { value.setPreviewPlaying(false) }
       returnFocus()
       SystemClock.sleep(250)
       assertTrue("Explicit Pause during an interruption must survive regain", main { !value.playWhenReady && !value.isPlaying })
+      val pausedAt = main { value.currentPosition }
       main { value.setPreviewPlaying(true) }
-      awaitState("An explicit Play must resume the same player") { value.isPlaying }
+      // isPlaying can change before Media3's playback thread has requested focus.
+      // Wait for actual playback so the competing request is always the later one.
+      awaitState("An explicit Play must resume the same player") {
+        value.isPlaying && value.currentPosition > pausedAt + 100
+      }
       takeFocus(AudioManager.AUDIOFOCUS_GAIN)
       awaitState("Permanent loss must clear Play intent and notify the editor") { interrupted.get() && !value.playWhenReady }
       returnFocus()

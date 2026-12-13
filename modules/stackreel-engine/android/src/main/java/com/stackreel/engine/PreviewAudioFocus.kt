@@ -7,6 +7,11 @@ import androidx.media3.common.Player
 internal fun audioFocusStoppedPreview(playWhenReady: Boolean, reason: Int): Boolean =
   !playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS
 
+// The interruption callback has already picked the exact cue and started decoding its still.
+// A final audio timestamp can arrive later. Pause and release must keep that same picture.
+internal val Player.holdingForAudio: Boolean
+  get() = playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS
+
 // The still renderer uses exact microsecond cues. Media3 reports only whole milliseconds.
 internal fun retainedPreviewPositionUs(
   cueUs: Long, clockMs: Long, wantedPlayback: Boolean, playbackState: Int, durationUs: Long
