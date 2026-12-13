@@ -1,5 +1,5 @@
 // Resolve fixtures through the same mobile template, clip binding, trim and caption APIs as the editor.
-const { mkdirSync, writeFileSync } = require("node:fs");
+const { mkdirSync, readFileSync, writeFileSync } = require("node:fs");
 const path = require("node:path");
 const root = path.resolve(__dirname, "../../../../..");
 require(require.resolve("tsx/cjs", { paths: [path.join(root, "packages/ui")] }));
@@ -133,6 +133,46 @@ const highRate = createTrimmedClipSource(
   { startFrame: 45, endFrame: 75 },
 );
 writeFileSync(path.join(destination, "shifted-60fps.json"), highRate);
+
+// Model a non-destructive Photos trim. Keep the source GOP, but present only 1.0–2.2 s.
+const edited = readFileSync(path.join(root, "apps/mobile/assets/samples/balcony-after.mp4"));
+function box(type) {
+  const offset = edited.indexOf(type);
+  if (offset < 4 || edited[offset + 4] !== 0) throw new Error(`Expected version 0 ${type} in the balcony fixture`);
+  return offset + 4;
+}
+const duration = (edited.readUInt32BE(box("mvhd") + 12) * 12) / 10;
+const editList = box("elst");
+const oneSecond = edited.readUInt32BE(box("mdhd") + 12);
+edited.writeUInt32BE(duration, box("mvhd") + 16);
+edited.writeUInt32BE(duration, box("tkhd") + 20);
+edited.writeUInt32BE(duration, editList + 8);
+const firstPicture = edited.readUInt32BE(editList + 12);
+edited.writeUInt32BE(firstPicture + oneSecond, editList + 12);
+writeFileSync(path.join(destination, "photos-cut.mp4"), edited);
+writeFileSync(
+  path.join(destination, "photos-cut.json"),
+  createTrimmedClipSource(
+    "photos-cut.mp4",
+    { width: 720, height: 1280, startUs: 0, durationUs: 1_200_000 },
+    { startFrame: 0, endFrame: 36 },
+  ),
+);
+
+// At 24 fps a one-tick trim can fall entirely inside the picture spanning the edit origin.
+const slowClock = (oneSecond * 24) / 30;
+edited.writeUInt32BE(slowClock, box("mdhd") + 12);
+edited.writeUInt32BE(firstPicture + slowClock + Math.round(slowClock * 0.004), editList + 12);
+writeFileSync(path.join(destination, "photos-between.mp4"), edited);
+writeFileSync(
+  path.join(destination, "photos-between.json"),
+  createTrimmedClipSource(
+    "photos-between.mp4",
+    { width: 720, height: 1280, startUs: 0, durationUs: 1_200_000 },
+    { startFrame: 0, endFrame: 1 },
+  ),
+);
+
 for (const [id, startFrame, endFrame] of [
   ["numbered-24fps", 0, 30],
   ["numbered-from-100ms", 3, 9],

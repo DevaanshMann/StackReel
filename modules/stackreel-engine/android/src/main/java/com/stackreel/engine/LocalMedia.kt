@@ -96,12 +96,15 @@ internal object LocalMedia {
       extractor.selectTrack(track)
       extractor.seekTo(target, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
       var best = -1L
-      var preceding = -1L
+      var preceding: Long? = null
       var distance = Long.MAX_VALUE
       var followingSync = false
-      while (extractor.sampleTime >= 0) {
+      // MP4 edit lists can keep keyframes before the visible start. Their negative
+      // timestamps are decoder preroll, so check the track index for end of stream.
+      while (extractor.sampleTrackIndex >= 0) {
+        if (Thread.currentThread().isInterrupted) throw InterruptedException("Reading the frame was cancelled.")
         val pts = extractor.sampleTime
-        if (pts < startUs) preceding = maxOf(preceding, pts)
+        if (pts < startUs && (preceding == null || pts > preceding)) preceding = pts
         if (pts in startUs until endUs) {
           val difference = kotlin.math.abs(pts - target)
           if (difference < distance || difference == distance && pts < best) {
@@ -119,9 +122,8 @@ internal object LocalMedia {
       }
       // A short cut can start and finish inside one source frame. That frame
       // continues to be displayed until the next sample, including across the cut.
-      if (best < 0) best = preceding
-      require(best >= 0) { "The trim contains no playable video frame." }
-      return best
+      if (best >= 0) return best
+      return requireNotNull(preceding) { "The trim contains no playable video frame." }
     } finally {
       extractor.release()
     }
@@ -147,14 +149,14 @@ internal object LocalMedia {
       }
       val packets = mutableListOf<Long>()
       var followingSync = false
-      while (extractor.sampleTime >= 0) {
+      while (extractor.sampleTrackIndex >= 0) {
         if (Thread.currentThread().isInterrupted) throw InterruptedException("Reading the cut was cancelled.")
         val pts = extractor.sampleTime
         if (pts >= endUs && extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) {
           if (followingSync) break
           followingSync = true
         }
-        packets.add(pts)
+        if (pts >= startUs) packets.add(pts)
         if (!extractor.advance()) break
       }
       // With slow or sparse footage the last source picture may cover several output

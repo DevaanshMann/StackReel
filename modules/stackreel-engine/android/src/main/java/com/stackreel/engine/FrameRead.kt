@@ -12,7 +12,9 @@ import java.util.concurrent.TimeoutException
 internal fun <T> readFrameAt(positionMs: Long, timeoutMs: Long = 20_000, request: (Long) -> Future<T>): T {
   val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
   fun read(): T {
-    val future = request(positionMs)
+    // A picture spanning an MP4 edit origin can start before zero. Ask the decoder
+    // for the visible start of that picture, never for a negative seek position.
+    val future = request(positionMs.coerceAtLeast(0))
     try {
       return future.get((deadline - System.nanoTime()).coerceAtLeast(0), TimeUnit.NANOSECONDS)
     } catch (_: TimeoutException) {
