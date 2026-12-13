@@ -59,6 +59,7 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
   private val onPositionChange by EventDispatcher()
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
   private val handler = Handler(Looper.getMainLooper())
+  private val stack = FrameLayout(context)
   private val texture = TextureView(context)
   private val still = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_XY }
   private var surface: Surface? = null
@@ -87,7 +88,6 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
   }
 
   init {
-    val stack = FrameLayout(context)
     stack.addView(texture, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
     stack.addView(still, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
     addView(stack, LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -220,7 +220,7 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
         } else {
           // Overlapping shots use the exact export compositor. Edits use individual decoded
           // frames, so scrubbing, typing and trim gestures do not generate playback movies.
-          val movie = PreviewMovies.prepare(context, input, plan)
+          val movie = stack.withPreviewNotice { PreviewMovies.prepare(context, input, plan) }
           ExoPlayer.Builder(context).build().apply {
             setSeekParameters(SeekParameters.EXACT)
             setMediaItem(MediaItem.fromUri(Uri.fromFile(movie)), positionUs / 1000)

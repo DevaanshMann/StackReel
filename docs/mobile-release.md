@@ -18,9 +18,19 @@ Before the Android streak, a separate 1.2-second source trimmed with AVFoundatio
 
 On both upgraded apps, **Studio → Help** showed local notices and opened external links without submitting a report. A simulated storage failure during a draft write left no partial project, and the same clips imported after retry. The Android release APK had no camera, microphone, media library, external storage or overlay permissions.
 
-The initial five iOS first-responsive-frame measurements averaged 2.86 seconds. Five Android Activity launches had a median of 2.63 seconds. These measure different milestones under shared host load. The two-second physical-device target, sustained encoding on real hardware, phone calls, cloud-only media, actual disk exhaustion and team-signed distribution remain open.
+The initial five iOS first-responsive-frame measurements averaged 2.86 seconds. Five Android Activity launches had a median of 2.63 seconds. These measure different milestones under shared host load.
 
 [iOS Help](ios-help.jpg) · [Licenses](ios-notices.jpg) · [Android Help](android-help.jpg) · [Failed Photos cut](android-photos-before.jpg) · [Same draft after upgrade](android-photos-ready.jpg)
+
+### Redmi Note 9 Pro, Android 12
+
+On `6784502`, the first captured Studio screen to MP4 ready took **108.61 seconds**. The edit changed the bottom caption at five seconds and moved the second shot’s source window to 1.03–5.53 seconds. The share sheet opened. One saved 1080 × 1920 movie played through all 240 frames at 30 fps. The five-second picture matched the preview with 0.99563 luminance correlation. Another 50 exports reached Share in the same process over 26 minutes 14.5 seconds, with a median of 27.316 seconds each. Only the first saved movie was independently decoded.
+
+After upgrading to `145b38c`, all five cold launches accepted a Continue editing tap sent 1.65–1.66 seconds after launch. Each opened the right draft. The test measured when a tap worked. The first drawn frame was not timed. Cancelling a new export and killing the app during another both left the previous Share action available. A retry reached MP4 ready after a trip to the background. Android memory warnings in the editor and in the background during Trim preserved the selected shot, caption and return to 0:05.0 after Cancel.
+
+The Android 16 emulator separately exercised both native preview players against a competing audio owner. Transient loss held the clock and allowed automatic resume. Pausing during the interruption prevented resume. Lasting loss required another Play. Android 11 and later build the pinned Expo media library from source to check completed writes before publication. Its transaction tests simulate full storage, short writes, cancellation, failed publication and filename collisions. Recheck the patch and run `:expo-media-library:testDebugUnitTest` when upgrading Expo.
+
+Physical iPhone startup and endurance, real phone calls, cloud-only media, actual disk exhaustion and team-signed distribution remain open.
 
 ## Balcony in bloom
 
