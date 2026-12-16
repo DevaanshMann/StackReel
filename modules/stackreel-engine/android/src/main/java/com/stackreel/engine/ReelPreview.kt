@@ -199,7 +199,7 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
           // seeks must start from that same confirmed position.
           releasePlayback()
           positionUs = lastShownUs
-          seek.reject("ERR_PREVIEW_SEEK", error.cause?.message ?: error.message, error)
+          seek.reject("ERR_PREVIEW_SEEK", renderErrorMessage(error), error)
           if (target != lastShownUs) showFrame()
         } else failure(error, recoverable = true)
       }
@@ -313,7 +313,7 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
     positionUs = retainedPreviewPositionUs(positionUs, current.currentPosition, wantedPlayback, current.playbackState, durationUs)
   }
   private fun failure(error: Exception, recoverable: Boolean = false) = onError(mapOf(
-    "message" to (error.cause?.message ?: error.message ?: "Preview unavailable."),
+    "message" to (renderErrorMessage(error) ?: "Preview unavailable."),
     "recoverable" to recoverable
   ))
 

@@ -6,6 +6,7 @@ import android.util.Log
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
+import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.nio.channels.Channels
 
@@ -39,7 +40,7 @@ internal class RenderScratch(private val directory: File) : Closeable {
     val start = bytes
     target.seek(start)
     target.writeInt(0)
-    check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, Channels.newOutputStream(target.channel)))
+    bitmap.writeRenderPng(Channels.newOutputStream(target.channel))
     val end = target.filePointer
     target.seek(start)
     target.writeInt((end - start - 4).toInt())
@@ -65,4 +66,21 @@ internal class RenderScratch(private val directory: File) : Closeable {
       file = null
     }
   }
+}
+
+// Bitmap.compress can swallow the stream's IOException and return false. Preserve
+// the first failed write so the editor can explain how to recover.
+internal fun Bitmap.writeRenderPng(output: OutputStream) {
+  var failure: IOException? = null
+  val stream = object : OutputStream() {
+    override fun write(value: Int) = write(byteArrayOf(value.toByte()), 0, 1)
+    override fun write(buffer: ByteArray, offset: Int, length: Int) {
+      if (failure != null) return
+      try { output.write(buffer, offset, length) }
+      catch (error: IOException) { failure = error }
+    }
+  }
+  val saved = compress(Bitmap.CompressFormat.PNG, 100, stream)
+  failure?.let { throw it }
+  if (!saved) throw IOException("Could not save a temporary video frame.")
 }

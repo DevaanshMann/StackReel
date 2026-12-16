@@ -209,7 +209,7 @@ type Feedback = {
   kind: "error" | "status";
   message: string;
   slotId?: string;
-  scope?: "music" | "history" | "framing" | "relink";
+  scope?: "music" | "history" | "framing" | "relink" | "export";
 };
 
 const homeTabs = [
@@ -1230,8 +1230,10 @@ export default function App() {
       }
     } catch (cause) {
       if (isCurrentOperation(job)) {
-        if (job.cancelling) setFeedback({ kind: "status", message: "Export cancelled." });
-        else setFeedback({ kind: "error", message: errorMessage("Couldn’t export the MP4.", cause) });
+        // Android may evict the earlier cached movie while a low-space retry runs.
+        if (outputUri) hasExportFile(outputUri);
+        if (job.cancelling) setFeedback({ kind: "status", scope: "export", message: "Export cancelled." });
+        else setFeedback({ kind: "error", scope: "export", message: errorMessage("Couldn’t export the MP4.", cause) });
       }
     } finally {
       finish(job, activity);

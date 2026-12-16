@@ -4,16 +4,32 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.io.IOException
+import java.io.OutputStream
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 class RenderScratchTest {
+  @Test fun failedFrameWritesKeepTheOriginalStorageError() {
+    val frame = Bitmap.createBitmap(8, 12, Bitmap.Config.ARGB_8888)
+    val full = IOException("No space left on device")
+    try {
+      val output = object : OutputStream() {
+        override fun write(value: Int): Unit = throw full
+      }
+      assertSame(full, assertThrows(IOException::class.java) { frame.writeRenderPng(output) })
+    } finally {
+      frame.recycle()
+    }
+  }
+
   @Test fun concurrentRendersKeepTheirOwnPicturesWithoutLeavingNamedFiles() {
     val cache = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
     val directory = File(cache, "scratch-test-${UUID.randomUUID()}").apply { check(mkdir()) }

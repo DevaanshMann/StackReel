@@ -3,6 +3,7 @@ import { errorMessage, previewMessage } from "../src/error-message";
 
 it.each([
   Object.assign(new Error("Could not write"), { code: "ENOSPC" }),
+  new Error("No space left on device."),
   new Error("Error Domain=NSCocoaErrorDomain Code=640"),
   "Error Domain=NSPOSIXErrorDomain Code=28",
   "You can’t save the file “clip.mp4” because the volume “New” is out of space.",
