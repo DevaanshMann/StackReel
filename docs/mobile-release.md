@@ -5,6 +5,16 @@
 | iOS      | Template and multi-clip footage editing             | Passed the sample, blank-template and original-footage journeys on iPhone 17. The measured runs and decoded files are described below. |
 | Android  | Shared editor and native preview, import and export | Passed sample, blank-template and original-footage first exports on Pixel 7. Android 10 folder saving has its own result below.        |
 
+## Export recovery on December 16, 2026
+
+On a Pixel 7 emulator running Android 16, a second Balcony export with 2,296 KiB available on the data volume showed “Check failed” alongside “MP4 ready” on `40069b8`. At the same free space, the [updated export screen](android-storage-recovery.jpg) explained how to free space and offered **Export again**. The previous MP4 kept its SHA-256 digest. No partial export remained. After freeing space, the same process finished a retry in 62.55 seconds. All 240 decoded pictures matched the original, and the movie played through eight seconds.
+
+Saving to Photos with 3,292 KiB free published no movie. After space was restored, Photos contained one byte-identical MP4. The project reopened with Share available after a cold launch. Cancelling a retry with the earlier movie temporarily moved out of the cache hid both Share and Save. Separate Android tests rejected truncated folder saves from file and stream providers before publishing them.
+
+The upgraded Redmi Note 9 Pro reopened **Balcony in bloom 2**. Cancel showed **Previous MP4** with Share and Save available. Retry restored **MP4 ready** in 30.91 seconds. The iPhone 17 simulator preserved the previous movie across two cancellations and opened the native share sheet for the completed retry. Both iPhone movies decoded all 240 frames.
+
+A separate Android 16 emulator on `40069b8` received two simulated calls. During playback the picture and music paused at 0:07.6 and resumed after hang-up. During export the phone rang for 7.3 seconds. The same process finished the export, all 240 frames decoded and both audio channels matched the Daybreak reference sample for sample.
+
 ## Beta checks on December 13, 2026
 
 The endurance runs used the starting release at `bc768d0`. Each platform kept a single app process alive through 50 completed exports. Separate checks after the streak cancelled an active export, retried it and sent the app to the background during another export.
@@ -34,7 +44,7 @@ The [iPhone simulator](ios-export-progress.jpg) reported measured progress, then
 
 The Android 16 emulator separately exercised both native preview players against a competing audio owner. Transient loss held the clock and allowed automatic resume. Pausing during the interruption prevented resume. Lasting loss required another Play. Android 11 and later build the pinned Expo media library from source to check completed writes before publication. Its transaction tests simulate full storage, short writes, cancellation, failed publication and filename collisions. Recheck the patch and run `:expo-media-library:testDebugUnitTest` when upgrading Expo.
 
-Physical iPhone startup and endurance, real phone calls, cloud-only media, actual disk exhaustion and team-signed distribution remain open.
+Physical iPhone startup and endurance, real phone calls, cloud-only media, full storage on physical devices and team-signed distribution remain open.
 
 ## Balcony in bloom
 
