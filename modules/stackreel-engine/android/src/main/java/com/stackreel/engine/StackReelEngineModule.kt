@@ -127,7 +127,7 @@ class StackReelEngineModule : Module() {
     job.scratch.close()
     ReelPreview.endExport()
     job.output.workingFile.delete()
-    job.promise.reject("ERR_EXPORT_FAILED", error.cause?.message ?: error.message, error)
+    job.promise.reject("ERR_EXPORT_FAILED", renderErrorMessage(error), error)
   }
 
   private fun cancel(id: String) {

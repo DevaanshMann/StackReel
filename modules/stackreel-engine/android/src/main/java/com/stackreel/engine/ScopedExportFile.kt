@@ -93,6 +93,9 @@ internal object ScopedExportFile {
         output.use { input.copyTo(it, 64 * 1024) }
       }
       check(copied == expected) { "The cached export changed while saving." }
+      if (!matchesLength(resolver, temp, expected)) {
+        throw IOException("The saved video is incomplete. Free up space or choose another folder.")
+      }
       val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentId)
       val beforeRename = childNames(resolver, children)
       val name = availableName(beforeRename.values, baseName)
@@ -138,6 +141,26 @@ internal object ScopedExportFile {
           .also { it.addSuppressed(cleanup) }
       }
       throw failure
+    }
+  }
+
+  // A provider can accept every write but retain fewer bytes. Check the closed file before publishing it.
+  private fun matchesLength(resolver: ContentResolver, uri: Uri, expected: Long): Boolean {
+    val file = resolver.openAssetFileDescriptor(uri, "r") ?: throw IOException("Could not verify the saved video.")
+    file.use {
+      val length = it.length
+      if (length >= 0) return length == expected
+      // Streaming providers may expose no length. Stop as soon as the file exceeds the source.
+      it.createInputStream().use { input ->
+        val buffer = ByteArray(64 * 1024)
+        var total = 0L
+        while (total <= expected) {
+          val count = input.read(buffer)
+          if (count == -1) break
+          total += count
+        }
+        return total == expected
+      }
     }
   }
 

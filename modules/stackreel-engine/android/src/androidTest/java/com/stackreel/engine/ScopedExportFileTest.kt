@@ -13,6 +13,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.File
+import java.io.IOException
 
 class ScopedExportFileTest {
   private lateinit var context: Context
@@ -39,6 +40,39 @@ class ScopedExportFileTest {
   }
 
   private fun save() = ScopedExportFile.saveToTree(context, source, tree, "Export")
+
+  @Test fun shortSaveKeepsThePreviousMovieAndCanBeRetried() {
+    val existing = provider.createDocument(provider.rootId, "video/mp4", "Export.mp4")
+    val original = byteArrayOf(8, 6, 4, 2)
+    provider.document(existing).file.writeBytes(original)
+    provider.storedPrefix = source.readBytes().dropLast(1).toByteArray()
+
+    val error = assertThrows(IOException::class.java) { save() }
+    assertTrue(error.message.orEmpty().contains("incomplete"))
+    assertEquals(1, provider.writeOpens)
+    assertEquals(0, provider.renames)
+    assertEquals(setOf(existing), provider.documents.keys)
+    assertArrayEquals(original, provider.document(existing).file.readBytes())
+
+    provider.storedPrefix = null
+    val saved = provider.document(DocumentsContract.getDocumentId(Uri.parse(save())))
+    assertEquals("Export (1).mp4", saved.name)
+    assertArrayEquals(source.readBytes(), saved.file.readBytes())
+    assertArrayEquals(original, provider.document(existing).file.readBytes())
+  }
+
+  @Test fun streamingProviderWithoutLengthMustReturnTheWholeMovie() {
+    provider.streamReads = true
+    provider.storedPrefix = source.readBytes().dropLast(1).toByteArray()
+    assertThrows(IOException::class.java) { save() }
+    assertEquals(0, provider.renames)
+    assertTrue(provider.documents.isEmpty())
+
+    provider.storedPrefix = null
+    val saved = provider.document(DocumentsContract.getDocumentId(Uri.parse(save())))
+    assertArrayEquals(source.readBytes(), saved.file.readBytes())
+    assertEquals(1, provider.renames)
+  }
 
   @Test fun renameThatKeepsTemporaryMimeFailsAndRemovesOnlyTheCreatedDocument() {
     val existing = provider.createDocument(provider.rootId, "video/mp4", "Export.mp4")

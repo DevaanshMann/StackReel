@@ -2,6 +2,7 @@ package com.stackreel.engine
 
 import android.database.Cursor
 import android.database.MatrixCursor
+import android.net.Uri
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
@@ -23,6 +24,8 @@ class ExportTestDocumentsProvider : DocumentsProvider() {
   var keepsMimeOnRename = false
   var nameAssignedOnRename: String? = null
   var delayRenamedChildInListing = false
+  var storedPrefix: ByteArray? = null
+  var streamReads = false
   private var unlistedId: String? = null
   var writeOpens = 0
     private set
@@ -42,6 +45,8 @@ class ExportTestDocumentsProvider : DocumentsProvider() {
     keepsMimeOnRename = false
     nameAssignedOnRename = null
     delayRenamedChildInListing = false
+    storedPrefix = null
+    streamReads = false
     unlistedId = null
   }
 
@@ -74,7 +79,7 @@ class ExportTestDocumentsProvider : DocumentsProvider() {
           Document.COLUMN_DOCUMENT_ID -> id
           Document.COLUMN_DISPLAY_NAME -> entry?.name ?: "Export tests"
           Document.COLUMN_MIME_TYPE -> entry?.mime ?: Document.MIME_TYPE_DIR
-          Document.COLUMN_SIZE -> entry?.file?.length()
+          Document.COLUMN_SIZE -> if (streamReads) null else entry?.file?.length()
           Document.COLUMN_FLAGS -> if (root) Document.FLAG_DIR_SUPPORTS_CREATE else
             Document.FLAG_SUPPORTS_WRITE or Document.FLAG_SUPPORTS_RENAME or
               (if (entry?.canDelete == true) Document.FLAG_SUPPORTS_DELETE else 0)
@@ -96,8 +101,22 @@ class ExportTestDocumentsProvider : DocumentsProvider() {
   }
 
   override fun openDocument(documentId: String, mode: String, signal: CancellationSignal?): ParcelFileDescriptor {
-    if ('w' in mode) writeOpens++
-    return ParcelFileDescriptor.open(document(documentId).file, ParcelFileDescriptor.parseMode(mode))
+    val entry = document(documentId)
+    if ('w' in mode) {
+      writeOpens++
+      storedPrefix?.let {
+        // Simulate a short save without reporting an error to the writer.
+        entry.file.writeBytes(it)
+        return ParcelFileDescriptor.open(File("/dev/null"), ParcelFileDescriptor.MODE_WRITE_ONLY)
+      }
+    } else if (streamReads) {
+      return openPipeHelper(Uri.EMPTY, entry.mime, null, Unit) { pipe, _, _, _, _ ->
+        ParcelFileDescriptor.AutoCloseOutputStream(pipe).use { output ->
+          entry.file.inputStream().use { it.copyTo(output) }
+        }
+      }
+    }
+    return ParcelFileDescriptor.open(entry.file, ParcelFileDescriptor.parseMode(mode))
   }
 
   override fun renameDocument(documentId: String, displayName: String): String {

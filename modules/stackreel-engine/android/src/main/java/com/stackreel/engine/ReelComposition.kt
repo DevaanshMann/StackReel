@@ -473,7 +473,7 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
     try {
       // The inspector may share this bitmap with another request for the same picture.
       val bitmap = frame()
-      temporary.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+      temporary.outputStream().use { bitmap.writeRenderPng(it) }
       check(temporary.renameTo(target) || target.isFile)
     } finally {
       temporary.delete()

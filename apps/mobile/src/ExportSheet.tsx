@@ -16,7 +16,7 @@ type ExportSheetProps = {
   resolution?: SingleClipResolution | undefined;
   outputUri: string | null;
   operation: { kind: "export"; progress: number; cancelling: boolean } | { kind: "share" | "save" } | null;
-  feedback: { kind: "status" | "error"; message: string } | null;
+  feedback: { kind: "status" | "error"; message: string; scope?: string } | null;
   onClose: () => void;
   onResolution: (resolution: SingleClipResolution) => void;
   onExport: () => void;
@@ -46,6 +46,7 @@ export function ExportSheet({
   const busy = operation !== null;
   const saveDestination = saveToFolder ? "folder" : "Photos";
   const rendering = operation?.kind === "export";
+  const previous = feedback?.scope === "export";
   const posterUri = rendering ? null : outputUri;
   const longestSide = Math.max(width, height);
   const wasRendering = useRef(rendering);
@@ -162,15 +163,15 @@ export function ExportSheet({
             <View style={styles.controls}>
               {outputUri !== null && (
                 <>
-                  <Text accessibilityRole="header" style={styles.ready}>
-                    MP4 ready
+                  <Text accessibilityRole="header" style={previous ? styles.label : styles.ready}>
+                    {previous ? "Previous MP4" : "MP4 ready"}
                   </Text>
                   <Action
                     testID="export-sheet-share"
                     label={operation?.kind === "share" ? "Sharing…" : "Share MP4"}
                     disabled={busy}
                     onPress={onShare}
-                    primary
+                    primary={!previous}
                   />
                   <Action
                     testID="export-sheet-save"
@@ -185,7 +186,7 @@ export function ExportSheet({
                 label={outputUri ? "Export again" : "Export MP4"}
                 onPress={onExport}
                 disabled={busy}
-                primary={!outputUri}
+                primary={!outputUri || previous}
               />
             </View>
           )}
