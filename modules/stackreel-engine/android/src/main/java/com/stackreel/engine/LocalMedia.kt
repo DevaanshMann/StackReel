@@ -89,6 +89,35 @@ internal object LocalMedia {
     return last - start + interval
   }
 
+  fun hasReorderedAvc(file: File, startUs: Long, endUs: Long): Boolean {
+    val extractor = MediaExtractor()
+    try {
+      extractor.setDataSource(file.path)
+      val track = (0 until extractor.trackCount).firstOrNull {
+        extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_VIDEO_AVC
+      } ?: return false
+      extractor.selectTrack(track)
+      extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+      var previous = Long.MIN_VALUE
+      var followingSync = false
+      while (extractor.sampleTrackIndex >= 0) {
+        if (Thread.currentThread().isInterrupted) throw InterruptedException("Checking playback was cancelled.")
+        val pts = extractor.sampleTime
+        if (pts < previous) return true
+        // An out-of-range reference picture can precede the last retained B-frames.
+        if (pts >= endUs && extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) {
+          if (followingSync) break
+          followingSync = true
+        }
+        previous = pts
+        if (!extractor.advance()) break
+      }
+      return false
+    } finally {
+      extractor.release()
+    }
+  }
+
   /** Match the compositor's nearest retained source sample; a tie selects the earlier one. */
   fun videoFrame(file: File, requestedUs: Long, startUs: Long, endUs: Long): Long {
     val target = requestedUs.coerceIn(startUs, endUs - 1)

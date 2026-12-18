@@ -14,6 +14,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.effect.CanvasOverlay
 import androidx.media3.effect.OverlayEffect
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
@@ -189,7 +190,7 @@ class GalleryRenderTest {
     return Color.alpha(c) > 200 && minOf(Color.red(c), Color.green(c), Color.blue(c)) > 205
   }
 
-  private fun videoTimes(file: File): List<Long> {
+  private fun videoTimes(file: File, inDecodeOrder: Boolean = false): List<Long> {
     val extractor = MediaExtractor()
     try {
       extractor.setDataSource(file.path)
@@ -201,7 +202,7 @@ class GalleryRenderTest {
         times.add(extractor.sampleTime)
         extractor.advance()
       }
-      return times.sorted()
+      return if (inDecodeOrder) times else times.sorted()
     } finally {
       extractor.release()
     }
@@ -644,6 +645,28 @@ class GalleryRenderTest {
     File(directory, "frame-numbers.txt").writeText("Source $expected\nExport $exportFrames\nPaused $previewFrames\n")
     assertEquals("Decoded source indices on the 30 fps export", expected, exportFrames)
     assertEquals("Decoded paused and exported indices on all 30 ticks", exportFrames, previewFrames)
+  }
+
+  @Test fun reorderedAvcPicturesKeepTheirPresentationOrderAfterAOneFrameTrim() {
+    // AVFoundation H.264 High, 30 fps. The five bands encode the picture index, low bit first.
+    val source = asset("numbered-b-frames.mp4")
+    val packets = videoTimes(source, inDecodeOrder = true)
+    assertTrue("Fixture needs reordered presentation times: $packets", packets.zipWithNext().any { (a, b) -> a > b })
+    val plan = reel("numbered-trim-first", 270, mapOf("numbered.mp4" to source))
+    assertTrue(LocalMedia.hasReorderedAvc(source, 33_333, 1_000_000))
+    val mime = MediaFormat.MIMETYPE_VIDEO_AVC
+    val available = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, false, false).map { it.name }
+    val eligible = reelDecoders.getDecoderInfos(mime, false, false).map { it.name }
+    assertEquals("Keep healthy fallback order", available - "c2.goldfish.h264.decoder", eligible)
+    assertEquals("Only affected players need a playback movie", "c2.goldfish.h264.decoder" !in available, plan.directPlayback)
+    val first = runBlocking { ReelStill(context, plan).render(0) }
+    assertEquals("First retained picture at the paused cut", 1, sourceFrameNumber(first))
+    val playback = runBlocking { withContext(Dispatchers.Main) { PreviewMovies.prepare(context, source.path, plan) } }
+    for (movie in listOf(export(plan), playback)) {
+      verifyCadence(movie, 29)
+      val pictures = videoTimes(movie).map { sourceFrameNumber(frame(movie, it)) }
+      assertEquals("Pictures after trimming frame zero in ${movie.name}", (1 until 30).toList(), pictures)
+    }
   }
 
   @Test fun directContainAndCoverShowTheAuthoredCanvasOnThePlaybackSurface() {

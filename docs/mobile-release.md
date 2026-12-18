@@ -5,6 +5,16 @@
 | iOS      | Template and multi-clip footage editing             | Passed the sample, blank-template and original-footage journeys on iPhone 17. The measured runs and decoded files are described below. |
 | Android  | Shared editor and native preview, import and export | Passed sample, blank-template and original-footage first exports on Pixel 7. Android 10 folder saving has its own result below.        |
 
+## Android frame order on December 17, 2026
+
+Import two numbered H.264 clips, trim one frame from Harbor, add a caption and move Garden first. At 0:05 the [paused editor](android-cut-preview.jpg) shows Harbor 001. On a Pixel 7 emulator running Android 16, the [original export](android-cut-original.jpg) from `4e14905` showed 002. Only 21 of 269 pictures matched the timeline even though all timestamps were correct.
+
+After reopening the same draft and choosing **Export again**, the [new MP4](android-cut-export.jpg) showed Garden 000–149 followed by Harbor 001–119. All 269 pictures matched at 30 fps. “First light, last shot” appeared on all 119 Harbor pictures and none of Garden. Existing MP4s need a new export to receive the correction.
+
+The editor recording went from three backward steps to zero. On this emulator the first change in the counter took 2.30 seconds after the Pause icon appeared, up from 0.73 seconds. The extra preparation applies to reordered footage on the affected decoder. Other devices keep direct playback for ordinary cuts.
+
+The same test pass exposed a compression issue in the 720p Balcony dissolve on both the earlier build and the decoder fix. At 3.70 seconds, the incoming shot contributed about 60% of the measured picture against an intended 67%. A 5 Mbps minimum raised that to 68% and reduced the worst deviation across ten samples from 6.84 to 3.62 percentage points. The eight-second 720p file grew from 4.31 to 5.51 MB. The 1080p video packets were unchanged.
+
 ## Export recovery on December 16, 2026
 
 On a Pixel 7 emulator running Android 16, a second Balcony export with 2,296 KiB available on the data volume showed “Check failed” alongside “MP4 ready” on `40069b8`. At the same free space, the [updated export screen](android-storage-recovery.jpg) explained how to free space and offered **Export again**. The previous MP4 kept its SHA-256 digest. No partial export remained. After freeing space, the same process finished a retry in 62.55 seconds. All 240 decoded pictures matched the original, and the movie played through eight seconds.

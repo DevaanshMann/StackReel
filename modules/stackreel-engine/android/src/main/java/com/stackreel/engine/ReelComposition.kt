@@ -110,11 +110,20 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
   }
 
   // Ordinary footage cuts can play straight from source, including long camera rolls.
-  val directPlayback = videoLanes.size == 1 && videos.isNotEmpty() && transitions.isEmpty() &&
+  private val simpleCuts = videoLanes.size == 1 && videos.isNotEmpty() && transitions.isEmpty() &&
     videos.first().start == 0L && videos.last().end == durationUs &&
     videos.zipWithNext().all { (a, b) -> a.end == b.start } &&
     videos.none { it.getJSONObject("source").getString("afterEnd") == "loop" } &&
     videos.all { holdStart(it) == it.end && it.getLong("fadeInUs") == 0L && it.getLong("fadeOutUs") == 0L && it.f("opacity") == 1f }
+
+  // CompositionPlayer cannot select a different decoder. Only probe the selected
+  // ranges on affected devices, when the editor actually requests playback.
+  val directPlayback by lazy {
+    simpleCuts && (!hasGoldfishAvc || videos.none { layer ->
+      val source = layer.getJSONObject("source")
+      LocalMedia.hasReorderedAvc(file(layer), source.getLong("sourceStartUs"), source.getLong("sourceEndUs"))
+    })
+  }
 
   fun build(direct: Boolean = false, scratch: RenderScratch? = null): Composition {
     // Media3 uses the primary stream for frame timestamps. A small invisible image supplies
