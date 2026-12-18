@@ -183,6 +183,7 @@ writeFileSync(
 
 for (const [id, startFrame, endFrame] of [
   ["numbered-24fps", 0, 30],
+  ["numbered-trim-first", 1, 30],
   ["numbered-from-100ms", 3, 9],
   ["numbered-between-samples", 14, 15],
 ]) {

@@ -15,6 +15,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.Size
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.transformer.CompositionPlayer
@@ -222,14 +223,17 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
     if (playbackJob?.isActive == true) return
     playbackJob = scope.launch {
       try {
-        val value: Player = if (plan.directPlayback) {
-          val composition = runInterruptible(Dispatchers.IO) { plan.build(direct = true) }
+        val composition = runInterruptible(Dispatchers.IO) {
+          if (plan.directPlayback) plan.build(direct = true) else null
+        }
+        val value: Player = if (composition != null) {
           plan.directPlayer().apply { setComposition(composition, positionUs / 1000) }
         } else {
-          // Overlapping shots use the exact export compositor. Edits use individual decoded
-          // frames, so scrubbing, typing and trim gestures do not generate playback movies.
+          // Overlaps and reordered footage on affected decoders use the export compositor.
+          // Scrubbing, typing and trim gestures still use individual decoded frames.
           val movie = stack.withPreviewNotice { PreviewMovies.prepare(context, input, plan) }
-          ExoPlayer.Builder(context).build().apply {
+          val renderers = DefaultRenderersFactory(context).setMediaCodecSelector(reelDecoders)
+          ExoPlayer.Builder(context, renderers).build().apply {
             setSeekParameters(SeekParameters.EXACT)
             setMediaItem(MediaItem.fromUri(Uri.fromFile(movie)), positionUs / 1000)
           }
