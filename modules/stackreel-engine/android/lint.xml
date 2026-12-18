@@ -1,0 +1,6 @@
+<lint>
+    <!-- The Android engine pins Media3 and tests its decoder and composition APIs on device. -->
+    <issue id="UnsafeOptInUsageError">
+        <option name="opt-in" value="androidx.media3.common.util.UnstableApi,androidx.media3.common.util.ExperimentalApi" />
+    </issue>
+</lint>

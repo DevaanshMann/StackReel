@@ -13,6 +13,8 @@ After reopening the same draft and choosing **Export again**, the [new MP4](andr
 
 The editor recording went from three backward steps to zero. On this emulator the first change in the counter took 2.30 seconds after the Pause icon appeared, up from 0.73 seconds. The extra preparation applies to reordered footage on the affected decoder. Other devices keep direct playback for ordinary cuts.
 
+The same test pass exposed a compression issue in the 720p Balcony dissolve on both the earlier build and the decoder fix. At 3.70 seconds, the incoming shot contributed about 60% of the measured picture against an intended 67%. A 5 Mbps minimum raised that to 68% and reduced the worst deviation across ten samples from 6.84 to 3.62 percentage points. The eight-second 720p file grew from 4.31 to 5.51 MB. The 1080p video packets were unchanged.
+
 ## Export recovery on December 16, 2026
 
 On a Pixel 7 emulator running Android 16, a second Balcony export with 2,296 KiB available on the data volume showed “Check failed” alongside “MP4 ready” on `40069b8`. At the same free space, the [updated export screen](android-storage-recovery.jpg) explained how to free space and offered **Export again**. The previous MP4 kept its SHA-256 digest. No partial export remained. After freeing space, the same process finished a retry in 62.55 seconds. All 240 decoded pictures matched the original, and the movie played through eight seconds.
