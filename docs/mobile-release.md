@@ -5,6 +5,18 @@
 | iOS      | Template and multi-clip footage editing             | Passed the sample, blank-template and original-footage journeys on iPhone 17. The measured runs and decoded files are described below. |
 | Android  | Shared editor and native preview, import and export | Passed sample, blank-template and original-footage first exports on Pixel 7. Android 10 folder saving has its own result below.        |
 
+## Android Files transfers on December 20, 2026
+
+On a Pixel 7 emulator running Android 16, choose **New reel → Files** and select a six-second MP4 from a local test provider. The provider advertised 686,755 bytes and stopped after 343,377. On `d33530b` the editor saved the incomplete movie as a draft. After a cold launch the draft still opened, but [export failed](android-files-broken-export.jpg).
+
+The [updated picker](android-files-interrupted.jpg) rejected the short transfer. It also rejected a stream with no declared length that reported a read error and a stream that reported an error after delivering all expected bytes. Selecting a complete movie followed by a failed one left the existing drafts and cached export unchanged. No part of that selection remained in the picker cache.
+
+A ten-second transfer previously blocked the screen and skipped 601 frames. [Studio now stays responsive](android-files-waiting.jpg). Cancel returned control immediately. A new selection with no declared size opened before the cancelled provider finished. Its six-second export played through all 180 frames and remained shareable after a cold launch. The cancelled transfer's temporary copy disappeared when the provider returned.
+
+After a successful two-clip retry, add music from Files and export. Attempt to replace the music and then the first shot with interrupted streams. Both attempts preserved the saved timeline, soundtrack and exact bytes of the cached export. The project reopened with Share available. The MP4 played through all 360 pictures with a non-silent soundtrack.
+
+The test provider exercised Android's system picker locally. A silent short stream with no reliable length or error cannot be detected by the transfer check. Reimport previously incomplete files from a complete local copy. When upgrading Expo, recheck the Android patch against the provider and run `:expo-document-picker:testDebugUnitTest`.
+
 ## Android frame order on December 17, 2026
 
 Import two numbered H.264 clips, trim one frame from Harbor, add a caption and move Garden first. At 0:05 the [paused editor](android-cut-preview.jpg) shows Harbor 001. On a Pixel 7 emulator running Android 16, the [original export](android-cut-original.jpg) from `4e14905` showed 002. Only 21 of 269 pictures matched the timeline even though all timestamps were correct.

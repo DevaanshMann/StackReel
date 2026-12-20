@@ -119,6 +119,7 @@ jobs:
             :app:processReleaseManifestForPackage \
             :stackreel-engine:generateReelRenderCases \
             :stackreel-engine:compileDebugKotlin \
+            :expo-document-picker:testDebugUnitTest \
             :expo-media-library:testDebugUnitTest \
             :stackreel-engine:testDebugUnitTest \
             :stackreel-engine:compileDebugAndroidTestKotlin

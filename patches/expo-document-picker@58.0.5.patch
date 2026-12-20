@@ -1,0 +1,329 @@
+diff --git a/android/build.gradle b/android/build.gradle
+index fc3393348a237519b9690ded74c2129b1896c90e..dffcd66074d71af55ac2eb8a2b3c9f7c4538770d 100644
+--- a/android/build.gradle
++++ b/android/build.gradle
+@@ -15,6 +15,7 @@ android {
+ }
+ 
+ dependencies {
++  testImplementation 'junit:junit:4.13.2'
+   api "androidx.annotation:annotation:1.0.0"
+   api 'commons-io:commons-io:2.6'
+ }
+diff --git a/android/src/main/java/expo/modules/documentpicker/DocumentCopies.kt b/android/src/main/java/expo/modules/documentpicker/DocumentCopies.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..caf21a1d0340b581158c6964e3782b32587fb564
+--- /dev/null
++++ b/android/src/main/java/expo/modules/documentpicker/DocumentCopies.kt
+@@ -0,0 +1,40 @@
++package expo.modules.documentpicker
++
++import java.io.File
++import java.io.IOException
++import java.io.InputStream
++
++/** Hand off the entire selection or discard only this picker's temporary copies. */
++internal inline fun withDocumentCopies(readSelection: (DocumentCopies) -> Unit) {
++  val copies = DocumentCopies()
++  try {
++    readSelection(copies)
++  } catch (error: Exception) {
++    copies.discard(error)
++    throw error
++  }
++}
++
++internal class DocumentCopies {
++  private val files = mutableListOf<File>()
++
++  fun save(target: File, expectedBytes: Long?, open: () -> InputStream?) {
++    if (!target.createNewFile()) throw IOException("The cache file already exists.")
++    files.add(target)
++    // Read through the stream so Android can report a reliable pipe's closeWithError.
++    val copied = (open() ?: throw IOException("Could not open the selected file.")).use { input ->
++      target.outputStream().use { output -> input.copyTo(output, 64 * 1024) }
++    }
++    if (copied == 0L || copied != target.length() || (expectedBytes != null && expectedBytes > 0 && copied != expectedBytes)) {
++      throw IOException("The selected file is incomplete.")
++    }
++  }
++
++  fun discard(error: Exception) {
++    for (file in files) {
++      if (!file.delete() && file.exists()) {
++        error.addSuppressed(IOException("Could not remove a partial document."))
++      }
++    }
++  }
++}
+diff --git a/android/src/main/java/expo/modules/documentpicker/DocumentDetailsReader.kt b/android/src/main/java/expo/modules/documentpicker/DocumentDetailsReader.kt
+index 80e609465c4ef672aab1da545cf03b4c57cf301b..5ade4e6a9a00cef1234c451a33220fef04316941 100644
+--- a/android/src/main/java/expo/modules/documentpicker/DocumentDetailsReader.kt
++++ b/android/src/main/java/expo/modules/documentpicker/DocumentDetailsReader.kt
+@@ -17,7 +17,7 @@ class DocumentDetailsReader(private val context: Context) {
+         val columnIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+         val name = cursor.getString(columnIndex)
+         val size = cursor.getColumnIndex(OpenableColumns.SIZE).let { sizeColumnIndex ->
+-          if (!cursor.isNull(sizeColumnIndex)) {
++          if (sizeColumnIndex >= 0 && !cursor.isNull(sizeColumnIndex)) {
+             cursor.getLong(sizeColumnIndex)
+           } else {
+             null
+diff --git a/android/src/main/java/expo/modules/documentpicker/DocumentPickerModule.kt b/android/src/main/java/expo/modules/documentpicker/DocumentPickerModule.kt
+index 6ee5e2ddbbb46e501f90b8f376e464b5d74b705c..7226f3245423eaaa0a368bbab28a78e10a213b91 100644
+--- a/android/src/main/java/expo/modules/documentpicker/DocumentPickerModule.kt
++++ b/android/src/main/java/expo/modules/documentpicker/DocumentPickerModule.kt
+@@ -4,18 +4,18 @@ import android.app.Activity
+ import android.content.Context
+ import android.content.Intent
+ import android.net.Uri
+-import android.os.Build
+-import android.os.FileUtils
++import android.system.ErrnoException
++import android.system.OsConstants
+ import expo.modules.core.utilities.FileUtilities
+ import expo.modules.kotlin.Promise
+ import expo.modules.kotlin.exception.Exceptions
+-import expo.modules.kotlin.exception.toCodedException
++import expo.modules.kotlin.functions.Queues
+ import expo.modules.kotlin.modules.Module
+ import expo.modules.kotlin.modules.ModuleDefinition
++import kotlinx.coroutines.ensureActive
++import kotlinx.coroutines.launch
+ import org.apache.commons.io.FilenameUtils
+ import java.io.File
+-import java.io.FileNotFoundException
+-import java.io.FileOutputStream
+ 
+ private const val OPEN_DOCUMENT_CODE = 4137
+ 
+@@ -37,8 +37,6 @@ class DocumentPickerModule : Module() {
+         throw DocumentPickerOptionsEmptyListException()
+       }
+ 
+-      pendingPromise = promise
+-      copyToCacheDirectory = options.copyToCacheDirectory
+       val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+         addCategory(Intent.CATEGORY_OPENABLE)
+         putExtra(Intent.EXTRA_ALLOW_MULTIPLE, options.multiple)
+@@ -50,89 +48,52 @@ class DocumentPickerModule : Module() {
+         }
+       }
+       appContext.throwingActivity.startActivityForResult(intent, OPEN_DOCUMENT_CODE)
+-    }
++      pendingPromise = promise
++      copyToCacheDirectory = options.copyToCacheDirectory
++    }.runOnQueue(Queues.MAIN)
+ 
+     OnActivityResult { _, (requestCode, resultCode, intent) ->
+-      if (requestCode != OPEN_DOCUMENT_CODE || pendingPromise == null) {
++      if (requestCode != OPEN_DOCUMENT_CODE) return@OnActivityResult
++      val promise = pendingPromise ?: return@OnActivityResult
++      val copy = copyToCacheDirectory
++      pendingPromise = null
++
++      if (resultCode != Activity.RESULT_OK) {
++        promise.resolve(DocumentPickerResult(canceled = true))
+         return@OnActivityResult
+       }
+ 
+-      val promise = pendingPromise!!
+-
+-      if (resultCode == Activity.RESULT_OK) {
++      // Provider reads can take seconds. A later pick has its own promise and cache files.
++      appContext.backgroundCoroutineScope.launch {
+         try {
+-          if (intent?.clipData != null) {
+-            handleMultipleSelection(intent)
+-          } else {
+-            handleSingleSelection(intent)
++          withDocumentCopies { copies ->
++            val items = intent?.clipData
++            val reader = DocumentDetailsReader(context)
++            val assets = List(items?.itemCount ?: 1) { index ->
++              ensureActive()
++              val uri = (if (items == null) intent?.data else items.getItemAt(index).uri)
++                ?: throw FailedToReadDocumentException()
++              val details = reader.read(uri)
++              if (!copy) return@List details
++
++              val path = FileUtilities.generateOutputPath(
++                context.cacheDir, "DocumentPicker", FilenameUtils.getExtension(details.name)
++              )
++              val target = File(path)
++              copies.save(target, details.size) { context.contentResolver.openInputStream(uri) }
++              details.copy(uri = Uri.fromFile(target))
++            }
++            ensureActive()
++            promise.resolve(DocumentPickerResult(assets = assets))
+           }
+-        } catch (e: Exception) {
+-          promise.reject(e.toCodedException())
+-        }
+-      } else {
+-        promise.resolve(
+-          DocumentPickerResult(canceled = true)
+-        )
+-      }
+-
+-      pendingPromise = null
+-    }
+-  }
+-
+-  private fun copyDocumentToCacheDirectory(documentUri: Uri, name: String): Uri {
+-    val outputFilePath = FileUtilities.generateOutputPath(
+-      context.cacheDir,
+-      "DocumentPicker",
+-      FilenameUtils.getExtension(name)
+-    )
+-    val outputFile = File(outputFilePath)
+-    context.contentResolver.openInputStream(documentUri).use { inputStream ->
+-      inputStream ?: throw FileNotFoundException("InputStream for $documentUri was null.")
+-      FileOutputStream(outputFile).use { outputStream ->
+-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+-          FileUtils.copy(inputStream, outputStream)
+-        } else {
+-          inputStream.copyTo(outputStream)
++        } catch (error: Exception) {
++          val full = generateSequence<Throwable>(error) { it.cause }
++            .any { it is ErrnoException && it.errno == OsConstants.ENOSPC }
++          val message = if (full) "Storage is full. Free up space on your device and try again."
++          else "Files couldn’t finish the transfer. Download the file to your device first."
++          promise.reject("ERR_DOCUMENT_READ", message, error)
+         }
+       }
+     }
+-    return Uri.fromFile(outputFile)
+-  }
+-
+-  private fun handleSingleSelection(intent: Intent?) {
+-    intent?.data?.let { uri ->
+-      val details = readDocumentDetails(uri)
+-      val result = DocumentPickerResult(
+-        assets = listOf(details)
+-      )
+-      pendingPromise?.resolve(result)
+-    } ?: throw FailedToReadDocumentException()
+-  }
+-
+-  private fun handleMultipleSelection(intent: Intent?) {
+-    val count = intent?.clipData?.itemCount ?: 0
+-    val assets = mutableListOf<DocumentInfo>()
+-
+-    for (i in 0 until count) {
+-      val uri = intent?.clipData?.getItemAt(i)?.uri
+-        ?: throw FailedToReadDocumentException()
+-      val document = readDocumentDetails(uri)
+-      assets.add(document)
+-    }
+-
+-    pendingPromise?.resolve(DocumentPickerResult(assets = assets))
+-  }
+-
+-  private fun readDocumentDetails(uri: Uri): DocumentInfo {
+-    val originalDocumentDetails = DocumentDetailsReader(context).read(uri)
+-
+-    val details = if (!copyToCacheDirectory) {
+-      originalDocumentDetails
+-    } else {
+-      val copyPath = copyDocumentToCacheDirectory(uri, originalDocumentDetails.name)
+-      originalDocumentDetails.copy(uri = copyPath)
+-    }
+-
+-    return details
+   }
+ }
+diff --git a/android/src/test/java/expo/modules/documentpicker/DocumentCopiesTest.kt b/android/src/test/java/expo/modules/documentpicker/DocumentCopiesTest.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..d04d1d3eb39dba06755352acf8415ff998346d63
+--- /dev/null
++++ b/android/src/test/java/expo/modules/documentpicker/DocumentCopiesTest.kt
+@@ -0,0 +1,88 @@
++package expo.modules.documentpicker
++
++import java.io.File
++import java.io.IOException
++import java.io.InputStream
++import java.util.concurrent.CancellationException
++import org.junit.Assert.assertArrayEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertSame
++import org.junit.Assert.assertThrows
++import org.junit.Rule
++import org.junit.Test
++import org.junit.rules.TemporaryFolder
++
++class DocumentCopiesTest {
++  @get:Rule val directory = TemporaryFolder()
++  private fun target(name: String) = File(directory.root, name)
++  private val bytes = byteArrayOf(1, 2, 3)
++
++  @Test fun completeAndUnknownLengthsPreserveTheStream() {
++    for (size in listOf(3L, null, -1L, 0L)) {
++      val file = target("movie-$size")
++      withDocumentCopies { it.save(file, size) { bytes.inputStream() } }
++      assertArrayEquals(bytes, file.readBytes())
++    }
++  }
++
++  @Test fun incompleteSelectionRollsBackEarlierCopiesAndLeavesOtherPicksAlone() {
++    val existing = directory.newFile("previous")
++    existing.writeBytes(bytes)
++    for (size in listOf(2L, 4L, 5_000_000_000L)) {
++      assertThrows(IOException::class.java) {
++        withDocumentCopies {
++          it.save(target("first"), 3) { bytes.inputStream() }
++          it.save(target("second"), size) { bytes.inputStream() }
++        }
++      }
++      assertFalse(target("first").exists())
++      assertFalse(target("second").exists())
++      assertArrayEquals(bytes, existing.readBytes())
++    }
++  }
++
++  @Test fun missingAndEmptyStreamsLeaveNoCopies() {
++    for (input in listOf(null, byteArrayOf().inputStream())) {
++      assertThrows(IOException::class.java) {
++        withDocumentCopies { it.save(target("music"), null) { input } }
++      }
++      assertFalse(target("music").exists())
++    }
++  }
++
++  @Test fun errorsAfterTheExpectedBytesStillRejectTheTransfer() {
++    val failure = IOException("Interrupted")
++    val input = object : InputStream() {
++      var written = false
++      override fun read(): Int {
++        if (written) throw failure
++        written = true
++        return 1
++      }
++    }
++    val error = assertThrows(IOException::class.java) {
++      withDocumentCopies { it.save(target("interrupted"), 1) { input } }
++    }
++    assertSame(failure, error)
++    assertFalse(target("interrupted").exists())
++  }
++
++  @Test fun cancellationBeforeHandoffRemovesTheBatch() {
++    assertThrows(CancellationException::class.java) {
++      withDocumentCopies {
++        it.save(target("first"), 3) { bytes.inputStream() }
++        throw CancellationException()
++      }
++    }
++    assertFalse(target("first").exists())
++  }
++
++  @Test fun anExistingFileIsNeverOverwrittenOrDiscarded() {
++    val other = directory.newFile("other")
++    other.writeBytes(bytes)
++    assertThrows(IOException::class.java) {
++      withDocumentCopies { it.save(other, 1) { byteArrayOf(4).inputStream() } }
++    }
++    assertArrayEquals(bytes, other.readBytes())
++  }
++}
