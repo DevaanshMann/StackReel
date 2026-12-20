@@ -47,6 +47,7 @@
     "autolinking": {
       "android": {
         "buildFromSource": [
+          "^expo-document-picker$",
           "^expo-media-library$"
         ]
       }
