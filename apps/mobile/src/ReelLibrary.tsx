@@ -4,6 +4,7 @@ import type { FootageProgress } from "./footage-import";
 import samplePoster from "../assets/samples/balcony-after.jpg";
 import { StudioHelp } from "./StudioHelp";
 import { CoverFrame } from "./ProjectCard";
+import { StudioCover } from "./StudioCover";
 import type { RecentProject } from "./recent-project";
 import { getVideoSlots, mobileTemplates } from "./template-editor";
 import type { MobileTemplate, TemplateVideoSlot } from "./template-editor";
@@ -118,7 +119,16 @@ export function ReelLibrary({
         <View style={styles.featureFrame}>
           {recentProject ? (
             cover ? (
-              <CoverFrame key={JSON.stringify(cover)} {...cover} />
+              <View
+                key={JSON.stringify(cover)}
+                style={StyleSheet.absoluteFill}
+                pointerEvents="none"
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
+              >
+                <CoverFrame {...cover} />
+                {!busy && <StudioCover {...cover} />}
+              </View>
             ) : (
               <Text style={styles.noCover}>{recentProject.summary.status}</Text>
             )
