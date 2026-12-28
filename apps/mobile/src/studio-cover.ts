@@ -14,10 +14,11 @@ export function holdCoverFrame(player: Pick<VideoPlayer, "pause" | "currentTime"
   player.currentTime = seconds * 1000 < ms ? seconds + 0.000001 : seconds;
 }
 
-export function prepareStudioCover(player: CoverPlayer, timeUs: number) {
+export function prepareStudioCover(player: CoverPlayer, timeUs?: number) {
   player.muted = true;
   player.audioMixingMode = "mixWithOthers";
   player.allowsExternalPlayback = false;
   player.bufferOptions = { preferredForwardBufferDuration: 1 };
-  holdCoverFrame(player, timeUs);
+  if (timeUs === undefined) player.pause();
+  else holdCoverFrame(player, timeUs);
 }
