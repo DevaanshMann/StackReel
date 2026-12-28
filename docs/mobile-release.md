@@ -5,6 +5,17 @@
 | iOS      | Template and multi-clip footage editing             | Passed the sample, blank-template and original-footage journeys on iPhone 17. The measured runs and decoded files are described below. |
 | Android  | Shared editor and native preview, import and export | Passed sample, blank-template and original-footage first exports on Pixel 7. Android 10 folder saving has its own result below.        |
 
+## Recent reel in Studio on December 27, 2026
+
+Open **Balcony in bloom**, return to Studio and relaunch the app. The large **Continue editing** card should show the table and railing at 1.90 seconds in the first shot. Tap the picture to reopen the same draft. The entire card remains one button. The smaller thumbnail stays in place while the frame loads or if the source cannot be decoded.
+
+| Device              | Before                                                | After                                    | Brightness correlation with the source frame |
+| ------------------- | ----------------------------------------------------- | ---------------------------------------- | -------------------------------------------- |
+| iPhone 17 simulator | [Enlarged thumbnail](ios-studio-cover-before.jpg)     | [Paused frame](ios-studio-cover.jpg)     | 0.9262 → 0.9985                              |
+| Pixel 7 emulator    | [Enlarged thumbnail](android-studio-cover-before.jpg) | [Paused frame](android-studio-cover.jpg) | 0.8863 → 0.9982                              |
+
+The comparison uses the same central crop of each screenshot and the decoded source. The picture stayed still across paired screenshots on both phones. The Pixel showed the selected frame on five cold launches. Play, fast-forward and rewind left it paused there. Opening the template example handed playback to the example, and closing it restored the still.
+
 ## Incomplete Android media on December 27, 2026
 
 On a Pixel 7 emulator running Android 16, save a copy of the six-second Balcony clip with only the first 343,377 of 686,755 bytes. Android still lists six seconds. On `ef337f3`, Photos and Files both saved the shortened movie as a draft. After a cold launch it opened again and failed at export. A 3,002-byte copy containing just the headers opened a [black preview](android-incomplete-preview.jpg) with Export enabled.
