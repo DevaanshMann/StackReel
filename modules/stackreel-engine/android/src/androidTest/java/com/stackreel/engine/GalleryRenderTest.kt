@@ -507,12 +507,12 @@ class GalleryRenderTest {
       val partial = File(directory, "partial-${complete.name}")
       val bytes = complete.readBytes()
       partial.writeBytes(bytes.copyOf(bytes.size / 2))
-      val error = assertThrows(IllegalArgumentException::class.java) { LocalMedia.probe(partial, video) }
-      assertTrue(error.message.orEmpty().contains("incomplete"))
+      val error = assertThrows(IncompleteMediaException::class.java) { LocalMedia.probe(partial, video) }
+      assertEquals("This file is incomplete. Download a full copy and try again.", error.message)
       val headerSize = bytes.toString(Charsets.ISO_8859_1).indexOf("mdat") - 4
       assertTrue(headerSize > 0)
       partial.writeBytes(bytes.copyOf(headerSize))
-      assertThrows(IllegalArgumentException::class.java) { LocalMedia.probe(partial, video) }
+      assertThrows(IncompleteMediaException::class.java) { LocalMedia.probe(partial, video) }
       assertTrue(LocalMedia.probe(complete, video).getValue("durationUs") > 0)
     }
   }

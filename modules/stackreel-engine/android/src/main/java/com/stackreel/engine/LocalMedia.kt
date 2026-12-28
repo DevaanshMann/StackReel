@@ -11,6 +11,9 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlin.math.roundToInt
 
+internal class IncompleteMediaException :
+  IllegalArgumentException("This file is incomplete. Download a full copy and try again.")
+
 internal object LocalMedia {
   fun file(value: String): File {
     val uri = Uri.parse(value)
@@ -45,7 +48,7 @@ internal object LocalMedia {
       val format = extractor.getTrackFormat(track)
       extractor.selectTrack(track)
       // A metadata-only file may end before even the first media data header.
-      require(extractor.sampleTrackIndex == track) { "This file has no playable samples. Choose a complete copy." }
+      if (extractor.sampleTrackIndex != track) throw IncompleteMediaException()
       val start = extractor.sampleTime.coerceAtLeast(0)
       val reported = format.getLong(MediaFormat.KEY_DURATION)
       val duration = when {

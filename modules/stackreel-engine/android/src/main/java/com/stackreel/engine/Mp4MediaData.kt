@@ -26,7 +26,7 @@ internal fun checkMp4MediaData(file: File) {
       }
       // Never infer a movie just from "mdat" in arbitrary audio or transport stream bytes.
       if (length < header || length > remaining) {
-        require(!movie || type != Mp4Box.TYPE_mdat) { "This file is incomplete. Download a full copy and try again." }
+        if (movie && type == Mp4Box.TYPE_mdat) throw IncompleteMediaException()
         return
       }
       if (type == Mp4Box.TYPE_ftyp || type == Mp4Box.TYPE_moov || type == Mp4Box.TYPE_moof) movie = true

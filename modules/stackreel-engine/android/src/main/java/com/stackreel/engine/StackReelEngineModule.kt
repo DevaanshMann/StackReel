@@ -42,8 +42,8 @@ class StackReelEngineModule : Module() {
         ExportFiles.recover(File(it, "StackReelPlayback"))
       }
     }
-    AsyncFunction("probeVideo") { uri: String -> LocalMedia.probe(LocalMedia.file(uri), true) }
-    AsyncFunction("probeAudio") { uri: String -> LocalMedia.probe(LocalMedia.file(uri), false) }
+    AsyncFunction("probeVideo") { uri: String, promise: Promise -> probe(uri, true, promise) }
+    AsyncFunction("probeAudio") { uri: String, promise: Promise -> probe(uri, false, promise) }
     AsyncFunction("saveExportToDirectory") Coroutine { sourceUri: String, treeUri: String, baseName: String ->
       val context = requireNotNull(appContext.reactContext).applicationContext
       runInterruptible(Dispatchers.IO) { ScopedExportFile.save(context, sourceUri, treeUri, baseName) }
@@ -67,6 +67,15 @@ class StackReelEngineModule : Module() {
         view.seekTo(seconds, promise)
       }.runOnQueue(Queues.MAIN)
       OnViewDestroys { view: ReelPreview -> view.dispose() }
+    }
+  }
+
+  private fun probe(uri: String, video: Boolean, promise: Promise) {
+    try {
+      promise.resolve(LocalMedia.probe(LocalMedia.file(uri), video))
+    } catch (error: IncompleteMediaException) {
+      // A thrown exception adds native function and class names to the import alert.
+      promise.reject("ERR_INCOMPLETE_MEDIA", error.message, error)
     }
   }
 
