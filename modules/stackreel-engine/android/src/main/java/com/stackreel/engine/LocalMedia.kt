@@ -41,8 +41,11 @@ internal object LocalMedia {
         extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith(prefix) == true
       }
       val track = tracks.firstOrNull() ?: error("This file has no ${if (video) "video" else "audio"} track.")
+      checkMp4MediaData(file)
       val format = extractor.getTrackFormat(track)
       extractor.selectTrack(track)
+      // A metadata-only file may end before even the first media data header.
+      require(extractor.sampleTrackIndex == track) { "This file has no playable samples. Choose a complete copy." }
       val start = extractor.sampleTime.coerceAtLeast(0)
       val reported = format.getLong(MediaFormat.KEY_DURATION)
       val duration = when {
