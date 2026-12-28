@@ -1,7 +1,7 @@
 import { darkColors, radius, space } from "@stackreel/ui";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { ComponentRef, ReactNode, Ref } from "react";
-import { AccessibilityInfo, StyleSheet, Text, TextInput, View } from "react-native";
+import { AccessibilityInfo, Platform, StyleSheet, Text, TextInput, View } from "react-native";
 import { textStyles } from "./Screen";
 
 export function CaptionField({
@@ -9,6 +9,7 @@ export function CaptionField({
   labelAction,
   testID,
   inputRef,
+  focusOnOpen = false,
   defaultText,
   maxChars,
   value,
@@ -20,6 +21,7 @@ export function CaptionField({
   labelAction?: ReactNode;
   testID: string;
   inputRef?: Ref<ComponentRef<typeof TextInput>>;
+  focusOnOpen?: boolean;
   defaultText?: string;
   maxChars?: number | undefined;
   value: string;
@@ -27,6 +29,7 @@ export function CaptionField({
   overLimit: boolean;
   onChange: (value: string) => void;
 }) {
+  const [selectOnFocus, setSelectOnFocus] = useState(focusOnOpen && value.length > 0);
   useEffect(() => {
     if (overLimit) AccessibilityInfo.announceForAccessibility(`${label} has a limit of ${maxChars} characters.`);
   }, [label, maxChars, overLimit]);
@@ -43,6 +46,9 @@ export function CaptionField({
       )}
       <TextInput
         ref={inputRef}
+        autoFocus={Platform.OS === "android" && focusOnOpen}
+        selectTextOnFocus={selectOnFocus}
+        onBlur={() => setSelectOnFocus(false)}
         accessibilityLabel={label}
         accessibilityHint={maxChars === undefined ? undefined : `Up to ${maxChars} characters`}
         testID={testID}

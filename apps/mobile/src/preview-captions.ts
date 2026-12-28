@@ -1,5 +1,14 @@
-import { anchorPoint, placementMatrix, rangeContains, transformPoint } from "@stackreel/core";
+import {
+  anchorPoint,
+  multiply,
+  placementMatrix,
+  rangeContains,
+  rotation,
+  transformPoint,
+  translation,
+} from "@stackreel/core";
 import type { Matrix3, Rect, RenderPlan, Size, TextLayer } from "@stackreel/core";
+import { MIN_HIT_TARGET } from "@stackreel/ui";
 
 const singleCaptionIds = ["caption/0"];
 const segmenter =
@@ -143,7 +152,7 @@ export function captionTarget(layer: PreviewCaption, timeUs: number, block: Capt
   }
   const visibleRegions = regions.filter((region) => paintIntersectsCanvas(region, matrix, canvas));
   return visibleRegions.length
-    ? { x: x - ax * size.width, y: y - ay * size.height, ...size, ax, ay, rotationDeg, regions: visibleRegions }
+    ? { x: x - ax * size.width, y: y - ay * size.height, ...size, ax, ay, rotationDeg, matrix, regions: visibleRegions }
     : null;
 }
 
@@ -152,5 +161,46 @@ export function captionsAtTime(layers: readonly PreviewCaption[], timeUs: number
     const size = bounds[layer.id];
     const target = size && captionTarget(layer, timeUs, size, canvas);
     return target ? [{ layer, target }] : [];
+  });
+}
+
+/** Pad the touch surface in screen points without moving the painted caption. */
+export function captionTouchTargets(targets: ReturnType<typeof captionsAtTime>, scale: number) {
+  const minimum = MIN_HIT_TARGET / scale;
+  return targets.map((entry) => {
+    const { target } = entry;
+    const region = target.regions[0]!;
+    // Keep partial typewriter text, transparent insets and wrapped lines precise.
+    if (target.regions.length !== 1 || region.width !== target.width || region.height !== target.height) return entry;
+    const width = Math.max(minimum, target.width);
+    const height = Math.max(minimum, target.height);
+    if (width === target.width && height === target.height) return entry;
+
+    const [cx, cy] = transformPoint(target.matrix, target.width / 2, target.height / 2);
+    const x = cx - width / 2;
+    const y = cy - height / 2;
+    // Compare other captions in the expanded box's own coordinate system, including rotation.
+    const local = multiply(
+      translation(width / 2, height / 2),
+      multiply(rotation(-target.rotationDeg), translation(-cx, -cy)),
+    );
+    for (const { target: other } of targets) {
+      if (target === other) continue;
+      const matrix = multiply(local, other.matrix);
+      if (other.regions.some((paint) => paintIntersectsCanvas(paint, matrix, { width, height }))) return entry;
+    }
+    return {
+      layer: entry.layer,
+      target: {
+        x,
+        y,
+        width,
+        height,
+        ax: 0.5,
+        ay: 0.5,
+        rotationDeg: target.rotationDeg,
+        regions: [{ x: 0, y: 0, width, height }],
+      },
+    };
   });
 }

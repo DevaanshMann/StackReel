@@ -64,11 +64,13 @@ export function ReelTextPreview({
   source,
   cueUs,
   testID,
+  excess = 0,
 }: {
   canvas: Size;
   source: string | null;
   cueUs: number;
   testID: string;
+  excess?: number;
 }) {
   const { width, height } = useWindowDimensions();
   const [keyboard, setKeyboard] = useState(() => Keyboard.metrics());
@@ -98,9 +100,16 @@ export function ReelTextPreview({
       <PreviewFrame canvas={canvas} maxWidth={Math.min(225, (frameHeight * canvas.width) / canvas.height)}>
         <PausedFrame key={source} source={source} cueUs={cueUs} />
       </PreviewFrame>
-      <Text accessibilityLabel={`Reel frame at ${time}`} style={styles.time}>
-        {time}
-      </Text>
+      <View style={styles.footer}>
+        {excess > 0 && (
+          <Text style={[textStyles.error, styles.warning]}>
+            Remove {excess} {excess === 1 ? "character" : "characters"}
+          </Text>
+        )}
+        <Text accessibilityLabel={`Reel frame at ${time}`} style={styles.time}>
+          {time}
+        </Text>
+      </View>
     </View>
   );
 }
@@ -114,10 +123,11 @@ const styles = StyleSheet.create({
     paddingVertical: space[2],
   },
   empty: { backgroundColor: darkColors.surface, borderRadius: radius.lg, padding: space[3] },
+  footer: { flexDirection: "row", alignItems: "center", gap: space[2], marginHorizontal: space[2] },
+  warning: { flexShrink: 1 },
   time: {
     ...textStyles.muted,
-    alignSelf: "flex-end",
-    marginHorizontal: space[2],
+    marginLeft: "auto",
     fontVariant: ["tabular-nums"],
   },
   status: {

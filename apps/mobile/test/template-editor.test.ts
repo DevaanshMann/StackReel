@@ -17,6 +17,7 @@ import {
   getVideoSlots,
   maxTemplateReframeZoom,
   mobileTemplates,
+  previewTemplateTextEdits,
   reorderTemplateClips,
   setTemplateClipReframe,
   setTemplateClipTrim,
@@ -526,6 +527,21 @@ describe("template text editing", () => {
     const { plan } = parseSource(source);
     expect(plan.layers.find((layer) => layer.id === "labels/0")).toMatchObject({ kind: "text", text: "" });
     expect(checkPlanInvariants(plan)).toEqual([]);
+  });
+
+  it("keeps the last valid text on screen while an oversized layer is corrected", () => {
+    const fields = getTemplateTextFields(beforeAfter);
+    const saved = { "labels/2": "Three pots" };
+    const valid = previewTemplateTextEdits(fields, saved, { "labels/2": "Summer" });
+    const exact = "🌿".repeat(40);
+    const long = { "labels/2": exact + "!" };
+    expect(previewTemplateTextEdits(fields, valid, long)).toBe(valid);
+    expect(() => applyTemplateTextEdits(fields, saved, long)).toThrow(RangeError);
+    const other = previewTemplateTextEdits(fields, valid, { ...long, "labels/1": "Bloom" });
+    expect(other).toEqual({ "labels/1": "Bloom", "labels/2": "Summer" });
+    expect(previewTemplateTextEdits(fields, other, { "labels/2": exact })).toEqual({ "labels/2": exact });
+    expect(previewTemplateTextEdits(fields, other, {})).toEqual({});
+    expect(saved).toEqual({ "labels/2": "Three pots" });
   });
 
   it("counts Unicode code points and rejects oversized edits and raw overrides", () => {

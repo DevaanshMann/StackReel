@@ -77,7 +77,13 @@ export function SingleClipCaptionEditor({
       {preview.error}
     </Text>
   ) : (
-    <ReelTextPreview canvas={canvas} source={preview.source} cueUs={cueUs} testID="single-caption-preview" />
+    <ReelTextPreview
+      canvas={canvas}
+      source={preview.source}
+      cueUs={cueUs}
+      excess={count - captionLimit}
+      testID="single-caption-preview"
+    />
   );
   return (
     <EditorInspector
@@ -95,6 +101,7 @@ export function SingleClipCaptionEditor({
     >
       <CaptionField
         inputRef={input}
+        focusOnOpen
         label="Caption"
         labelAction={
           <Pressable

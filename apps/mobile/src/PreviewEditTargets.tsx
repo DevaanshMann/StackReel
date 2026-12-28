@@ -1,7 +1,7 @@
 import type { Size } from "@stackreel/core";
 import { useMemo, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { captionCharacters } from "./preview-captions";
+import { captionCharacters, captionTouchTargets } from "./preview-captions";
 import type { CaptionBlock, captionsAtTime, PreviewCaption } from "./preview-captions";
 
 const percent = (n: number): `${number}%` => `${n * 100}%`;
@@ -134,7 +134,7 @@ export function PreviewEditTargets({
               <MeasureCaption key={layer.id} layer={layer} width={width} scale={scale} onMeasure={onMeasureCaption} />
             ))}
           </View>
-          {targets.map(({ layer, target }) => {
+          {captionTouchTargets(targets, scale).map(({ layer, target }) => {
             const height = target.height * scale;
             const width = target.width * scale;
             return (
