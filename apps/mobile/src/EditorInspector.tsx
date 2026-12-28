@@ -1,8 +1,10 @@
 import { darkColors, fontSize, MIN_HIT_TARGET, radius, space } from "@stackreel/ui";
+import { useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import {
   KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -45,6 +47,8 @@ export function EditorInspector({
   error?: string | null | undefined;
 }) {
   const { width, height, fontScale } = useWindowDimensions();
+  const showTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(showTimer.current), []);
   const twoLineBar = width / fontScale < 235;
   const pinPreview = keyboard && height >= 560 && fontScale <= 1.5;
   const stage = <View style={[styles.stage, pinPreview && styles.pinnedStage]}>{preview}</View>;
@@ -63,7 +67,16 @@ export function EditorInspector({
   );
 
   return (
-    <Modal animationType="fade" presentationStyle="overFullScreen" onRequestClose={onCancel} onShow={onShow}>
+    <Modal
+      animationType="fade"
+      presentationStyle="overFullScreen"
+      onRequestClose={onCancel}
+      onShow={() => {
+        // Android sends onShow before its dialog can accept a soft keyboard request.
+        if (Platform.OS === "android" && onShow) showTimer.current = setTimeout(onShow, 180);
+        else onShow?.();
+      }}
+    >
       <ScreenShell>
         <KeyboardAvoidingView style={styles.screen} behavior={keyboard ? "padding" : undefined}>
           {twoLineBar && <View style={styles.stackedHeading}>{heading}</View>}

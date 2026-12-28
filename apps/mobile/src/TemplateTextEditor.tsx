@@ -184,7 +184,8 @@ export function TemplateTextEditor({
           )}
           <CaptionField
             inputRef={input}
-            focusOnOpen={!!focusedField}
+            selectOnOpen={!!focusedField}
+            showingPreview={!!preview.source}
             key={selected.field.id}
             testID={`template-text-${selected.field.id}`}
             label={selected.field.label}
@@ -209,9 +210,6 @@ export function TemplateTextEditor({
             overLimit={selected.overLimit}
             onChange={edit}
           />
-          {selected.overLimit && preview.source && (
-            <Text style={textStyles.muted}>Preview shows the last valid text.</Text>
-          )}
         </>
       )}
       <View style={styles.reset}>

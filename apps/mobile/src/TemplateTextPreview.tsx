@@ -4,7 +4,7 @@ import { StackReelPreviewView } from "@stackreel/engine";
 import type { StackReelPreviewViewRef } from "@stackreel/engine";
 import { darkColors, radius, space } from "@stackreel/ui";
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Keyboard, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Keyboard, Platform, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { errorMessage, PreviewFrame, timeLabel } from "./ClipPreview";
 import { textStyles } from "./Screen";
 
@@ -75,8 +75,11 @@ export function ReelTextPreview({
   const { width, height } = useWindowDimensions();
   const [keyboard, setKeyboard] = useState(() => Keyboard.metrics());
   useEffect(() => {
-    const change = Keyboard.addListener("keyboardWillChangeFrame", ({ endCoordinates }) => setKeyboard(endCoordinates));
-    const hide = Keyboard.addListener("keyboardWillHide", () => setKeyboard(undefined));
+    const android = Platform.OS === "android";
+    const change = Keyboard.addListener(android ? "keyboardDidShow" : "keyboardWillChangeFrame", ({ endCoordinates }) =>
+      setKeyboard(endCoordinates),
+    );
+    const hide = Keyboard.addListener(android ? "keyboardDidHide" : "keyboardWillHide", () => setKeyboard(undefined));
     return () => {
       change.remove();
       hide.remove();
@@ -91,8 +94,9 @@ export function ReelTextPreview({
   }
   const time = timeLabel(cueUs / US_PER_SECOND);
   // Keep the top and bottom overlays in view alongside the focused field.
+  // Android reports the visible display width in rounded dp. Only check for a floating keyboard on iOS.
   const frameHeight =
-    keyboard && keyboard.width >= width && keyboard.screenY < height
+    keyboard && (Platform.OS === "android" || keyboard.width >= width) && keyboard.screenY < height
       ? Math.min(height * 0.36, keyboard.screenY * 0.3)
       : height * 0.36;
   return (

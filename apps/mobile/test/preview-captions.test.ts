@@ -75,6 +75,35 @@ describe("editable layers on the preview", () => {
     expect(captionTouchTargets(visible, 1)).toEqual(visible);
   });
 
+  it("pads only above and below a fully revealed wrapped caption, leaving the shorter line's ends free", () => {
+    const caption: PreviewCaption = {
+      ...layers.at(-1)!,
+      text: "abcd",
+      characterCount: 4,
+      animation: { in: "typewriter", inDurationUs: 100_000, out: "none", outDurationUs: 0 },
+    };
+    const block = {
+      width: 320,
+      height: 128,
+      lines: [
+        { x: 0, y: 0, width: 320, height: 64, text: "ab", advances: [160, 320] },
+        { x: 80, y: 64, width: 160, height: 64, text: "cd", advances: [80, 160] },
+      ],
+    };
+    const at = (elapsed: number) =>
+      captionsAtTime([caption], caption.startUs + elapsed, { [caption.id]: block }, template.canvas);
+    const typing = at(75_000);
+    expect(captionTouchTargets(typing, 0.25)).toEqual(typing);
+    const visible = at(100_000);
+    const { target } = captionTouchTargets(visible, 0.25)[0]!;
+    expect(target.height * 0.25).toBe(44);
+    expect(target.y).toBeCloseTo(visible[0]!.target.y - 24);
+    expect(target.regions).toEqual([
+      { x: 0, y: 0, width: 320, height: 88 },
+      { x: 80, y: 88, width: 160, height: 88 },
+    ]);
+  });
+
   it("keeps a cleared, invisible or unavailable caption off the footage", () => {
     const clearedSource = createTemplateSource(template, clips, { "labels/2": "" })!;
     expect(captionAt(5_000_000, fieldIds, clearedSource).map(({ layer }) => layer.text)).toEqual(["AFTER"]);

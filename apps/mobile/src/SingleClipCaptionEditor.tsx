@@ -101,7 +101,8 @@ export function SingleClipCaptionEditor({
     >
       <CaptionField
         inputRef={input}
-        focusOnOpen
+        selectOnOpen
+        showingPreview={!!preview.source}
         label="Caption"
         labelAction={
           <Pressable
@@ -123,7 +124,6 @@ export function SingleClipCaptionEditor({
         overLimit={overLimit}
         onChange={edit}
       />
-      {overLimit && <Text style={textStyles.muted}>Preview shows the last valid caption.</Text>}
       <View style={styles.placement}>
         <Text accessibilityRole="header" style={styles.label}>
           Position

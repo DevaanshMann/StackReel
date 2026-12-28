@@ -9,7 +9,8 @@ export function CaptionField({
   labelAction,
   testID,
   inputRef,
-  focusOnOpen = false,
+  selectOnOpen = false,
+  showingPreview,
   defaultText,
   maxChars,
   value,
@@ -21,7 +22,8 @@ export function CaptionField({
   labelAction?: ReactNode;
   testID: string;
   inputRef?: Ref<ComponentRef<typeof TextInput>>;
-  focusOnOpen?: boolean;
+  selectOnOpen?: boolean;
+  showingPreview: boolean;
   defaultText?: string;
   maxChars?: number | undefined;
   value: string;
@@ -29,7 +31,7 @@ export function CaptionField({
   overLimit: boolean;
   onChange: (value: string) => void;
 }) {
-  const [selectOnFocus, setSelectOnFocus] = useState(focusOnOpen && value.length > 0);
+  const [selectOnFocus, setSelectOnFocus] = useState(selectOnOpen && value.length > 0);
   useEffect(() => {
     if (overLimit) AccessibilityInfo.announceForAccessibility(`${label} has a limit of ${maxChars} characters.`);
   }, [label, maxChars, overLimit]);
@@ -46,8 +48,11 @@ export function CaptionField({
       )}
       <TextInput
         ref={inputRef}
-        autoFocus={Platform.OS === "android" && focusOnOpen}
         selectTextOnFocus={selectOnFocus}
+        onFocus={() => {
+          // Android can select everything again on the first line wrap.
+          if (Platform.OS === "android") setSelectOnFocus(false);
+        }}
         onBlur={() => setSelectOnFocus(false)}
         accessibilityLabel={label}
         accessibilityHint={maxChars === undefined ? undefined : `Up to ${maxChars} characters`}
@@ -62,7 +67,8 @@ export function CaptionField({
       />
       {maxChars !== undefined && (
         <Text style={overLimit ? textStyles.error : textStyles.muted}>
-          {count} / {maxChars} characters{overLimit ? " · limit exceeded" : ""}
+          {count} / {maxChars} characters
+          {overLimit && (showingPreview ? " · Last valid text shown" : " · Limit exceeded")}
         </Text>
       )}
       {defaultText !== undefined && (
