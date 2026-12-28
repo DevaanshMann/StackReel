@@ -5,6 +5,18 @@
 | iOS      | Template and multi-clip footage editing             | Passed the sample, blank-template and original-footage journeys on iPhone 17. The measured runs and decoded files are described below. |
 | Android  | Shared editor and native preview, import and export | Passed sample, blank-template and original-footage first exports on Pixel 7. Android 10 folder saving has its own result below.        |
 
+## Incomplete Android media on December 27, 2026
+
+On a Pixel 7 emulator running Android 16, save a copy of the six-second Balcony clip with only the first 343,377 of 686,755 bytes. Android still lists six seconds. On `ef337f3`, Photos and Files both saved the shortened movie as a draft. After a cold launch it opened again and failed at export. A 3,002-byte copy containing just the headers opened a [black preview](android-incomplete-preview.jpg) with Export enabled.
+
+With the update, both pickers reject the short movie. Selecting the complete file and then the short one [identifies clip 2 of 2](android-incomplete-selection.jpg) and asks for a full copy. All 19 existing files stayed identical across these attempts and the header-only test. No temporary picker copies remained.
+
+Retrying with the complete file opened Share in 20.45 seconds. All 180 frames matched the December 20 export and played through six seconds. A cold launch [restored the shareable MP4](android-incomplete-retry.jpg).
+
+In **Balcony in bloom**, change the caption at 0:05, trim shot two one frame later, set Daybreak to 39% and play the preview. The 1080p export reached Share in 96.92 seconds from cold launch. The preview and export had matching timestamps across 240 frames and identical audio data. Trying to [replace the music](android-incomplete-music.jpg) with half an M4A and then the first shot with half an MP4 preserved both the draft and its exported movie.
+
+The checks catch missing samples and MP4 media data that extends past the file. A file with a readable first sample and no declared media length can still hide damage. Replace incomplete media in older drafts with a complete copy.
+
 ## Android Files transfers on December 20, 2026
 
 On a Pixel 7 emulator running Android 16, choose **New reel → Files** and select a six-second MP4 from a local test provider. The provider advertised 686,755 bytes and stopped after 343,377. On `d33530b` the editor saved the incomplete movie as a draft. After a cold launch the draft still opened, but [export failed](android-files-broken-export.jpg).
