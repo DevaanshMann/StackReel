@@ -5,6 +5,19 @@
 | iOS      | Template and multi-clip footage editing             | Passed the sample, blank-template and original-footage journeys on iPhone 17. The measured runs and decoded files are described below. |
 | Android  | Shared editor and native preview, import and export | Passed sample, blank-template and original-footage first exports on Pixel 7. Android 10 folder saving has its own result below.        |
 
+## Correcting a caption at 0:05 on December 27, 2026
+
+Open **Balcony in bloom**, seek to 0:05 and tap the lower caption. The keyboard should open with the wording selected. Type a replacement longer than 40 characters. The frame stays at 0:05 with the last valid wording. The warning shows how many characters to remove and **Apply** stays disabled.
+
+| Device              | Before                                             | With the keyboard open                               |
+| ------------------- | -------------------------------------------------- | ---------------------------------------------------- |
+| iPhone 17 simulator | [Preview hidden](ios-caption-limit-before.jpg)     | [Correct six characters](ios-caption-limit.jpg)      |
+| Pixel 7 emulator    | [Preview hidden](android-caption-limit-before.jpg) | [Correct nine characters](android-caption-limit.jpg) |
+
+Delete down to 41 characters, then 40. Check that the warning changes to one character, then clears and enables **Apply**. **Cancel** should leave the original draft at the same moment. Repeat with **Apply**, export and reopen the draft. Check the new wording in the preview and the exported movie.
+
+On the Pixel at 130% text size, type enough to wrap. Check that [both lines remain intact](android-caption-wrap.jpg), tap in the middle of the first line and press Backspace. Only the character before the cursor should disappear. In **Text**, switch away from a layer that is over the limit. **Shorten Caption** should return to that layer and **Apply** should remain disabled until the text is valid.
+
 ## Recent reel in Studio on December 27, 2026
 
 Open **Balcony in bloom**, return to Studio and relaunch the app. The large **Continue editing** card should show the table and railing at 1.90 seconds in the first shot. Tap the picture to reopen the same draft. The entire card remains one button. The smaller thumbnail stays in place while the frame loads or if the source cannot be decoded.

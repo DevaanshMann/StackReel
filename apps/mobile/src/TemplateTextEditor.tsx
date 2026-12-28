@@ -8,7 +8,7 @@ import { errorMessage } from "./ClipPreview";
 import { EditorInspector } from "./EditorInspector";
 import { Action, textStyles } from "./Screen";
 import { ReelTextPreview } from "./TemplateTextPreview";
-import { applyTemplateTextEdits } from "./template-editor";
+import { applyTemplateTextEdits, previewTemplateTextEdits } from "./template-editor";
 import type { TemplateTextField, TemplateTextOverrides } from "./template-editor";
 
 export function TemplateTextEditor({
@@ -51,7 +51,6 @@ export function TemplateTextEditor({
   });
   const selected = inputs.find(({ field }) => field.id === selectedId) ?? inputs[0];
   const invalid = inputs.find(({ overLimit }) => overLimit);
-  const invalidId = invalid?.field.id;
   const cueUs =
     initialPositionUs !== undefined && selected?.field.id === initialField?.id
       ? initialPositionUs
@@ -59,22 +58,21 @@ export function TemplateTextEditor({
 
   // Keep typing local. Only build a new render source after the valid wording settles.
   useEffect(() => {
-    if (invalidId !== undefined || values === previewValues) return;
-    const timer = setTimeout(() => setPreviewValues(values), 250);
+    const timer = setTimeout(() => {
+      setPreviewValues((previous) => previewTemplateTextEdits(fields, previous, values));
+    }, 250);
     return () => clearTimeout(timer);
-  }, [invalidId, previewValues, values]);
+  }, [fields, values]);
 
   const preview = useMemo(() => {
-    if (invalidId !== undefined) return { source: null, error: null };
     if (previewValues === overrides) return { source: initialSource, error: null };
     try {
-      const edited = applyTemplateTextEdits(fields, overrides, previewValues);
-      const source = edited === overrides ? initialSource : createPreview(edited);
+      const source = createPreview(previewValues);
       return { source, error: !source && initialSource ? "Couldn’t preview these edits." : null };
     } catch (cause) {
       return { source: null, error: errorMessage("Couldn’t preview these edits.", cause) };
     }
-  }, [createPreview, fields, initialSource, invalidId, overrides, previewValues]);
+  }, [createPreview, initialSource, overrides, previewValues]);
 
   function selectLayer(id: string) {
     setSelectedId(id);
@@ -101,17 +99,20 @@ export function TemplateTextEditor({
 
   const stage =
     selected &&
-    (invalid || preview.error ? (
+    (preview.error ? (
       <View style={styles.previewNotice}>
-        <Text accessibilityRole="alert" style={invalid ? textStyles.error : textStyles.body}>
-          {invalid ? `Shorten ${invalid.field.label} to preview and apply.` : preview.error}
+        <Text accessibilityRole="alert" style={textStyles.body}>
+          {preview.error}
         </Text>
-        {invalid && invalid.field.id !== selected.field.id && (
-          <Action label={`Edit ${invalid.field.label}`} onPress={() => selectLayer(invalid.field.id)} />
-        )}
       </View>
     ) : (
-      <ReelTextPreview canvas={canvas} source={preview.source} cueUs={cueUs} testID="template-text-preview" />
+      <ReelTextPreview
+        canvas={canvas}
+        source={preview.source}
+        cueUs={cueUs}
+        excess={selected.count - (selected.field.maxChars ?? selected.count)}
+        testID="template-text-preview"
+      />
     ));
   return (
     <EditorInspector
@@ -133,6 +134,9 @@ export function TemplateTextEditor({
         <>
           {!focusedField && inputs.length > 1 && (
             <View style={styles.layers}>
+              {invalid && !selected.overLimit && (
+                <Action label={`Shorten ${invalid.field.label}`} onPress={() => selectLayer(invalid.field.id)} />
+              )}
               <View style={styles.layerHeading}>
                 <Text accessibilityRole="header" style={styles.sectionTitle}>
                   Text layers
@@ -180,6 +184,8 @@ export function TemplateTextEditor({
           )}
           <CaptionField
             inputRef={input}
+            selectOnOpen={!!focusedField}
+            showingPreview={!!preview.source}
             key={selected.field.id}
             testID={`template-text-${selected.field.id}`}
             label={selected.field.label}

@@ -1,5 +1,14 @@
-import { anchorPoint, placementMatrix, rangeContains, transformPoint } from "@stackreel/core";
+import {
+  anchorPoint,
+  multiply,
+  placementMatrix,
+  rangeContains,
+  rotation,
+  transformPoint,
+  translation,
+} from "@stackreel/core";
 import type { Matrix3, Rect, RenderPlan, Size, TextLayer } from "@stackreel/core";
+import { MIN_HIT_TARGET } from "@stackreel/ui";
 
 const singleCaptionIds = ["caption/0"];
 const segmenter =
@@ -142,8 +151,22 @@ export function captionTarget(layer: PreviewCaption, timeUs: number, block: Capt
     }
   }
   const visibleRegions = regions.filter((region) => paintIntersectsCanvas(region, matrix, canvas));
+  // Leave unrevealed characters, transparent insets and partially offscreen lines alone.
+  const canPad =
+    frame.characters === layer.characterCount &&
+    (!block.lines || solidPill || (!layer.style.background?.paddingPx && visibleRegions.length === block.lines.length));
   return visibleRegions.length
-    ? { x: x - ax * size.width, y: y - ay * size.height, ...size, ax, ay, rotationDeg, regions: visibleRegions }
+    ? {
+        x: x - ax * size.width,
+        y: y - ay * size.height,
+        ...size,
+        ax,
+        ay,
+        rotationDeg,
+        matrix,
+        canPad,
+        regions: visibleRegions,
+      }
     : null;
 }
 
@@ -152,5 +175,45 @@ export function captionsAtTime(layers: readonly PreviewCaption[], timeUs: number
     const size = bounds[layer.id];
     const target = size && captionTarget(layer, timeUs, size, canvas);
     return target ? [{ layer, target }] : [];
+  });
+}
+
+/** Pad the touch surface in screen points without moving the painted caption. */
+export function captionTouchTargets(targets: ReturnType<typeof captionsAtTime>, scale: number) {
+  const minimum = MIN_HIT_TARGET / scale;
+  return targets.map((entry) => {
+    const { target } = entry;
+    if (!target.canPad) return entry;
+    const wrapped = target.regions.length > 1;
+    const width = wrapped ? target.width : Math.max(minimum, target.width);
+    const height = Math.max(minimum, target.height);
+    if (width === target.width && height === target.height) return entry;
+
+    const [cx, cy] = transformPoint(target.matrix, target.width / 2, target.height / 2);
+    const x = cx - width / 2;
+    const y = cy - height / 2;
+    // Compare other captions in the expanded box's own coordinate system, including rotation.
+    const local = multiply(
+      translation(width / 2, height / 2),
+      multiply(rotation(-target.rotationDeg), translation(-cx, -cy)),
+    );
+    for (const { target: other } of targets) {
+      if (target === other) continue;
+      const matrix = multiply(local, other.matrix);
+      if (other.regions.some((paint) => paintIntersectsCanvas(paint, matrix, { width, height }))) return entry;
+    }
+    // Only extend the outer edges. Keep each line's width and the boundary between lines.
+    const padding = (height - target.height) / 2;
+    const regions = wrapped
+      ? target.regions.map((line, i, lines) => ({
+          ...line,
+          y: line.y + (i === 0 ? 0 : padding),
+          height: line.height + (i === 0 || i === lines.length - 1 ? padding : 0),
+        }))
+      : [{ x: 0, y: 0, width, height }];
+    return {
+      layer: entry.layer,
+      target: { x, y, width, height, ax: 0.5, ay: 0.5, rotationDeg: target.rotationDeg, regions },
+    };
   });
 }

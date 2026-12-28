@@ -77,7 +77,13 @@ export function SingleClipCaptionEditor({
       {preview.error}
     </Text>
   ) : (
-    <ReelTextPreview canvas={canvas} source={preview.source} cueUs={cueUs} testID="single-caption-preview" />
+    <ReelTextPreview
+      canvas={canvas}
+      source={preview.source}
+      cueUs={cueUs}
+      excess={count - captionLimit}
+      testID="single-caption-preview"
+    />
   );
   return (
     <EditorInspector
@@ -95,6 +101,8 @@ export function SingleClipCaptionEditor({
     >
       <CaptionField
         inputRef={input}
+        selectOnOpen
+        showingPreview={!!preview.source}
         label="Caption"
         labelAction={
           <Pressable
@@ -116,7 +124,6 @@ export function SingleClipCaptionEditor({
         overLimit={overLimit}
         onChange={edit}
       />
-      {overLimit && <Text style={textStyles.muted}>Preview shows the last valid caption.</Text>}
       <View style={styles.placement}>
         <Text accessibilityRole="header" style={styles.label}>
           Position

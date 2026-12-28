@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { PreviewCaption } from "../src/preview-captions";
-import { captionFrame, captionTarget, captionsAtTime, getPreviewCaptionLayers } from "../src/preview-captions";
+import {
+  captionFrame,
+  captionTarget,
+  captionsAtTime,
+  captionTouchTargets,
+  getPreviewCaptionLayers,
+} from "../src/preview-captions";
 import {
   createTemplateClip,
   createTemplateSource,
@@ -40,6 +46,62 @@ describe("editable layers on the preview", () => {
     expect(visible.at(-1)?.target.y).toBeCloseTo(1397.6);
     expect(captionAt(7_800_000).map(({ layer }) => layer.text)).toEqual(["AFTER"]);
     expect(captionAt(5_000_000, ["labels/1"])).toHaveLength(1);
+  });
+
+  it("gives the lower caption a 44-point target centered on its visible text at 0:05", () => {
+    const visible = captionAt(5_000_000);
+    const scale = 0.2;
+    const painted = visible.at(-1)!.target;
+    const { target } = captionTouchTargets(visible, scale).at(-1)!;
+    expect(target.height * scale).toBe(44);
+    expect(target.width).toBe(painted.width);
+    expect(target.y + target.height / 2).toBeCloseTo(painted.y + painted.height / 2);
+    expect(target.regions).toEqual([{ x: 0, y: 0, width: target.width, height: target.height }]);
+    expect(captionTouchTargets(visible, 0.5).at(-1)!.target).toBe(painted);
+  });
+
+  it("centers a short rotated label without taking taps from an adjacent caption", () => {
+    const rotated = { ...label, placement: { anchor: "top-left" as const, xPx: 200, yPx: 200, rotationDeg: 90 } };
+    const neighbor = { ...label, id: "other", placement: { ...rotated.placement, xPx: 180 } };
+    const block = { width: 20, height: 10 };
+    const visible = captionsAtTime(
+      [rotated, neighbor],
+      label.startUs + label.animation.inDurationUs,
+      { [label.id]: block, other: block },
+      template.canvas,
+    );
+    const padded = captionTouchTargets(visible.slice(0, 1), 1)[0]!.target;
+    expect(padded).toMatchObject({ x: 173, y: 188, width: 44, height: 44, rotationDeg: 90 });
+    expect(captionTouchTargets(visible, 1)).toEqual(visible);
+  });
+
+  it("pads only above and below a fully revealed wrapped caption, leaving the shorter line's ends free", () => {
+    const caption: PreviewCaption = {
+      ...layers.at(-1)!,
+      text: "abcd",
+      characterCount: 4,
+      animation: { in: "typewriter", inDurationUs: 100_000, out: "none", outDurationUs: 0 },
+    };
+    const block = {
+      width: 320,
+      height: 128,
+      lines: [
+        { x: 0, y: 0, width: 320, height: 64, text: "ab", advances: [160, 320] },
+        { x: 80, y: 64, width: 160, height: 64, text: "cd", advances: [80, 160] },
+      ],
+    };
+    const at = (elapsed: number) =>
+      captionsAtTime([caption], caption.startUs + elapsed, { [caption.id]: block }, template.canvas);
+    const typing = at(75_000);
+    expect(captionTouchTargets(typing, 0.25)).toEqual(typing);
+    const visible = at(100_000);
+    const { target } = captionTouchTargets(visible, 0.25)[0]!;
+    expect(target.height * 0.25).toBe(44);
+    expect(target.y).toBeCloseTo(visible[0]!.target.y - 24);
+    expect(target.regions).toEqual([
+      { x: 0, y: 0, width: 320, height: 88 },
+      { x: 80, y: 88, width: 160, height: 88 },
+    ]);
   });
 
   it("keeps a cleared, invisible or unavailable caption off the footage", () => {
@@ -85,6 +147,7 @@ describe("editable layers on the preview", () => {
     const target = captionTarget(name, name.startUs + name.animation.inDurationUs, bounds, countdown.canvas)!;
     expect(target.regions).toEqual([{ x: 112, y: 112, width: 200, height: 76 }]);
     expect(target.regions[0]!.width).toBeLessThan(target.width);
+    expect(captionTouchTargets([{ layer: name, target }], 0.1)[0]!.target).toBe(target);
   });
 
   it("requires positive painted area at rotated canvas corners and filters each line of a moving caption", () => {
@@ -131,6 +194,10 @@ describe("editable layers on the preview", () => {
       { x: 10, y: 10, width: 100, height: 20 },
       { x: 30, y: 30, width: 26, height: 20 },
     ]);
+    for (const elapsed of [25_000, 75_000]) {
+      const target = captionTarget(caption, caption.startUs + elapsed, block, template.canvas)!;
+      expect(captionTouchTargets([{ layer: caption, target }], 0.25)[0]!.target).toBe(target);
+    }
   });
 
   it("uses the native scale, pop, bounce and fade curves and waits for the first revealed character", () => {

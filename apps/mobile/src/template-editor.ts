@@ -222,6 +222,19 @@ export function applyTemplateTextEdits(
   return updated;
 }
 
+/** Keep the last previewed wording of each invalid layer while other layers change. */
+export function previewTemplateTextEdits(
+  fields: readonly TemplateTextField[],
+  previous: TemplateTextOverrides,
+  values: TemplateTextOverrides,
+): TemplateTextOverrides {
+  const valid = fields.filter(({ id, maxChars }) => {
+    const value = values[id];
+    return value === undefined || maxChars === undefined || [...value].length <= maxChars;
+  });
+  return applyTemplateTextEdits(valid, previous, values);
+}
+
 export function getVideoSlots(template: MobileTemplate): TemplateVideoSlot[] {
   if (template.canvas.fps !== fps) throw new Error(`Mobile templates must use ${fps} fps.`);
 

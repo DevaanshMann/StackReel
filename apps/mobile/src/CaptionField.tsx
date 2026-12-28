@@ -1,7 +1,7 @@
 import { darkColors, radius, space } from "@stackreel/ui";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { ComponentRef, ReactNode, Ref } from "react";
-import { AccessibilityInfo, StyleSheet, Text, TextInput, View } from "react-native";
+import { AccessibilityInfo, Platform, StyleSheet, Text, TextInput, View } from "react-native";
 import { textStyles } from "./Screen";
 
 export function CaptionField({
@@ -9,6 +9,8 @@ export function CaptionField({
   labelAction,
   testID,
   inputRef,
+  selectOnOpen = false,
+  showingPreview,
   defaultText,
   maxChars,
   value,
@@ -20,6 +22,8 @@ export function CaptionField({
   labelAction?: ReactNode;
   testID: string;
   inputRef?: Ref<ComponentRef<typeof TextInput>>;
+  selectOnOpen?: boolean;
+  showingPreview: boolean;
   defaultText?: string;
   maxChars?: number | undefined;
   value: string;
@@ -27,6 +31,7 @@ export function CaptionField({
   overLimit: boolean;
   onChange: (value: string) => void;
 }) {
+  const [selectOnFocus, setSelectOnFocus] = useState(selectOnOpen && value.length > 0);
   useEffect(() => {
     if (overLimit) AccessibilityInfo.announceForAccessibility(`${label} has a limit of ${maxChars} characters.`);
   }, [label, maxChars, overLimit]);
@@ -43,6 +48,12 @@ export function CaptionField({
       )}
       <TextInput
         ref={inputRef}
+        selectTextOnFocus={selectOnFocus}
+        onFocus={() => {
+          // Android can select everything again on the first line wrap.
+          if (Platform.OS === "android") setSelectOnFocus(false);
+        }}
+        onBlur={() => setSelectOnFocus(false)}
         accessibilityLabel={label}
         accessibilityHint={maxChars === undefined ? undefined : `Up to ${maxChars} characters`}
         testID={testID}
@@ -56,7 +67,8 @@ export function CaptionField({
       />
       {maxChars !== undefined && (
         <Text style={overLimit ? textStyles.error : textStyles.muted}>
-          {count} / {maxChars} characters{overLimit ? " · limit exceeded" : ""}
+          {count} / {maxChars} characters
+          {overLimit && (showingPreview ? " · Last valid text shown" : " · Limit exceeded")}
         </Text>
       )}
       {defaultText !== undefined && (

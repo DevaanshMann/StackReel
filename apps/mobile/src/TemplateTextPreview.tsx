@@ -4,7 +4,7 @@ import { StackReelPreviewView } from "@stackreel/engine";
 import type { StackReelPreviewViewRef } from "@stackreel/engine";
 import { darkColors, radius, space } from "@stackreel/ui";
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Keyboard, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Keyboard, Platform, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { errorMessage, PreviewFrame, timeLabel } from "./ClipPreview";
 import { textStyles } from "./Screen";
 
@@ -64,17 +64,22 @@ export function ReelTextPreview({
   source,
   cueUs,
   testID,
+  excess = 0,
 }: {
   canvas: Size;
   source: string | null;
   cueUs: number;
   testID: string;
+  excess?: number;
 }) {
   const { width, height } = useWindowDimensions();
   const [keyboard, setKeyboard] = useState(() => Keyboard.metrics());
   useEffect(() => {
-    const change = Keyboard.addListener("keyboardWillChangeFrame", ({ endCoordinates }) => setKeyboard(endCoordinates));
-    const hide = Keyboard.addListener("keyboardWillHide", () => setKeyboard(undefined));
+    const android = Platform.OS === "android";
+    const change = Keyboard.addListener(android ? "keyboardDidShow" : "keyboardWillChangeFrame", ({ endCoordinates }) =>
+      setKeyboard(endCoordinates),
+    );
+    const hide = Keyboard.addListener(android ? "keyboardDidHide" : "keyboardWillHide", () => setKeyboard(undefined));
     return () => {
       change.remove();
       hide.remove();
@@ -89,8 +94,9 @@ export function ReelTextPreview({
   }
   const time = timeLabel(cueUs / US_PER_SECOND);
   // Keep the top and bottom overlays in view alongside the focused field.
+  // Android reports the visible display width in rounded dp. Only check for a floating keyboard on iOS.
   const frameHeight =
-    keyboard && keyboard.width >= width && keyboard.screenY < height
+    keyboard && (Platform.OS === "android" || keyboard.width >= width) && keyboard.screenY < height
       ? Math.min(height * 0.36, keyboard.screenY * 0.3)
       : height * 0.36;
   return (
@@ -98,9 +104,16 @@ export function ReelTextPreview({
       <PreviewFrame canvas={canvas} maxWidth={Math.min(225, (frameHeight * canvas.width) / canvas.height)}>
         <PausedFrame key={source} source={source} cueUs={cueUs} />
       </PreviewFrame>
-      <Text accessibilityLabel={`Reel frame at ${time}`} style={styles.time}>
-        {time}
-      </Text>
+      <View style={styles.footer}>
+        {excess > 0 && (
+          <Text style={[textStyles.error, styles.warning]}>
+            Remove {excess} {excess === 1 ? "character" : "characters"}
+          </Text>
+        )}
+        <Text accessibilityLabel={`Reel frame at ${time}`} style={styles.time}>
+          {time}
+        </Text>
+      </View>
     </View>
   );
 }
@@ -114,10 +127,11 @@ const styles = StyleSheet.create({
     paddingVertical: space[2],
   },
   empty: { backgroundColor: darkColors.surface, borderRadius: radius.lg, padding: space[3] },
+  footer: { flexDirection: "row", alignItems: "center", gap: space[2], marginHorizontal: space[2] },
+  warning: { flexShrink: 1 },
   time: {
     ...textStyles.muted,
-    alignSelf: "flex-end",
-    marginHorizontal: space[2],
+    marginLeft: "auto",
     fontVariant: ["tabular-nums"],
   },
   status: {
