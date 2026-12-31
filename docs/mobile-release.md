@@ -5,6 +5,14 @@
 | iOS      | Template and multi-clip footage editing             | Passed the sample, blank-template and original-footage journeys on iPhone 17. The measured runs and decoded files are described below. |
 | Android  | Shared editor and native preview, import and export | Passed sample, blank-template and original-footage first exports on Pixel 7. Android 10 folder saving has its own result below.        |
 
+## Adjusting the playhead with a screen reader on December 30, 2026
+
+Open **Balcony in bloom** and focus **Video position** at the start. Use the screen reader’s increment action five times. The playhead should land at 0:05.0. Move forward to 0:06.0 and back to 0:05.0. The earlier duration-based steps skipped from 0:04.8 to 0:05.6.
+
+Open the lower caption and cancel. Check that the editor stays at 0:05.0. Apply a replacement, trim the second shot, preview and export. Reopen the saved project and verify the new caption at 0:05 and the retained MP4.
+
+After a touch seek between seconds, adjusting forward goes to the next whole second and adjusting backward goes to the previous one. The exact end stays reachable on clips with a partial final second. Clips shorter than one second use tenths.
+
 ## Correcting a caption at 0:05 on December 27, 2026
 
 Open **Balcony in bloom**, seek to 0:05 and tap the lower caption. The keyboard should open with the wording selected. Type a replacement longer than 40 characters. The frame stays at 0:05 with the last valid wording. The warning shows how many characters to remove and **Apply** stays disabled.

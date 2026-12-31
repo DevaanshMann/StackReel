@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { accessiblePlayheadPercent, createPreviewSeeker } from "../src/preview-seek";
+import { accessiblePlayheadPercent, accessiblePlayheadTarget, createPreviewSeeker } from "../src/preview-seek";
 
 function setup() {
   const pending: { resolve: () => void; reject: (error: Error) => void }[] = [];
@@ -38,6 +38,39 @@ describe("preview seeking", () => {
   it("keeps both TalkBack directions available until the exact playhead endpoints", () => {
     const positions = [0, 1 / 240, 0.5, 239 / 240, 1];
     expect(positions.map(accessiblePlayheadPercent)).toEqual([0, 1, 50, 99, 100]);
+  });
+
+  it("reaches the five-second caption from fractional positions on either side", () => {
+    expect(accessiblePlayheadTarget(4.8, 8, "increment")).toBe(5);
+    expect(accessiblePlayheadTarget(5.6, 8, "decrement")).toBe(5);
+    expect(accessiblePlayheadTarget(5, 8, "decrement")).toBe(4);
+    expect(accessiblePlayheadTarget(5, 8, "increment")).toBe(6);
+  });
+
+  it("includes the exact endpoints even when the last second is incomplete", () => {
+    expect(accessiblePlayheadTarget(0, 1, "increment")).toBe(1);
+    expect(accessiblePlayheadTarget(0, 8, "decrement")).toBe(0);
+    expect(accessiblePlayheadTarget(8, 8, "increment")).toBe(8);
+    expect(accessiblePlayheadTarget(90, 90.25, "increment")).toBe(90.25);
+    expect(accessiblePlayheadTarget(90.25, 90.25, "decrement")).toBe(90);
+  });
+
+  it("moves by tenths on subsecond clips without accumulating rounding error", () => {
+    expect(accessiblePlayheadTarget(0.2, 0.35, "increment")).toBe(0.3);
+    expect(accessiblePlayheadTarget(0.3, 0.35, "increment")).toBe(0.35);
+    expect(accessiblePlayheadTarget(0.35, 0.35, "decrement")).toBe(0.3);
+    expect(accessiblePlayheadTarget(0.3, 0.35, "decrement")).toBe(0.2);
+  });
+
+  it("adjusts from the pending target when the user reverses before the first seek completes", async () => {
+    const { seeker, seek, onTarget, onReached, finish } = setup();
+    for (let i = 0; i < 6; i++) seeker.jump(accessiblePlayheadTarget(seeker.targetSeconds ?? 0, 8, "increment"), 8);
+    seeker.jump(accessiblePlayheadTarget(seeker.targetSeconds ?? 0, 8, "decrement"), 8);
+    expect(onTarget.mock.calls).toEqual([[1], [2], [3], [4], [5], [6], [5]]);
+    await finish();
+    await finish();
+    expect(seek.mock.calls).toEqual([[1], [5]]);
+    expect(onReached).toHaveBeenCalledExactlyOnceWith({ seconds: 5, held: false });
   });
 
   it("shows the latest drag target immediately and seeks to the release position after a rapid reversal", async () => {

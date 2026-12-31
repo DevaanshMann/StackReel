@@ -16,7 +16,7 @@ import { SafeZoneOverlay } from "./SafeZoneOverlay";
 import { Action, textStyles } from "./Screen";
 import type { CaptionBounds } from "./preview-captions";
 import { captionsAtTime, getPreviewCaptionLayers } from "./preview-captions";
-import { accessiblePlayheadPercent, createPreviewSeeker } from "./preview-seek";
+import { accessiblePlayheadPercent, accessiblePlayheadTarget, createPreviewSeeker } from "./preview-seek";
 import { fitPreviewCanvas } from "./template-safe-zones";
 import type { SafeZoneGuide } from "./template-safe-zones";
 import { getShotAtTime } from "./template-storyboard";
@@ -285,7 +285,8 @@ export function ClipPreview({
   const activeGap =
     duration > 0 ? roughCut?.gaps.find(({ startUs, endUs }) => startUs <= playheadUs && playheadUs < endUs) : undefined;
   const gapLabel = activeGap ? describeGap(activeGap) : "";
-  const positionLabel = `${timeLabel(visiblePosition)} of ${timeLabel(duration)}`;
+  // A fractional end can share its displayed tenth with the preceding clock mark.
+  const positionLabel = `${timeLabel(visiblePosition)} of ${timeLabel(duration)}${fraction === 1 ? ". End of video" : ""}`;
   const fullScreenControl = fullScreen && (
     <Action
       testID={expanded ? "preview-fullscreen-close" : "preview-fullscreen-open"}
@@ -383,6 +384,9 @@ export function ClipPreview({
       accessible
       accessibilityRole="adjustable"
       accessibilityLabel="Video position"
+      accessibilityHint={
+        duration < 1 ? "Adjusts by tenths of a second." : "Moves to the next or previous whole second."
+      }
       accessibilityValue={{
         ...(Platform.OS === "android" && duration > 0
           ? { min: 0, max: 100, now: accessiblePlayheadPercent(fraction) }
@@ -393,10 +397,9 @@ export function ClipPreview({
       accessibilityActions={Platform.OS === "ios" ? undefined : [{ name: "increment" }, { name: "decrement" }]}
       onAccessibilityAction={({ nativeEvent: { actionName } }) => {
         if (seekDisabled || seeker.dragging || (actionName !== "increment" && actionName !== "decrement")) return;
-        const step = Math.min(5, duration / 10);
-        const from = seeker.targetSeconds ?? position;
+        const from = seeker.targetSeconds ?? visiblePosition;
         replayFromUs.current = undefined;
-        seeker.jump(from + (actionName === "increment" ? step : -step), duration);
+        seeker.jump(accessiblePlayheadTarget(from, duration, actionName), duration);
       }}
     >
       <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
