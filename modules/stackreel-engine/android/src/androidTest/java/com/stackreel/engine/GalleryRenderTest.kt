@@ -1080,6 +1080,16 @@ class GalleryRenderTest {
     return encode(Composition.Builder(listOf(audio)).build(), "$name.m4a")
   }
 
+  @Test fun aacPaddingDoesNotTurnTheEditedEndpointIntoATrim() {
+    val sound = tone("first")
+    val end = requireNotNull(mp4TrackDurationUs(sound, C.TRACK_TYPE_AUDIO))
+    // Some platform extractors count extra AAC packets beyond the MP4 edit.
+    val padded = 0L until (end + 2 * 1_024_000_000L / 44_100)
+    assertTrue(includesAudioEnd(sound, padded, end))
+    assertTrue(!includesAudioEnd(sound, padded, end - 1))
+    assertTrue(!includesAudioEnd(sound, 1L..padded.last, end))
+  }
+
   @Test fun clipAudioKeepsItsLastAacPacketsWithoutExtendingRealTrims() {
     val source = File(directory, "audible.mp4")
     val sound = tone("first")
@@ -1147,6 +1157,27 @@ class GalleryRenderTest {
     val source = File(directory, "$name.mp4")
     makeAudibleSource(video, tone(sound), source, 2_000_000)
     return source
+  }
+
+  @Test fun doubleSpeedPreservesBothStereoPitches() {
+    val source = File(directory, "numbered.mp4")
+    val video = colorSource("#555555", "picture.mp4", 4_000)
+    makeAudibleSource(video, tone("stereo-pitch"), source, 4_000_000)
+    val output = export(reel("double-speed", 360))
+    verifyCadence(output, 60)
+    // A 500 ms window exposes drift that a short peak or level check would miss.
+    val tones = intArrayOf(440, 680)
+    val channels = readAudioChannels(output, tones, 150_000L until 650_000L,
+      750_000L until 1_250_000L, 1_350_000L until 1_850_000L)
+    assertEquals(2, channels.size)
+    for ((channel, windows) in channels.withIndex()) {
+      for ((index, reading) in windows.withIndex()) {
+        val label = "Channel $channel, window $index"
+        assertTrue("$label incomplete", reading.durationUs >= 490_000)
+        assertEquals("$label original pitch", .20, reading.amplitude(tones[channel]), .035)
+        assertEquals("$label crosstalk", 0.0, reading.amplitude(tones[1 - channel]), .01)
+      }
+    }
   }
 
   @Test fun stereoSurvivesCutsBetweenMonoClips() {

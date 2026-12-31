@@ -11,12 +11,14 @@ import androidx.media3.transformer.Codec
 import androidx.media3.transformer.DefaultAssetLoaderFactory
 import androidx.media3.transformer.DefaultDecoderFactory
 import androidx.media3.transformer.DefaultEncoderFactory
+import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.SampleConsumer
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
 import java.util.concurrent.ConcurrentHashMap
 
 private const val MIN_VIDEO_BITRATE = 5_000_000
+private const val DISSOLVE_PREVIEW_BITRATE = 2_500_000
 private const val GOLDFISH_AVC = "c2.goldfish.h264.decoder"
 
 // Preserve moving detail during dissolves. Media3 estimates SDR at 0.14 bits
@@ -26,6 +28,14 @@ internal fun needsBitrateFloor(width: Int, height: Int, fps: Float, bitrate: Int
   val target = if (bitrate > 0) bitrate.toDouble()
     else width.toLong() * height * (if (fps > 0) fps else 30f).toDouble() * 0.14
   return target < MIN_VIDEO_BITRATE
+}
+
+// Limit the storage cost of independent pictures in a 360p playback movie.
+// Keep more bits for larger frames or faster timelines, up to the usual floor.
+internal fun dissolvePreviewBitrate(width: Int, height: Int, fps: Float, bitrate: Int): Int {
+  val pixelsPerSecond = width.toDouble() * height * (if (fps > 0) fps else 30f)
+  val scaled = (DISSOLVE_PREVIEW_BITRATE * pixelsPerSecond / (360 * 640 * 30)).toInt()
+  return maxOf(bitrate, scaled.coerceIn(DISSOLVE_PREVIEW_BITRATE, MIN_VIDEO_BITRATE))
 }
 
 // Goldfish AVC can deliver B-frames in decode order. Media3 composites them as
@@ -79,20 +89,27 @@ internal fun reelEncoder(context: Context, dissolvePreview: Boolean = false): Tr
   val hd = DefaultEncoderFactory.Builder(context).setRequestedVideoEncoderSettings(
     VideoEncoderSettings.Builder().setBitrate(MIN_VIDEO_BITRATE).build()
   ).build()
-  // Some hardware encoders skip subtle color changes between key frames at small
-  // sizes. Encode independent pictures only for compact previews with dissolves.
-  val compact = DefaultEncoderFactory.Builder(context).setRequestedVideoEncoderSettings(
-    VideoEncoderSettings.Builder().setBitrate(MIN_VIDEO_BITRATE)
-      .setiFrameIntervalSeconds(if (dissolvePreview) 0f else 0.5f).build()
+  fun compact(bitrate: Int, interval: Float) = DefaultEncoderFactory.Builder(context).setRequestedVideoEncoderSettings(
+    VideoEncoderSettings.Builder().setBitrate(bitrate).setiFrameIntervalSeconds(interval).build()
   ).build()
   val encoders = object : Codec.EncoderFactory by standard {
     override fun createForVideoEncoding(format: Format, logSessionId: LogSessionId?): Codec {
-      val encoder = when {
-        !needsBitrateFloor(format.width, format.height, format.frameRate, format.averageBitrate) -> standard
-        minOf(format.width, format.height) <= 360 -> compact
-        else -> hd
+      if (!needsBitrateFloor(format.width, format.height, format.frameRate, format.averageBitrate)) {
+        return standard.createForVideoEncoding(format, logSessionId)
       }
-      return encoder.createForVideoEncoding(format, logSessionId)
+      if (minOf(format.width, format.height) > 360) return hd.createForVideoEncoding(format, logSessionId)
+      if (dissolvePreview) {
+        // Some hardware encoders skip subtle color changes between key frames.
+        val bitrate = dissolvePreviewBitrate(format.width, format.height, format.frameRate, format.averageBitrate)
+        try {
+          return compact(bitrate, 0f).createForVideoEncoding(format, logSessionId)
+        } catch (error: ExportException) {
+          if (error.errorCode != ExportException.ERROR_CODE_ENCODING_FORMAT_UNSUPPORTED &&
+            error.errorCode != ExportException.ERROR_CODE_ENCODER_INIT_FAILED) throw error
+          android.util.Log.w("StackReel", "Retrying playback with regular key frames", error)
+        }
+      }
+      return compact(MIN_VIDEO_BITRATE, 0.5f).createForVideoEncoding(format, logSessionId)
     }
   }
   return Transformer.Builder(context)

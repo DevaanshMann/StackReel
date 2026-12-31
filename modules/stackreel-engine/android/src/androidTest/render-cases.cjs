@@ -56,8 +56,7 @@ for (const template of mobileTemplates.filter(({ id }) => id === "before-after" 
   }
 }
 
-function makeTone(name, seconds, frequency, amplitude, start = 0, end = seconds) {
-  const sampleRate = 44_100;
+function makeTone(name, seconds, frequency, amplitude, start = 0, end = seconds, sampleRate = 44_100) {
   const samples = seconds * sampleRate;
   const frequencies = Array.isArray(frequency) ? frequency : [frequency];
   const frameSize = frequencies.length * 2;
@@ -87,6 +86,7 @@ makeTone("background.wav", 8, 110, 0.04);
 makeTone("first.wav", 2, 440, 0.4);
 makeTone("second.wav", 3, 880, 0.18);
 makeTone("stereo.wav", 2, [600, 900], 0.18);
+makeTone("stereo-pitch.wav", 4, [440, 680], 0.2, 0, 4, 48_000);
 makeTone("speed-cue.wav", 1, 440, 0.4, 0.3, 0.6);
 
 // Each selected trim plays for one second. Four 12-frame overlaps leave 102 output frames.
@@ -321,6 +321,10 @@ const repeated = footageTemplate([
   { id: "shot-2", frames: 120, speed: 0.5, transition: { type: "slide", direction: "left", frames: 12 } },
 ]);
 const fourSeconds = { ...timedClip, sourceEndUs: 4_000_000, trimOutUs: 4_000_000 };
+writeFileSync(
+  path.join(destination, "double-speed.json"),
+  createTemplateSource(footageTemplate([{ id: "shot-1", frames: 120, speed: 2 }]), { "shot-1": fourSeconds }),
+);
 writeFileSync(
   path.join(destination, "repeated-slide.json"),
   createTemplateSource(repeated, { "shot-1": fourSeconds, "shot-2": fourSeconds }),

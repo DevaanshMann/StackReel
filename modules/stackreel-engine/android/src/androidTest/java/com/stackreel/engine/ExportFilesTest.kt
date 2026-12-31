@@ -9,6 +9,59 @@ import java.io.File
 import java.util.UUID
 
 class ExportFilesTest {
+  @Test fun previewCleanupRemovesOnlyObsoleteAndExpiredMoviesBeforeRendering() {
+    val cache = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+    val root = File(cache, "proxy-test-${UUID.randomUUID()}")
+    val directory = File(root, "StackReelPlayback")
+    val version = PreviewMovies.VERSION
+    val expired = System.currentTimeMillis() - 25 * 60 * 60 * 1000L
+    fun name(digit: String, revision: Int = version) = "v$revision-${digit.repeat(64)}.mp4"
+    fun movie(name: String) = File(directory, name).apply { writeText("ready") }
+    try {
+      directory.mkdirs()
+      val old = movie(name("1", version - 1))
+      val stale = movie(name("2")).apply { setLastModified(expired) }
+      val active = movie(name("3")).apply { setLastModified(expired) }
+      val target = movie(name("4")).apply { setLastModified(expired) }
+      val fresh = movie(name("5"))
+      val future = movie(name("6", version + 1))
+      val other = movie("v2-private.mp4").apply { setLastModified(expired) }
+      val folder = File(directory, name("7", version - 1)).apply { mkdir() }
+      val partial = ExportFiles(directory).workingFile.apply { writeText("partial") }
+      val exported = File(root, "StackReelExports/${old.name}").apply { parentFile!!.mkdirs(); writeText("saved") }
+      PreviewMovies.trimCache(target, setOf(active.path))
+      PreviewMovies.trimCache(File(exported.parentFile, target.name), emptySet())
+      assertFalse(old.exists())
+      assertFalse(stale.exists())
+      for (keep in listOf(active, target, fresh, future, other, folder, partial, exported)) {
+        assertTrue("Unexpectedly removed ${keep.name}", keep.exists())
+      }
+    } finally {
+      root.deleteRecursively()
+    }
+  }
+
+  @Test fun previewBudgetCountsPlayingAndPublishedMoviesBeforeKeepingNewest() {
+    val cache = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+    val root = File(cache, "proxy-test-${UUID.randomUUID()}")
+    val directory = File(root, "StackReelPlayback")
+    fun movie(digit: String) = File(directory, "v${PreviewMovies.VERSION}-${digit.repeat(64)}.mp4").apply {
+      writeText("ready")
+    }
+    try {
+      directory.mkdirs()
+      val active = movie("1")
+      val target = movie("2")
+      val older = movie("3").apply { setLastModified(System.currentTimeMillis() - 60_000L) }
+      val recent = movie("4")
+      PreviewMovies.trimCache(target, setOf(active.path), limitBytes = 3 * target.length())
+      assertTrue(active.exists() && target.exists() && recent.exists())
+      assertFalse(older.exists())
+    } finally {
+      root.deleteRecursively()
+    }
+  }
+
   @Test fun playbackRecoveryRemovesPartialsAndReusesFinishedMovies() {
     val cache = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
     val root = File(cache, "proxy-test-${UUID.randomUUID()}")

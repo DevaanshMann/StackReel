@@ -208,7 +208,7 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
       ).also { lanes.add(it) }
       if (entry.start > lane.end) lane.sequence.addGap(entry.start - lane.end)
       lane.end = addMedia(lane.sequence, entry, entry.end, false, range,
-        centerMono = hasStereo && track["channelCount"] == 1.0)
+        centerMono = hasStereo && track["channelCount"] == 1.0, stereo = track["channelCount"] == 2.0)
     }
     sequences.addAll(lanes.map { it.sequence.build() })
 
@@ -225,7 +225,8 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
   }
 
   private fun addMedia(sequence: EditedMediaItemSequence.Builder, layer: JSONObject, until: Long, video: Boolean,
-                       audioRange: LongRange? = null, directPlayback: Boolean = false, centerMono: Boolean = false): Long {
+                       audioRange: LongRange? = null, directPlayback: Boolean = false,
+                       centerMono: Boolean = false, stereo: Boolean = false): Long {
     val source = layer.getJSONObject("source")
     val asset = file(layer)
     val start = source.getLong("sourceStartUs")
@@ -268,7 +269,8 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
 
     // An unbounded audio item runs until the end of the container. If the video
     // outlasts its audio, Media3 would count the silent tail again after a trim.
-    val atFileEnd = audioRange?.last == end - 1 && LocalMedia.probeIfPresent(asset, true).let { picture ->
+    val atAudioEnd = audioRange != null && includesAudioEnd(asset, audioRange, end)
+    val atFileEnd = atAudioEnd && LocalMedia.probeIfPresent(asset, true).let { picture ->
       picture == null || picture.getValue("startUs").toLong() + picture.getValue("durationUs").toLong() <= end
     }
     var time = layer.start
@@ -287,7 +289,8 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
         val audioEffects: List<AudioProcessor> = if (video) emptyList() else buildList {
           // Media3 item speed changes pitch as well. Stretch the audio alone before
           // applying gain so voices keep their pitch and fades use the reel clock.
-          if (abs(rate - 1) > 0.0001) add(SonicAudioProcessor().apply { setSpeed(rate.toFloat()) })
+          if (stereo && rate == 2.0) add(StereoDoubleSpeed())
+          else if (abs(rate - 1) > 0.0001) add(SonicAudioProcessor().apply { setSpeed(rate.toFloat()) })
           val boostDb = layer.getDouble("gainDb")
           if (boostDb > 0) add(ReelBoost(10.0.pow(boostDb.coerceAtMost(12.0) / 20)))
           add(GainProcessor(ReelGain(layer, time + head)))
