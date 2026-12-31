@@ -22,7 +22,7 @@ internal object PreviewMovies {
     ExportFiles.recover(directory)
     val version = source + reel.assetVersions()
     val hash = MessageDigest.getInstance("SHA-256").digest(version.toByteArray()).joinToString("") { "%02x".format(it) }
-    val target = File(directory, "v15-$hash.mp4")
+    val target = File(directory, "v16-$hash.mp4")
     if (target.isFile && target.length() > 0) {
       target.setLastModified(System.currentTimeMillis())
       return target
@@ -33,7 +33,8 @@ internal object PreviewMovies {
     try {
       val composition = runInterruptible(Dispatchers.IO) { reel.build(scratch = scratch) }
       suspendCancellableCoroutine { continuation ->
-        val transformer = reelEncoder(context).addListener(object : Transformer.Listener {
+        val dissolve = reel.transitions.any { it.getString("type") == "crossfade" }
+        val transformer = reelEncoder(context, dissolvePreview = dissolve).addListener(object : Transformer.Listener {
             override fun onCompleted(composition: Composition, result: ExportResult) {
               if (continuation.isActive) continuation.resume(Unit)
             }

@@ -6,12 +6,15 @@ import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.Clock
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.transformer.AssetLoader
 import androidx.media3.transformer.Codec
 import androidx.media3.transformer.DefaultAssetLoaderFactory
 import androidx.media3.transformer.DefaultDecoderFactory
 import androidx.media3.transformer.DefaultEncoderFactory
+import androidx.media3.transformer.SampleConsumer
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
+import java.util.concurrent.ConcurrentHashMap
 
 private const val MIN_VIDEO_BITRATE = 5_000_000
 private const val GOLDFISH_AVC = "c2.goldfish.h264.decoder"
@@ -38,7 +41,36 @@ internal val hasGoldfishAvc by lazy {
     .any { it.name == GOLDFISH_AVC }
 }
 
-internal fun reelEncoder(context: Context): Transformer.Builder {
+// Media3 creates the first loader of each sequence before starting any of them.
+// The transparent clock image can otherwise render alone while a slower video
+// decoder is still registering, leaving one or more black frames at the start.
+private fun synchronizedVideoInputs(delegate: AssetLoader.Factory): AssetLoader.Factory {
+  val seen = ConcurrentHashMap.newKeySet<AssetLoader.Listener>()
+  val pending = ConcurrentHashMap.newKeySet<AssetLoader.Listener>()
+  return AssetLoader.Factory { item, looper, listener, settings ->
+    // ReelComposition separates video-only inputs from audio and its gaps.
+    if (!item.removeAudio || !seen.add(listener)) {
+      return@Factory delegate.createAssetLoader(item, looper, listener, settings)
+    }
+    pending.add(listener)
+    val image = (item.mediaItem.localConfiguration?.imageDurationMs ?: 0) > 0
+    val startup = object : AssetLoader.Listener by listener {
+      private var registered: SampleConsumer? = null
+
+      override fun onOutputFormat(format: Format): SampleConsumer? {
+        val input = registered ?: listener.onOutputFormat(format)?.also {
+          registered = it
+          pending.remove(listener)
+        } ?: return null
+        // The image loader retries a null consumer without blocking other decoders.
+        return if (image && pending.isNotEmpty()) null else input
+      }
+    }
+    delegate.createAssetLoader(item, looper, startup, settings)
+  }
+}
+
+internal fun reelEncoder(context: Context, dissolvePreview: Boolean = false): Transformer.Builder {
   val decoders = DefaultDecoderFactory.Builder(context)
     .setMediaCodecSelector(reelDecoders)
     .setEnableDecoderFallback(true)
@@ -47,8 +79,11 @@ internal fun reelEncoder(context: Context): Transformer.Builder {
   val hd = DefaultEncoderFactory.Builder(context).setRequestedVideoEncoderSettings(
     VideoEncoderSettings.Builder().setBitrate(MIN_VIDEO_BITRATE).build()
   ).build()
+  // Some hardware encoders skip subtle color changes between key frames at small
+  // sizes. Encode independent pictures only for compact previews with dissolves.
   val compact = DefaultEncoderFactory.Builder(context).setRequestedVideoEncoderSettings(
-    VideoEncoderSettings.Builder().setBitrate(MIN_VIDEO_BITRATE).setiFrameIntervalSeconds(0.5f).build()
+    VideoEncoderSettings.Builder().setBitrate(MIN_VIDEO_BITRATE)
+      .setiFrameIntervalSeconds(if (dissolvePreview) 0f else 0.5f).build()
   ).build()
   val encoders = object : Codec.EncoderFactory by standard {
     override fun createForVideoEncoding(format: Format, logSessionId: LogSessionId?): Codec {
@@ -61,7 +96,7 @@ internal fun reelEncoder(context: Context): Transformer.Builder {
     }
   }
   return Transformer.Builder(context)
-    .setAssetLoaderFactory(DefaultAssetLoaderFactory(context, decoders, Clock.DEFAULT, null))
+    .setAssetLoaderFactory(synchronizedVideoInputs(DefaultAssetLoaderFactory(context, decoders, Clock.DEFAULT, null)))
     .setEncoderFactory(encoders)
     .setVideoMimeType(MimeTypes.VIDEO_H264).setAudioMimeType(MimeTypes.AUDIO_AAC)
 }

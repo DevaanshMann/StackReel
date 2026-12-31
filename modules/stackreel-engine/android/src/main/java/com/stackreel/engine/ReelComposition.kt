@@ -12,6 +12,8 @@ import androidx.media3.common.OverlaySettings
 import androidx.media3.common.VideoCompositorSettings
 import androidx.media3.common.util.Size
 import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.ChannelMixingAudioProcessor
+import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.audio.GainProcessor
 import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.common.audio.SpeedProvider
@@ -186,26 +188,27 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
     // Allocate overlapping music and clip audio to separate sequences and reuse lanes across cuts.
     data class Lane(val sequence: EditedMediaItemSequence.Builder, var end: Long)
     val lanes = mutableListOf<Lane>()
-    val audioRanges = mutableMapOf<File, LongRange?>()
-    for (entry in audio) {
-      if (entry.getDouble("gainDb") <= -60) continue
-      val asset = file(entry)
-      if (!audioRanges.containsKey(asset)) {
-        audioRanges[asset] = LocalMedia.probeIfPresent(asset, false)?.let { track ->
-          val first = track.getValue("startUs").toLong()
-          first until first + track.getValue("durationUs").toLong()
-        }
-      }
-      val range = audioRanges[asset]
-      if (range == null) {
+    val audible = audio.filter { it.getDouble("gainDb") > -60 }
+    val tracks = audible.map(::file).distinct().associateWith {
+      LocalMedia.probeIfPresent(it, video = false, includeChannels = true)
+    }
+    // Media3 chooses the mixer's channel count from the first registered input.
+    // Center mono before mixing so a mono clip or music bed cannot collapse later stereo.
+    val hasStereo = tracks.values.any { it?.get("channelCount") == 2.0 }
+    for (entry in audible) {
+      val track = tracks[file(entry)]
+      if (track == null) {
         require(entry.getString("kind") == "video") { "This audio file has no playable track." }
         continue
       }
+      val first = track.getValue("startUs").toLong()
+      val range = first until first + track.getValue("durationUs").toLong()
       val lane = lanes.firstOrNull { it.end <= entry.start } ?: Lane(
         EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO)), 0L
       ).also { lanes.add(it) }
       if (entry.start > lane.end) lane.sequence.addGap(entry.start - lane.end)
-      lane.end = addMedia(lane.sequence, entry, entry.end, false, range)
+      lane.end = addMedia(lane.sequence, entry, entry.end, false, range,
+        centerMono = hasStereo && track["channelCount"] == 1.0)
     }
     sequences.addAll(lanes.map { it.sequence.build() })
 
@@ -222,7 +225,7 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
   }
 
   private fun addMedia(sequence: EditedMediaItemSequence.Builder, layer: JSONObject, until: Long, video: Boolean,
-                       audioRange: LongRange? = null, directPlayback: Boolean = false): Long {
+                       audioRange: LongRange? = null, directPlayback: Boolean = false, centerMono: Boolean = false): Long {
     val source = layer.getJSONObject("source")
     val asset = file(layer)
     val start = source.getLong("sourceStartUs")
@@ -288,6 +291,10 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
           val boostDb = layer.getDouble("gainDb")
           if (boostDb > 0) add(ReelBoost(10.0.pow(boostDb.coerceAtMost(12.0) / 20)))
           add(GainProcessor(ReelGain(layer, time + head)))
+          if (centerMono) add(ChannelMixingAudioProcessor().apply {
+            putChannelMixingMatrix(ChannelMixingMatrix.createForConstantGain(1, 2))
+            putChannelMixingMatrix(ChannelMixingMatrix.createForConstantGain(2, 2))
+          })
         }
         if (video) {
           // At the end of the reel the decoder can retain its last picture. Inserting

@@ -59,21 +59,26 @@ for (const template of mobileTemplates.filter(({ id }) => id === "before-after" 
 function makeTone(name, seconds, frequency, amplitude, start = 0, end = seconds) {
   const sampleRate = 44_100;
   const samples = seconds * sampleRate;
-  const tone = Buffer.alloc(44 + samples * 2);
+  const frequencies = Array.isArray(frequency) ? frequency : [frequency];
+  const frameSize = frequencies.length * 2;
+  const tone = Buffer.alloc(44 + samples * frameSize);
   tone.write("RIFF", 0);
   tone.writeUInt32LE(tone.length - 8, 4);
   tone.write("WAVEfmt ", 8);
   tone.writeUInt32LE(16, 16);
   tone.writeUInt16LE(1, 20);
-  tone.writeUInt16LE(1, 22);
+  tone.writeUInt16LE(frequencies.length, 22);
   tone.writeUInt32LE(sampleRate, 24);
-  tone.writeUInt32LE(sampleRate * 2, 28);
-  tone.writeUInt16LE(2, 32);
+  tone.writeUInt32LE(sampleRate * frameSize, 28);
+  tone.writeUInt16LE(frameSize, 32);
   tone.writeUInt16LE(16, 34);
   tone.write("data", 36);
-  tone.writeUInt32LE(samples * 2, 40);
+  tone.writeUInt32LE(samples * frameSize, 40);
   for (let i = start * sampleRate; i < end * sampleRate; i++) {
-    tone.writeInt16LE(Math.round(32768 * amplitude * Math.sin((2 * Math.PI * frequency * i) / sampleRate)), 44 + 2 * i);
+    for (const [channel, hz] of frequencies.entries()) {
+      const value = Math.round(32768 * amplitude * Math.sin((2 * Math.PI * hz * i) / sampleRate));
+      tone.writeInt16LE(value, 44 + frameSize * i + 2 * channel);
+    }
   }
   writeFileSync(path.join(destination, name), tone);
 }
@@ -81,6 +86,7 @@ makeTone("offset-tone.wav", 10, 440, 0.5, 3, 5);
 makeTone("background.wav", 8, 110, 0.04);
 makeTone("first.wav", 2, 440, 0.4);
 makeTone("second.wav", 3, 880, 0.18);
+makeTone("stereo.wav", 2, [600, 900], 0.18);
 makeTone("speed-cue.wav", 1, 440, 0.4, 0.3, 0.6);
 
 // Each selected trim plays for one second. Four 12-frame overlaps leave 102 output frames.
@@ -256,6 +262,16 @@ const threeClips = Object.fromEntries(
   }),
 );
 writeFileSync(path.join(destination, "two-dissolves.json"), createTemplateSource(twoDissolves, threeClips));
+// Trimming past AAC priming avoids a leading silence item that can set the mixer to stereo on its own.
+for (const [name, trimInUs] of [
+  ["mixed-cuts", 0],
+  ["trimmed-mixed-cuts", 100_000],
+]) {
+  const mixedClips = Object.fromEntries(
+    Object.entries(threeClips).map(([id, clip]) => [id, { ...clip, trimInUs, trimOutUs: trimInUs + 1_000_000 }]),
+  );
+  writeFileSync(path.join(destination, `${name}.json`), createTemplateSource(footageTemplate(threeShots), mixedClips));
+}
 
 const withGaps = footageTemplate(threeShots);
 withGaps.canvas.background = "#42607A";

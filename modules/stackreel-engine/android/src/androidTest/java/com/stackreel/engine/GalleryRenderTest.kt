@@ -1142,13 +1142,64 @@ class GalleryRenderTest {
     }
   }
 
-  @Test fun slidesMoveInAllFourDirectionsAndCrossfadeRetimedClipAudioOverMusic() {
-    fun audible(name: String, color: String, sound: String): File {
-      val video = colorSource(color, "$name-video.mp4", 2_000)
-      val source = File(directory, "$name.mp4")
-      makeAudibleSource(video, tone(sound), source, 2_000_000)
-      return source
+  private fun audible(name: String, color: String, sound: String): File {
+    val video = colorSource(color, "$name-video.mp4", 2_000)
+    val source = File(directory, "$name.mp4")
+    makeAudibleSource(video, tone(sound), source, 2_000_000)
+    return source
+  }
+
+  @Test fun stereoSurvivesCutsBetweenMonoClips() {
+    val mono = audible("mono", "#333333", "first")
+    val stereo = audible("stereo", "#DDDDDD", "stereo")
+    val inputs = mapOf("balcony-before.mp4" to mono, "balcony-after.mp4" to stereo)
+    for ((id, width) in listOf("mixed-cuts" to 270, "trimmed-mixed-cuts" to 720)) {
+      val output = encode(reel(id, width, inputs), "$id.mp4")
+      verifyCadence(output, 90)
+      for (tick in listOf(0, 1, 29, 30, 59, 60, 89)) {
+        val image = frame(output, tick * 1_000_000L / 30)
+        assertEquals("$id picture at frame $tick", if (tick in 30..59) 221.0 else 51.0, meanLuma(image), 12.0)
+      }
+      val levels = readAudioChannels(output, intArrayOf(440, 600, 900),
+        400_000L until 600_000L, 1_400_000L until 1_600_000L, 2_400_000L until 2_600_000L)
+      assertEquals("$id stereo AAC even when the first clip is mono", 2, levels.size)
+      for ((channel, readings) in levels.withIndex()) {
+        val label = "$id channel $channel"
+        assertTrue("$label audio windows: ${readings.map { it.durationUs }}", readings.all { it.durationUs >= 190_000L })
+        assertEquals("$label opening mono", .40, readings.first().amplitude(440), .04)
+        assertEquals("$label stereo", .18, readings[1].amplitude(if (channel == 0) 600 else 900), .03)
+        assertEquals("$label crosstalk", 0.0, readings[1].amplitude(if (channel == 0) 900 else 600), .01)
+        assertEquals("$label closing mono", .40, readings.last().amplitude(440), .04)
+      }
     }
+  }
+
+  @Test fun stereoFadesOnBothChannelsOverMonoMusic() {
+    val inputs = mapOf("dark.mp4" to audible("dark", "#333333", "first"),
+      "light.mp4" to audible("light", "#DDDDDD", "stereo"))
+    val output = export(reel("audible-slides", 720, inputs))
+    verifyCadence(output, 102)
+    // Half-speed stereo fades in over a 2x mono clip, out to mute, then back in on a reused lane.
+    val centers = listOf(500_000L, 800_000L, 1_100_000L, 1_400_000L, 1_700_000L, 2_000_000L, 2_300_000L,
+      2_600_000L, 3_350_000L)
+    val windows = centers.map { it - 50_000 until it + 50_000 }.toTypedArray()
+    val levels = readAudioChannels(output, intArrayOf(110, 440, 600, 900), *windows)
+    assertEquals("Stereo AAC over mono music", 2, levels.size)
+    val stereo = listOf(0.0, .09, .18, .09, 0.0, .09, .18, .09, 0.0)
+    val mono = listOf(.20, .10, 0.0, 0.0, 0.0, 0.0, 0.0, .10, .20)
+    for ((channel, readings) in levels.withIndex()) {
+      for ((i, reading) in readings.withIndex()) {
+        val label = "Channel $channel at ${centers[i]} us"
+        assertTrue("$label only ${reading.durationUs} us of audio", reading.durationUs >= 90_000L)
+        assertEquals("$label music", .02, reading.amplitude(110), .009)
+        assertEquals("$label mono", mono[i], reading.amplitude(440), .035)
+        assertEquals("$label stereo", stereo[i], reading.amplitude(if (channel == 0) 600 else 900), .035)
+        assertEquals("$label crosstalk", 0.0, reading.amplitude(if (channel == 0) 900 else 600), .01)
+      }
+    }
+  }
+
+  @Test fun slidesMoveInAllFourDirectionsAndCrossfadeRetimedClipAudioOverMusic() {
     val inputs = mapOf("dark.mp4" to audible("dark", "#333333", "first"),
       "light.mp4" to audible("light", "#DDDDDD", "second"))
     val plan = reel("audible-slides", 360, inputs)
