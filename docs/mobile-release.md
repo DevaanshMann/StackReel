@@ -5,6 +5,12 @@
 | iOS      | Template and multi-clip footage editing             | Passed the sample, blank-template and original-footage journeys on iPhone 17. The measured runs and decoded files are described below. |
 | Android  | Shared editor and native preview, import and export | Passed sample, blank-template and original-footage first exports on Pixel 7. Android 10 folder saving has its own result below.        |
 
+## Last picture on iPhone, December 30, 2026
+
+Open **Balcony in bloom**, tap 0:05, then drag the playhead to the far right and release. Wait at least four seconds. The balcony should stay dimly visible behind **AFTER**. The sample fades over its final 300 ms. Compare the [previous preview](ios-last-frame-before.jpg) with the [corrected preview](ios-last-frame.jpg).
+
+The paused picture should match the last exported frame, which starts at 239/30 seconds. **Video position** should still report 0:08.0 and **End of video**. Press **Play** to restart from the first shot. Pause, return to 0:05 and check that the lower caption opens on the second shot.
+
 ## Adjusting the playhead with a screen reader on December 30, 2026
 
 Open **Balcony in bloom** and focus **Video position** at the start. Use the screen reader’s increment action five times. The playhead should land at 0:05.0. Move forward to 0:06.0 and back to 0:05.0. The earlier duration-based steps skipped from 0:04.8 to 0:05.6.
