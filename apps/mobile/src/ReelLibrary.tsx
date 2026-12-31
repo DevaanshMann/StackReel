@@ -26,6 +26,39 @@ type Props = {
   onStartWithFootage: () => void;
 };
 
+export function FootageImportProgress({ importing }: { importing: NonNullable<Props["importing"]> }) {
+  const progress = importing.kind === "importing" ? importing : undefined;
+  const progressLabel = progress ? `Importing clip ${progress.number} of ${progress.total}` : "Preparing footage";
+  return (
+    <View style={styles.importRow}>
+      <View
+        style={styles.featureCopy}
+        accessible
+        accessibilityRole="progressbar"
+        accessibilityLabel={progress ? `${progressLabel}, ${progress.filename}` : progressLabel}
+        accessibilityLiveRegion="polite"
+        accessibilityValue={progress ? { min: 0, max: progress.total, now: progress.number - 1 } : undefined}
+      >
+        <Text style={styles.importTitle}>{progressLabel}</Text>
+        {progress && (
+          <Text numberOfLines={2} style={styles.importName}>
+            {progress.filename}
+          </Text>
+        )}
+      </View>
+      <Pressable
+        testID="cancel-footage-import"
+        accessibilityRole="button"
+        accessibilityLabel="Cancel footage import"
+        onPress={importing.cancel}
+        style={styles.importCancel}
+      >
+        <Text style={styles.importTitle}>Cancel</Text>
+      </Pressable>
+    </View>
+  );
+}
+
 export function ReelLibrary({
   recentProject,
   onOpenRecent,
@@ -41,8 +74,6 @@ export function ReelLibrary({
   const { width, fontScale } = useWindowDimensions();
   const largeType = fontScale > 1.35 || width < 350;
   const openSample = () => onEditSample(sample.template, sample.slots);
-  const progress = importing?.kind === "importing" ? importing : undefined;
-  const progressLabel = progress ? `Importing clip ${progress.number} of ${progress.total}` : "Preparing footage";
   const cover = recentProject?.summary.cover;
   const featureTitle = recentProject?.label ?? "Balcony in bloom";
   const featureMeta = recentProject
@@ -79,34 +110,7 @@ export function ReelLibrary({
           </Pressable>
         </View>
       </View>
-      {importing && (
-        <View style={styles.importRow}>
-          <View
-            style={styles.featureCopy}
-            accessible
-            accessibilityRole="progressbar"
-            accessibilityLabel={progress ? `${progressLabel}, ${progress.filename}` : progressLabel}
-            accessibilityLiveRegion="polite"
-            accessibilityValue={progress ? { min: 0, max: progress.total, now: progress.number - 1 } : undefined}
-          >
-            <Text style={styles.importTitle}>{progressLabel}</Text>
-            {progress && (
-              <Text numberOfLines={2} style={styles.importName}>
-                {progress.filename}
-              </Text>
-            )}
-          </View>
-          <Pressable
-            testID="cancel-footage-import"
-            accessibilityRole="button"
-            accessibilityLabel="Cancel footage import"
-            onPress={importing.cancel}
-            style={styles.importCancel}
-          >
-            <Text style={styles.importTitle}>Cancel</Text>
-          </Pressable>
-        </View>
-      )}
+      {importing && <FootageImportProgress importing={importing} />}
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${recentProject ? "Continue editing" : "Edit sample reel"}, ${featureTitle}, ${featureMeta}`}

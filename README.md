@@ -476,6 +476,10 @@ The checkboxes below track implementation in the shared editor. Device acceptanc
    - [x] Mobile trim sheet with a source filmstrip and a draggable window for longer clips. Clips that meet the template minimum can hold their last frame through the rest of the slot.
    - [x] Trim either end of a single video before preview and export
    - [x] Cut out a section of one take and preview the join before applying it
+   - [x] Start a separate reel from an edited single clip and keep the original draft
+   - [x] Insert videos after a clip or append them to a saved reel in one edit
+   - [x] Split footage at the playhead, duplicate clips with or without captions, and adjust Fit or Fill per clip
+   - [x] Relink a shared source once to recover all its clips and their individual edits
    - [x] Remove a shot and its caption from a multi-clip footage reel and close the gap
    - [x] See the first or last retained video frame while dragging a trim boundary in the template and single-clip editors
    - [x] Fit a single clip inside the reel or fill the vertical frame and adjust the crop with drag and zoom

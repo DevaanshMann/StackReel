@@ -12,6 +12,7 @@ export function SingleClipToolDock({
   onFrame,
   onVolume,
   onCaption,
+  onAddClips,
 }: {
   disabled: boolean;
   frameExpanded: boolean;
@@ -22,6 +23,7 @@ export function SingleClipToolDock({
   onFrame: () => void;
   onVolume: () => void;
   onCaption: () => void;
+  onAddClips: () => void;
 }) {
   const { width, fontScale } = useWindowDimensions();
   const availableWidth = Math.min(width - space[3] * 2, 440);
@@ -61,17 +63,26 @@ export function SingleClipToolDock({
       onPress: onCaption,
       icon: "caption",
     },
+    {
+      name: "Add clips",
+      label: "Add clips",
+      hint: "Creates a new reel with this edit and more videos. Keeps the original draft.",
+      onPress: onAddClips,
+      icon: "add-clips",
+    },
   ] as const;
-  const twoColumns = availableWidth / tools.length < 60 * fontScale + space[2];
+  // In a single row the shorter labels leave room for Captions and Add clips.
+  const singleRow = availableWidth / tools.length >= 56 * Math.max(1, fontScale);
+  const columns = fontScale > 1.5 ? 1 : availableWidth / 3 >= 40 + 64 * fontScale ? 3 : 2;
 
   return (
     <View role="toolbar" accessibilityLabel="Clip editing tools" testID="single-tool-dock" style={styles.dock}>
-      <View style={styles.row}>
+      <View style={[styles.row, !singleRow && styles.wrap]}>
         {tools.map(({ name, label, hint, onPress, icon }) => (
           <Pressable
             key={name}
             ref={name === "Frame" ? frameButtonRef : undefined}
-            testID={`single-${icon === "caption" ? icon : name.toLowerCase()}-open`}
+            testID={`single-${icon === "reframe" ? "frame" : icon}-open`}
             accessibilityRole="button"
             accessibilityLabel={label}
             accessibilityHint={hint}
@@ -82,7 +93,7 @@ export function SingleClipToolDock({
             onPress={onPress}
             style={({ pressed }) => [
               styles.tool,
-              fontScale > 1.5 ? styles.fullWidth : twoColumns ? styles.halfWidth : styles.equalWidth,
+              singleRow ? styles.compact : [styles.inline, { width: `${100 / columns}%` }],
               name === "Frame" && frameExpanded && styles.activeFrame,
               pressed && styles.pressed,
               (disabled || !onPress) && styles.disabled,
@@ -106,7 +117,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: space[3],
     paddingVertical: space[1],
   },
-  row: { width: "100%", maxWidth: 440, flexDirection: "row", flexWrap: "wrap" },
+  row: { width: "100%", maxWidth: 440, flexDirection: "row" },
+  wrap: { flexWrap: "wrap" },
   tool: {
     minHeight: MIN_HIT_TARGET,
     alignItems: "center",
@@ -115,9 +127,8 @@ const styles = StyleSheet.create({
     padding: space[2],
     borderRadius: radius.lg,
   },
-  halfWidth: { width: "50%", flexDirection: "row" },
-  fullWidth: { width: "100%", flexDirection: "row" },
-  equalWidth: { flex: 1, paddingHorizontal: space[1] },
+  inline: { flexDirection: "row", paddingHorizontal: space[1] },
+  compact: { flexGrow: 1, flexShrink: 1, minWidth: MIN_HIT_TARGET, paddingHorizontal: 2 },
   pressed: { backgroundColor: darkColors.elevated },
   activeFrame: { backgroundColor: darkColors.surface, borderColor: darkColors.accent, borderWidth: 1 },
   disabled: { opacity: 0.55 },
@@ -139,6 +150,7 @@ const styles = StyleSheet.create({
   waveform: { flexDirection: "row", alignItems: "center", gap: 2 },
   bar: { width: 3, borderRadius: radius.full, backgroundColor: darkColors.accent },
   captionIcon: { fontSize: 20, fontWeight: "600", color: darkColors.accent, letterSpacing: -1 },
+  addIcon: { fontSize: 28, lineHeight: 28, fontWeight: "500", color: darkColors.accent },
 });
 
 const glyphs = {
@@ -168,6 +180,11 @@ const glyphs = {
   caption: (
     <Text allowFontScaling={false} style={styles.captionIcon}>
       Aa
+    </Text>
+  ),
+  "add-clips": (
+    <Text allowFontScaling={false} style={styles.addIcon}>
+      +
     </Text>
   ),
 };

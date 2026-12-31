@@ -31,7 +31,9 @@ ends the history for that session. Reopening the draft resumes at the saved resu
 [See Undo and Redo in a template draft on iPhone](../../docs/ios-template-undo-redo.png).
 
 In both editors, the filmstrip shows footage from across the reel.
-Tap to jump, or drag the playhead and watch the picture change under your finger. A playing reel resumes
+Tap the buttons on either side of **Play** to pause and move one frame at a time. The last pair of digits in the
+timecode shows the frame within the current second.
+Tap the filmstrip to jump, or drag the playhead and watch the picture change under your finger. A playing reel resumes
 when you lift your finger unless you reach the end. A paused reel stays on the frame you chose.
 [See the iOS preview filmstrip](../../docs/ios-live-preview-filmstrip.jpg).
 
@@ -218,12 +220,31 @@ start a new reel from **Templates** or delete the unreadable draft from **Projec
 
 Choose **New reel**, then **Photos** or **Files**. Selecting one video opens the single-clip editor. Selecting several creates a vertical reel with each video’s full playable range in picker order. In **Arrange**, move a shot with its trimmed footage, caption, and audio level. Changing either trim handle moves the later cuts. The reel is saved in **Projects** as soon as the import finishes.
 
+Tap **Add clips** in a single-clip draft to start a separate reel with the current edit and your new videos.
+The reel uses its own copy of the original video. Each cut and timed caption change becomes an editable clip
+boundary. The first draft stays in **Projects** with its original timing controls and any saved export.
+Opening the new reel closes the first draft’s undo history, just like leaving its editor.
+
+In a footage reel, select a clip and use the tools below the timeline.
+
+- **Add clips** inserts videos after the selected clip or at the end. Choose them in playback order.
+  One **Undo** removes the entire batch.
+- **Split** divides the clip at the playhead. Leave at least one frame on each side.
+  Both halves keep the original framing, sound level and caption. Trim or edit either half independently.
+- **Duplicate** inserts a copy immediately after the clip. If the clip has a caption, choose whether to copy it too.
+- **Frame** → **Fit** shows the whole picture. **Fill** restores the clip’s crop. Tap **Reframe** to change it.
+
+[See a split two frames into a clip on iPhone](../../docs/ios-frame-split.png).
+
+Splits and duplicates use the same video file. If that file goes missing, relink it once to restore all
+of its clips with their individual trims and edits.
+
 Open **Export** to choose **720p** or **1080p** for the reel. The default is 720p. The draft remembers the size
 you choose and keeps the same framing, caption placement and audio timing. After switching sizes, export a new
 MP4 before sharing. Reels built from fixed templates use the template’s own resolution.
 
-To drop a shot, select it and open **Project media** by tapping the project title. Choose **Remove clip** and
-confirm. Later clips move up to close the gap. **Undo** restores the shot and its caption together. The last clip
+To drop a shot, select it, tap **Remove** and confirm. Later clips move up to close the gap.
+**Undo** restores the shot and its caption together. The last clip
 stays in the reel. Fixed templates keep their shot positions when you choose **Clear video**.
 
 ![Multi-clip import, trim, arrange and export on iPhone](../../docs/ios-footage-reels.jpg)
