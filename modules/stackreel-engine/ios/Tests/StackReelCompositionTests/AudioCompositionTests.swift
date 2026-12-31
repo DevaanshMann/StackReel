@@ -36,6 +36,23 @@ final class AudioCompositionTests: XCTestCase {
   }
 
   @MainActor
+  func testSlowClipFadesInFromSilenceAfterAGap() async throws {
+    let url = try makeTestTone(frequency: 3440, amplitude: 0.16)
+    var clip = audioEntry(
+      "clip", start: 800_000, end: 2_200_000, sourceEnd: 700_000, rate: 0.5, kind: "video")
+    clip["gainDb"] = 20 * log10(0.5)
+    clip["fadeInUs"] = 233_333
+    let plan = try decodeAudioPlan([clip], duration: 2_200_000)
+    let result = try await VideoCompositionBuilder.build(plan) { _ in url }
+    let samples = try readAudio(result)
+
+    // Sample the first and middle frames of the seven-frame fade, then the steady level.
+    XCTAssertEqual(amplitude(samples, frequency: 3440, at: 24.5 / 30), 0.08 / 14, accuracy: 0.012)
+    XCTAssertEqual(amplitude(samples, frequency: 3440, at: 27.5 / 30), 0.04, accuracy: 0.012)
+    XCTAssertEqual(amplitude(samples, frequency: 3440, at: 1.3), 0.08, accuracy: 0.012)
+  }
+
+  @MainActor
   func testMutedEntriesDoNotResolveMedia() async throws {
     var muted = audioEntry("muted", start: 0, end: 500_000, sourceEnd: 500_000)
     muted["gainDb"] = -60
