@@ -56,7 +56,7 @@ for (const template of mobileTemplates.filter(({ id }) => id === "before-after" 
   }
 }
 
-function makeTone(name, seconds, frequency, amplitude, start = 0, end = seconds, sampleRate = 44_100) {
+function makeTone(name, seconds, frequency, amplitude, start = 0, end = seconds, sampleRate = 44_100, overlay) {
   const samples = seconds * sampleRate;
   const frequencies = Array.isArray(frequency) ? frequency : [frequency];
   const frameSize = frequencies.length * 2;
@@ -76,7 +76,8 @@ function makeTone(name, seconds, frequency, amplitude, start = 0, end = seconds,
   for (let i = start * sampleRate; i < end * sampleRate; i++) {
     for (const [channel, hz] of frequencies.entries()) {
       const level = typeof amplitude === "function" ? amplitude(i / sampleRate, channel) : amplitude;
-      const value = Math.round(32768 * level * Math.sin((2 * Math.PI * hz * i) / sampleRate));
+      const base = level * Math.sin((2 * Math.PI * hz * i) / sampleRate);
+      const value = Math.round(32768 * (base + (overlay?.(i, channel, sampleRate) ?? 0)));
       tone.writeInt16LE(value, 44 + frameSize * i + 2 * channel);
     }
   }
@@ -95,6 +96,15 @@ function adjacentToneLevel(seconds, channel) {
   return seconds >= 3.196 && seconds < 3.204 ? 0.65 : 0;
 }
 makeTone("stereo-adjacent.wav", 4, [1000, 1010], adjacentToneLevel, 0, 4, 48_000);
+// Alternate 4 ms left and 8 ms right cues over uninterrupted stereo tones.
+function layeredCue(frame, channel, rate) {
+  if (Math.floor(frame / rate) % 2 !== channel) return 0;
+  const t = (frame % rate) + 0.5 - 0.643 * rate;
+  const width = (channel === 0 ? 0.004 : 0.008) * rate;
+  if (Math.abs(t) >= width / 2) return 0;
+  return 0.75 * Math.cos((Math.PI * t) / width) * Math.sin((2 * Math.PI * 3000 * t) / rate);
+}
+makeTone("stereo-layered.wav", 4, [440, 680], 0.045, 0, 4, 48_000, layeredCue);
 makeTone("speed-cue.wav", 1, 440, 0.4, 0.3, 0.6);
 
 // Each selected trim plays for one second. Four 12-frame overlaps leave 102 output frames.

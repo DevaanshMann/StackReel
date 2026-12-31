@@ -4,6 +4,7 @@ import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Random
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -134,6 +135,109 @@ class StereoDoubleSpeedTest {
     for (channel in channels) {
       val peak = (cue / 2 - 144 until cue / 2 + 144).maxOf { abs(channel[it]) }
       assertTrue("Cue after 4 ms of silence peaked at $peak", peak > .5f)
+    }
+  }
+
+  @Test fun briefStereoCuesRemainAudibleOverContinuousBackgroundTones() {
+    val rate = 48_000
+    val tones = intArrayOf(440, 680)
+    val centers = intArrayOf(243 * 48, 743 * 48)
+    fun sample(i: Int, channel: Int): Float {
+      val background = .045 * sin(2 * Math.PI * tones[channel] * i / rate)
+      // A 4 ms left cue and an 8 ms right cue, both with tapered edges.
+      val width = if (channel == 0) 4 * 48 else 8 * 48
+      val t = i - centers[channel] + .5
+      val cue = if (abs(t) < width / 2) .75 * cos(Math.PI * t / width) * sin(2 * Math.PI * 3000 * t / rate) else 0.0
+      return (background + cue).toFloat()
+    }
+    val channels = renderStereo(rate, false, rate, 1024, { sample(it, 0) }, { sample(it, 1) })
+    for ((channel, samples) in channels.withIndex()) {
+      val center = centers[channel] / 2
+      val window = center - 8 * 48 until center + 8 * 48
+      val peak = window.maxOf { abs(samples[it]) }
+      assertTrue("Channel $channel cue peaked at $peak", peak >= .45f)
+      assertTrue("Channel $channel cue leaked", window.maxOf { abs(channels[1 - channel][it]) } < .05f)
+      // Measure complete cycles before, between and after the cues.
+      for (ms in listOf(25, 225, 425)) {
+        val reading = AudioReading(tones)
+        for (i in ms * 48 until (ms + 50) * 48) reading.add(samples[i].toDouble(), rate)
+        assertEquals("Channel $channel background at $ms ms", .045, reading.amplitude(tones[channel]), .008)
+      }
+    }
+  }
+
+  @Test fun closelySpacedStereoTapsKeepTheirTimingAndChannels() {
+    val rate = 48_000
+    val gap = 12 * 48
+    val width = 2 * 48
+    val centers = IntArray(3) { rate / 8 + it * gap }
+    fun sample(i: Int, channel: Int): Float {
+      val hz = if (channel == 0) 440 else 680
+      val background = (.045 * sin(2 * Math.PI * i * hz / rate)).toFloat()
+      for (tap in channel..centers.lastIndex step 2) {
+        val t = i - centers[tap] + width / 2 + .5
+        if (t > 0 && t < width) {
+          val burst = .65 * sin(Math.PI * t / width) * cos(2 * Math.PI * 3050 * t / rate)
+          return (background + if (channel == 0) burst else -burst).toFloat()
+        }
+      }
+      return background
+    }
+    val channels = renderStereo(rate, false, rate, 517, { sample(it, 0) }, { sample(it, 1) })
+    for ((tap, center) in centers.withIndex()) {
+      // At 2×, adjacent taps are 6 ms apart. Check disjoint 6 ms windows.
+      val window = center / 2 - gap / 4 until center / 2 + gap / 4
+      val channel = tap % 2
+      val peak = window.maxOf { abs(channels[channel][it]) }
+      val other = window.maxOf { abs(channels[1 - channel][it]) }
+      assertTrue("Tap $tap peaked at $peak", peak >= .45f)
+      assertTrue("Tap $tap had opposite-channel peak $other", other < .05f)
+    }
+  }
+
+  @Test fun sharedClickStaysAlignedOverDifferentStereoTones() {
+    val rate = 48_000
+    val mark = rate / 4
+    fun sample(i: Int, hz: Int, click: Float) =
+      (.024 * sin(2 * Math.PI * hz * i / rate)).toFloat() + if (i == mark) click else 0f
+    val (left, right) = renderStereo(rate, false, rate, 517,
+      { sample(it, 1000, .75f) }, { sample(it, 1010, -.75f) })
+    val hit = left.indices.maxBy { left[it] }
+    assertEquals("Stereo click alignment", hit, right.indices.minBy { right[it] })
+    assertTrue("Click at frame $hit", abs(hit - mark / 2) <= 8 * 48)
+    assertTrue("Click levels ${left[hit]}, ${right[hit]}", left[hit] >= .5f && right[hit] <= -.5f)
+  }
+
+  @Test fun aBriefTapRemainsAudibleOverHiss() {
+    val rate = 48_000
+    val width = 2 * 48
+    fun checkTap(hz: Int, center: Int, seed: Long) {
+      val noise = Random(seed)
+      fun sample(i: Int, polarity: Int): Float {
+        val t = i - center + width / 2 + .5
+        val tap = if (t > 0 && t < width) .65 * sin(Math.PI * t / width) * cos(2 * Math.PI * hz * t / rate) else 0.0
+        return (noise.nextGaussian() * .04 + polarity * tap).toFloat()
+      }
+      val channels = renderStereo(rate, false, rate, 517, { sample(it, 1) }, { sample(it, -1) })
+      for (channel in channels) {
+        val peak = (center / 2 - 8 * 48 until center / 2 + 8 * 48).maxOf { abs(channel[it]) }
+        assertTrue("$hz Hz tap over hiss peaked at $peak", peak > .45f)
+      }
+    }
+    checkTap(3050, 3 * rate / 8, 0L)
+    checkTap(500, rate / 2, 2L)
+  }
+
+  @Test fun adjacentBassTonesKeepTheirPitchAcrossLongSplices() {
+    val tones = intArrayOf(71, 72)
+    for (rate in listOf(44_100, 48_000)) {
+      fun tone(i: Int, hz: Int) = (.2 * sin(2 * Math.PI * hz * i / rate)).toFloat()
+      val channels = renderStereo(rate, false, 3 * rate, 517, { tone(it, tones[0]) }, { tone(it, tones[1]) })
+      for ((channel, samples) in channels.withIndex()) {
+        val reading = AudioReading(tones)
+        for (i in rate / 4 until 5 * rate / 4) reading.add(samples[i].toDouble(), rate)
+        assertEquals("Bass channel $channel at $rate Hz", .20, reading.amplitude(tones[channel]), .04)
+      }
     }
   }
 
