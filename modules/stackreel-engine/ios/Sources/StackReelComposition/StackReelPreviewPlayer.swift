@@ -8,7 +8,9 @@ import AVFoundation
 @MainActor
 public final class StackReelPreviewPlayer {
   public let duration: CMTime
-  public var currentTime: CMTime { boundedTime(player.currentTime()) ?? .zero }
+  public var currentTime: CMTime {
+    parkedAtEnd ? duration : boundedTime(player.currentTime()) ?? .zero
+  }
   /// Restarts playback at the beginning when it reaches the end of the plan.
   public var isLooping = false
   /// Receives periodic playback positions and the position after a completed seek on the main actor.
@@ -20,6 +22,8 @@ public final class StackReelPreviewPlayer {
   private var observers: Observers?
   private var wantsPlayback = false
   private var pendingSeek: (id: UUID, target: CMTime)?
+  private let lastFrameTime: CMTime
+  private var parkedAtEnd = false
 
   private let renderedFile: URL?
 
@@ -37,7 +41,7 @@ public final class StackReelPreviewPlayer {
         let movieTimeScale = scale * max(1, VideoCompositionBuilder.timescale / scale)
         try await composition.writeMP4(to: file, movieTimeScale: movieTimeScale)
         let preview = StackReelPreviewPlayer(
-          item: AVPlayerItem(url: file), duration: composition.timelineDuration, renderedFile: file)
+          item: AVPlayerItem(url: file), composition: composition, renderedFile: file)
         try Task.checkCancellation()
         return preview
       }
@@ -50,11 +54,15 @@ public final class StackReelPreviewPlayer {
     let item = AVPlayerItem(asset: render.asset)
     item.videoComposition = render.videoComposition
     item.audioMix = composition.audioMix
-    self.init(item: item, duration: composition.timelineDuration, renderedFile: nil)
+    self.init(item: item, composition: composition, renderedFile: nil)
   }
 
-  private init(item: AVPlayerItem, duration: CMTime, renderedFile: URL?) {
-    self.duration = duration
+  private init(item: AVPlayerItem, composition: VideoComposition, renderedFile: URL?) {
+    duration = composition.timelineDuration
+    // The end is exclusive. A partial final frame still has a picture to display.
+    let fps = CMTimeScale(composition.renderPlan.canvas.fps)
+    let frameCount = duration.convertScale(fps, method: .roundTowardPositiveInfinity).value
+    lastFrameTime = CMTime(value: max(0, frameCount - 1), timescale: fps)
     self.renderedFile = renderedFile
     item.forwardPlaybackEndTime = duration
     item.seekingWaitsForVideoCompositionRendering = true
@@ -68,7 +76,7 @@ public final class StackReelPreviewPlayer {
         guard let self, self.pendingSeek == nil, let position = self.boundedTime(time) else {
           return
         }
-        self.onPositionChange?(position)
+        self.onPositionChange?(self.parkedAtEnd ? self.duration : position)
       }
     }
     let end = NotificationCenter.default.addObserver(
@@ -121,7 +129,8 @@ public final class StackReelPreviewPlayer {
     let id = UUID()
     pendingSeek = (id, target)
     player.pause()
-    player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+    let pictureTime = target == duration ? lastFrameTime : target
+    player.seek(to: pictureTime, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
       Task { @MainActor in
         guard let self, self.pendingSeek?.id == id else {
           completion?(false)
@@ -130,6 +139,7 @@ public final class StackReelPreviewPlayer {
         self.pendingSeek = nil
         if !finished || target == self.duration { self.wantsPlayback = false }
         if finished {
+          self.parkedAtEnd = target == self.duration
           if self.wantsPlayback { self.player.play() }
           self.onPositionChange?(self.currentTime)
         }
