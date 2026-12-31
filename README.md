@@ -493,6 +493,9 @@ The checkboxes below track implementation in the shared editor. Device acceptanc
    - [x] Mobile template preview safe-zone toggle for TikTok, Reels, and Shorts
    - [x] Preview unsaved template captions and labels on their reel frames from the storyboard toolbar
    - [x] Write, position and time multiple captions on a single clip, with gaps between captions
+   - [x] Adjust individual clips from 0.5× to 2× in a multi-clip footage reel
+   - [x] Blend adjacent clips with a crossfade or directional slide and fade between their audio tracks
+   - [x] Time multiple captions per clip and keep them aligned through trims, speed changes and reordering
    - [x] Open the caption inspector from the preview or the Text tool.
    - [ ] Choose a caption style preset, color and font.
    - [x] Import background music from Files, choose where the song starts, and adjust its volume

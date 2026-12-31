@@ -229,10 +229,23 @@ In a footage reel, select a clip and use the tools below the timeline.
 
 - **Add clips** inserts videos after the selected clip or at the end. Choose them in playback order.
   One **Undo** removes the entire batch.
-- **Split** divides the clip at the playhead. Leave at least one frame on each side.
-  Both halves keep the original framing, sound level and caption. Trim or edit either half independently.
+- **Speed** changes the picture and the clip’s own audio together. Choose 0.5×, 0.75×, 1×, 1.25×, 1.5× or 2×.
+  Preview the new timing before applying it. Background music keeps its original speed.
+- **Transition** controls how the selected clip starts. Select the second clip or a later one, then choose
+  **Crossfade** or **Slide**. For a slide, choose left, right, up or down. The two clips overlap for 0.2, 0.4,
+  0.6 or 1 second, shortening the reel by that amount. Short clips limit the overlap. **Cut** removes it.
+- **Captions** lets you write and position text on the selected clip. Choose **Timing** to adjust **Start** and
+  **End** by the frame. Leave room after the first caption and tap **Add after** to write another.
+  Timed captions follow the footage through speed changes, trims and reordering. During a transition,
+  only the incoming clip’s captions appear.
+- **Split** divides the clip at the playhead. Leave at least one source frame on each side.
+  Each half keeps its part of the captions, the speed, framing and sound level. The new join starts as a cut.
 - **Duplicate** inserts a copy immediately after the clip. If the clip has a caption, choose whether to copy it too.
 - **Frame** → **Fit** shows the whole picture. **Fill** restores the clip’s crop. Tap **Reframe** to change it.
+
+| Clip speed                                                | Incoming transition                                            | Caption timing                                                         |
+| --------------------------------------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| ![Clip 2 at half speed](../../docs/ios-footage-speed.png) | ![A 12-frame crossfade](../../docs/ios-footage-transition.png) | ![A two-second caption on Clip 2](../../docs/ios-footage-captions.png) |
 
 [See a split two frames into a clip on iPhone](../../docs/ios-frame-split.png).
 
