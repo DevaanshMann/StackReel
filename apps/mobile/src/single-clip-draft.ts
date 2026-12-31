@@ -1,5 +1,6 @@
 import { randomUUID } from "expo-crypto";
 import { Directory, File, Paths } from "expo-file-system";
+import { cutBounds, cutClipEdits, readClipCuts } from "./clip-cuts";
 import { normalizeClipReframe } from "./clip-reframe";
 import type { ClipReframe } from "./clip-reframe";
 import {
@@ -22,8 +23,8 @@ import {
   snapshotName,
   readableSize,
 } from "./draft-files";
-import { readCaptionPosition, readSingleClipCaption } from "./single-clip-caption";
-import type { CaptionPosition } from "./single-clip-caption";
+import { readCaptionPosition, readSingleClipCaption, readTimedCaptions } from "./single-clip-caption";
+import type { CaptionPosition, TimedCaption } from "./single-clip-caption";
 import type { PickedVideo } from "./video-picker";
 import { getVolumeGainDb } from "./volume";
 
@@ -32,12 +33,15 @@ export type SingleClip = {
   name: string;
   uri: string;
   media: ClipMetadata;
+  /** Removed original frames. Selection and timed captions use the timeline after those gaps close. */
+  cuts?: ClipFrameRange[] | undefined;
   selection: ClipFrameRange;
   fit: SingleClipFit;
   reframe?: ClipReframe | undefined;
   volumePercent: number;
   caption?: string | undefined;
   captionPosition?: CaptionPosition | undefined;
+  captions?: TimedCaption[] | undefined;
   exportResolution: SingleClipResolution;
   source: string;
 };
@@ -52,7 +56,15 @@ export class MissingSingleClipVideoError extends Error {
 
 type SingleClipEdits = Pick<
   SingleClip,
-  "selection" | "fit" | "reframe" | "volumePercent" | "caption" | "captionPosition" | "exportResolution"
+  | "selection"
+  | "cuts"
+  | "fit"
+  | "reframe"
+  | "volumePercent"
+  | "caption"
+  | "captionPosition"
+  | "captions"
+  | "exportResolution"
 >;
 type Manifest = SingleClipEdits & Pick<SingleClip, "name" | "media"> & { version: 1; file: string; bytes: number };
 type ReadableManifest = Omit<Manifest, "fit" | "volumePercent" | "exportResolution"> & {
@@ -80,6 +92,8 @@ export function createSingleClipSource(
     volumePercent,
     caption,
     captionPosition,
+    captions,
+    cuts,
   }: Omit<SingleClip, "draftId" | "source" | "name" | "exportResolution">,
   resolution: SingleClipResolution = 720,
 ) {
@@ -93,6 +107,8 @@ export function createSingleClipSource(
     caption,
     resolution,
     captionPosition,
+    captions,
+    cuts,
   );
 }
 
@@ -170,6 +186,7 @@ function clipFromManifest(directory: Directory, draftId: string, saved: Readable
     saved.bytes <= 0 ||
     !saved.media ||
     !saved.selection ||
+    (saved.captions !== undefined && (saved.caption !== undefined || saved.captionPosition !== undefined)) ||
     (saved.fit !== undefined && !isSingleClipFit(saved.fit)) ||
     (saved.exportResolution !== undefined && !isSingleClipResolution(saved.exportResolution)) ||
     (saved.reframe !== undefined && (saved.reframe === null || typeof saved.reframe !== "object"))
@@ -178,17 +195,23 @@ function clipFromManifest(directory: Directory, draftId: string, saved: Readable
   }
   const file = new File(directory, saved.file);
   const { name, media, selection, fit = "contain", volumePercent = 100, exportResolution = 720 } = saved;
+  const original = getClipFrameRange(media);
+  const cuts = readClipCuts(saved.cuts, original);
   const caption = readSingleClipCaption(saved.caption);
   const position = readCaptionPosition(saved.captionPosition);
+  const captions =
+    saved.captions === undefined ? undefined : readTimedCaptions(saved.captions, cutBounds(original, cuts));
   const reframe = saved.reframe === undefined ? undefined : normalizeClipReframe(media, canvas, saved.reframe);
   const edits = {
     name,
     media,
     selection,
+    ...(cuts.length && { cuts }),
     fit,
     ...(reframe && { reframe }),
     ...(caption && { caption }),
     ...(caption && position !== "bottom" && { captionPosition: position }),
+    ...(captions?.length && { captions }),
     volumePercent,
     exportResolution,
     uri: file.uri,
@@ -450,6 +473,10 @@ export function trimSingleClipDraft(clip: SingleClip, selection: ClipFrameRange)
   return saveSingleClipEdits(clip, { selection }, "trim");
 }
 
+export function cutSingleClipDraft(clip: SingleClip, range: ClipFrameRange): SingleClip {
+  return saveSingleClipEdits(clip, cutClipEdits(clip, range), "cut");
+}
+
 export function setSingleClipFit(clip: SingleClip, fit: SingleClipFit): SingleClip {
   if (!isSingleClipFit(fit)) throw new RangeError("Invalid single-clip fit.");
   return saveSingleClipEdits(clip, { fit }, "framing");
@@ -469,8 +496,17 @@ export function setSingleClipCaption(clip: SingleClip, value: string, position =
   const placement = readCaptionPosition(position);
   return saveSingleClipEdits(
     clip,
-    { caption, captionPosition: caption && placement !== "bottom" ? placement : undefined },
+    { caption, captionPosition: caption && placement !== "bottom" ? placement : undefined, captions: undefined },
     "caption",
+  );
+}
+
+export function setSingleClipCaptions(clip: SingleClip, captions: TimedCaption[]): SingleClip {
+  const track = readTimedCaptions(captions, cutBounds(getClipFrameRange(clip.media), clip.cuts));
+  return saveSingleClipEdits(
+    clip,
+    { caption: undefined, captionPosition: undefined, captions: track.length ? track : undefined },
+    "captions",
   );
 }
 
@@ -483,41 +519,84 @@ function sameReframe(a: ClipReframe | undefined, b: ClipReframe | undefined) {
   return a?.zoom === b?.zoom && a?.x === b?.x && a?.y === b?.y;
 }
 
+function sameCuts(a: ClipFrameRange[] = [], b: ClipFrameRange[] = []) {
+  return (
+    a.length === b.length && a.every((cut, i) => cut.startFrame === b[i]!.startFrame && cut.endFrame === b[i]!.endFrame)
+  );
+}
+
+function sameTimedCaptions(a: TimedCaption[] | undefined, b: TimedCaption[] | undefined) {
+  if (!a || !b) return a === b;
+  return (
+    a.length === b.length &&
+    a.every((cue, index) => {
+      const other = b[index]!;
+      return (
+        cue.startFrame === other.startFrame &&
+        cue.endFrame === other.endFrame &&
+        cue.text === other.text &&
+        cue.position === other.position
+      );
+    })
+  );
+}
+
 function saveSingleClipEdits(clip: SingleClip, changes: Partial<SingleClipEdits>, label: string): SingleClip {
   const directory = existingEntry(draftDirectory(clip.draftId));
   if (!(directory instanceof Directory)) throw new Error("The saved draft changed. Reopen it before editing.");
   const current = readSnapshot(directory, clip.draftId);
-  // Fit can hide a remembered Fill crop, and multiple levels can resolve to the mute floor.
+  // A trim can hide cuts or captions, Fit can hide a Fill crop, and volume levels can share the mute floor.
   if (
     !current ||
     current.clip.source !== clip.source ||
     current.clip.exportResolution !== clip.exportResolution ||
     current.clip.volumePercent !== clip.volumePercent ||
+    !sameCuts(current.clip.cuts, clip.cuts) ||
+    !sameTimedCaptions(current.clip.captions, clip.captions) ||
     !sameReframe(current.clip.reframe, clip.reframe)
   )
     throw new Error("The saved draft changed. Reopen it before editing.");
   const updated = { ...current.clip, ...changes };
-  const { selection, fit, reframe, volumePercent, caption, captionPosition, exportResolution } = updated;
+  const { selection, cuts, fit, reframe, volumePercent, caption, captionPosition, captions, exportResolution } =
+    updated;
   const source = createSingleClipSource(updated);
   if (
     source === clip.source &&
     exportResolution === clip.exportResolution &&
     volumePercent === clip.volumePercent &&
+    sameCuts(clip.cuts, cuts) &&
+    sameTimedCaptions(clip.captions, captions) &&
     (fit === "cover" || sameReframe(clip.reframe, reframe))
   )
     return clip;
 
   const edits = {
     selection,
+    ...(cuts?.length && { cuts }),
     fit,
     volumePercent,
     exportResolution,
     ...(reframe && { reframe }),
     ...(caption && { caption }),
     ...(captionPosition && { captionPosition }),
+    ...(captions && { captions }),
   };
-  const { reframe: _oldReframe, caption: _oldCaption, captionPosition: _oldPosition, ...previous } = current.clip;
-  const { reframe: _savedReframe, caption: _savedCaption, captionPosition: _savedPosition, ...saved } = current.saved;
+  const {
+    cuts: _oldCuts,
+    reframe: _oldReframe,
+    caption: _oldCaption,
+    captionPosition: _oldPosition,
+    captions: _oldTrack,
+    ...previous
+  } = current.clip;
+  const {
+    cuts: _savedCuts,
+    reframe: _savedReframe,
+    caption: _savedCaption,
+    captionPosition: _savedPosition,
+    captions: _savedTrack,
+    ...saved
+  } = current.saved;
   publishEdit(directory, current, { ...saved, ...edits }, label);
   return { ...previous, ...edits, source };
 }

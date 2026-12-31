@@ -16,7 +16,8 @@ import { SafeZoneOverlay } from "./SafeZoneOverlay";
 import { Action, textStyles } from "./Screen";
 import type { CaptionBounds } from "./preview-captions";
 import { captionsAtTime, getPreviewCaptionLayers } from "./preview-captions";
-import { accessiblePlayheadPercent, accessiblePlayheadTarget, createPreviewSeeker } from "./preview-seek";
+import { accessiblePlayheadPercent, accessiblePlayheadTarget, createPreviewSeeker, stepPlayhead } from "./preview-seek";
+import { trimTimecode } from "./trim-filmstrip";
 import { fitPreviewCanvas } from "./template-safe-zones";
 import type { SafeZoneGuide } from "./template-safe-zones";
 import { getShotAtTime } from "./template-storyboard";
@@ -185,7 +186,8 @@ export function ClipPreview({
     () => (workspace ? getPreviewCaptionLayers(source, editableCaptionIds) : []),
     [source, editableCaptionIds, workspace],
   );
-  const frameUs = canvas.fps ? frameToUs(usToFrame(playheadUs, canvas.fps), canvas.fps) : playheadUs;
+  const currentFrame = canvas.fps ? usToFrame(playheadUs, canvas.fps) : 0;
+  const frameUs = canvas.fps ? frameToUs(currentFrame, canvas.fps) : playheadUs;
   const seeking = waitingForCue || scrubPosition !== null || seeker.dragging || seeker.targetSeconds !== null;
   const visibleCaptions = seeking ? [] : captionsAtTime(captionLayers, frameUs, captionBounds, canvas);
   const settleBeforeSheet = useEffectEvent(() => {
@@ -286,7 +288,56 @@ export function ClipPreview({
     duration > 0 ? roughCut?.gaps.find(({ startUs, endUs }) => startUs <= playheadUs && playheadUs < endUs) : undefined;
   const gapLabel = activeGap ? describeGap(activeGap) : "";
   // A fractional end can share its displayed tenth with the preceding clock mark.
-  const positionLabel = `${timeLabel(visiblePosition)} of ${timeLabel(duration)}${fraction === 1 ? ". End of video" : ""}`;
+  const stepFps = inlineWorkspace ? canvas.fps : undefined;
+  const shortFrames =
+    stepFps && duration > 0 && duration < 1 ? usToFrame(Math.round(duration * US_PER_SECOND), stepFps, "round") : 0;
+  const totalLabel = shortFrames ? `${shortFrames} ${shortFrames === 1 ? "frame" : "frames"}` : timeLabel(duration);
+  const positionLabel = stepFps
+    ? `${Math.floor(currentFrame / stepFps)} seconds, frame ${currentFrame % stepFps} at ${stepFps} frames per second. Duration ${totalLabel}${fraction === 1 ? ". End of video" : ""}`
+    : `${timeLabel(visiblePosition)} of ${timeLabel(duration)}${fraction === 1 ? ". End of video" : ""}`;
+  const timeBelowControls =
+    windowFrame.width - insets.left - insets.right - 2 * space[3] <
+    (safeZoneGuide ? 5 : 4) * MIN_HIT_TARGET + space[2] * 2 + 96 * fontScale;
+  const timecode = stepFps && (
+    <View
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={[styles.timecode, timeBelowControls && styles.timeRow]}
+    >
+      <Text style={styles.transportTime}>{trimTimecode(currentFrame, stepFps).replace(/^00:/, "")}</Text>
+      <Text style={[styles.time, styles.totalTime]}>{totalLabel} total</Text>
+    </View>
+  );
+  function frameButton(direction: -1 | 1) {
+    if (!stepFps) return null;
+    const previous = direction === -1;
+    const atEdge = previous
+      ? currentFrame === 0
+      : frameToUs(currentFrame + 1, stepFps) >= Math.round(duration * US_PER_SECOND);
+    const disabled = seekDisabled || seeker.dragging || atEdge;
+    return (
+      <Pressable
+        testID={previous ? "preview-previous-frame" : "preview-next-frame"}
+        accessibilityRole="button"
+        accessibilityLabel={previous ? "Previous frame" : "Next frame"}
+        accessibilityState={{ disabled }}
+        disabled={disabled}
+        onPress={() => {
+          if (seeker.dragging) return;
+          const from = seeker.targetSeconds ?? visiblePosition;
+          replayFromUs.current = undefined;
+          setPlaying(false);
+          seeker.jump(stepPlayhead(from, duration, stepFps, direction), duration, false);
+        }}
+        style={({ pressed }) => [styles.iconButton, (disabled || pressed) && styles.dimmed]}
+      >
+        <View style={[styles.stepIcon, previous && styles.reversed]}>
+          <View style={styles.stepArrow} />
+          <View style={styles.stepBar} />
+        </View>
+      </Pressable>
+    );
+  }
   const fullScreenControl = fullScreen && (
     <Action
       testID={expanded ? "preview-fullscreen-close" : "preview-fullscreen-open"}
@@ -484,12 +535,30 @@ export function ClipPreview({
       {workspace ? (
         <>
           <View style={styles.workspaceTransport}>
-            {playControl}
-            <Text accessibilityElementsHidden importantForAccessibility="no" style={styles.transportTime}>
-              {timeLabel(visiblePosition)} <Text style={styles.time}>/ {timeLabel(duration)}</Text>
-            </Text>
-            {safeZoneControl}
-            {inlineWorkspace ? expandControl : fullScreenControl}
+            <View style={styles.buttonGroup}>
+              {frameButton(-1)}
+              {playControl}
+              {frameButton(1)}
+            </View>
+            {stepFps ? (
+              !timeBelowControls && timecode
+            ) : (
+              <Text accessibilityElementsHidden importantForAccessibility="no" style={styles.transportTime}>
+                {timeLabel(visiblePosition)} <Text style={styles.time}>/ {timeLabel(duration)}</Text>
+              </Text>
+            )}
+            {inlineWorkspace ? (
+              <View style={styles.buttonGroup}>
+                {safeZoneControl}
+                {expandControl}
+              </View>
+            ) : (
+              <>
+                {safeZoneControl}
+                {fullScreenControl}
+              </>
+            )}
+            {timeBelowControls && timecode}
           </View>
           {timeline}
           {!expanded && shotTimeline?.controls}
@@ -673,6 +742,21 @@ const styles = StyleSheet.create({
     alignItems: "center",
     borderRadius: radius.full,
   },
+  buttonGroup: { flexDirection: "row", alignItems: "center" },
+  timecode: { alignItems: "center", flexGrow: 1 },
+  totalTime: { fontSize: fontSize.xs },
+  timeRow: { width: "100%", flexDirection: "row", flexWrap: "wrap", gap: space[1] },
+  stepIcon: { flexDirection: "row", alignItems: "center", gap: 2 },
+  reversed: { transform: [{ rotate: "180deg" }] },
+  stepArrow: {
+    borderLeftWidth: 9,
+    borderLeftColor: darkColors.text,
+    borderTopWidth: 6,
+    borderBottomWidth: 6,
+    borderTopColor: "transparent",
+    borderBottomColor: "transparent",
+  },
+  stepBar: { width: 2, height: 14, backgroundColor: darkColors.text, borderRadius: 1 },
   selectedIcon: { backgroundColor: darkColors.elevated },
   safeIcon: {
     width: 15,

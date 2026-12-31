@@ -2,6 +2,7 @@ import { frameToUs } from "@stackreel/core";
 import { footageTemplate } from "./footage-reel";
 import type { FootageShot } from "./footage-reel";
 import { getVideoSlots } from "./template-editor";
+import { sourceFrameFor } from "./clip-cuts";
 import { canvas } from "./clip-source";
 import type { ReelFilmstripSample } from "./reel-filmstrip";
 import type { SingleClip, SingleClipRecovery } from "./single-clip-draft";
@@ -18,7 +19,7 @@ export type TemplateProjectDraft = {
 };
 
 export type SingleProjectDraft = {
-  clip: Pick<SingleClip, "uri" | "selection"> | null;
+  clip: Pick<SingleClip, "uri" | "selection" | "cuts"> | null;
   recovery?: SingleClipRecovery;
   loadError?: string;
 };
@@ -56,7 +57,7 @@ export function getSingleProjectSummary({ clip, recovery, loadError }: SinglePro
 
   const { startFrame, endFrame } = clip.selection;
   const frames = endFrame - startFrame;
-  const middleFrame = startFrame + Math.floor(frames / 2);
+  const middleFrame = sourceFrameFor(startFrame + Math.floor(frames / 2), clip.cuts);
   return {
     cover: { uri: clip.uri, timeUs: frameToUs(middleFrame, canvas.fps) },
     status: "Ready to edit",

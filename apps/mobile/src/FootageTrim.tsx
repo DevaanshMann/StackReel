@@ -1,8 +1,8 @@
 import { useMemo } from "react";
 import type { ClipFrameRange } from "./clip-source";
 import { footageSelection } from "./footage-reel";
+import { createFootageTrim } from "./footage-trim";
 import { SingleClipTrim } from "./SingleClipTrim";
-import { createFootageTrimPreview } from "./template-drafts";
 import type { TemplateDraftEdits } from "./template-drafts";
 import type { TemplateClip } from "./template-editor";
 
@@ -10,7 +10,6 @@ export function FootageTrim({
   slotId,
   clip,
   draft,
-  timelineStartUs,
   initialPositionUs,
   onApply,
   onCancel,
@@ -18,16 +17,16 @@ export function FootageTrim({
   slotId: string;
   clip: TemplateClip;
   draft: TemplateDraftEdits;
-  timelineStartUs: number;
   initialPositionUs: number;
   onApply: (selection: ClipFrameRange) => void;
   onCancel: () => void;
 }) {
+  const footage = useMemo(() => createFootageTrim(draft, slotId), [draft, slotId]);
   const input = useMemo(
     () => ({
       name: clip.name,
       uri: clip.uri,
-      fit: "cover" as const,
+      fit: footage.shot.fit ?? "cover",
       media: {
         width: clip.width,
         height: clip.height,
@@ -38,18 +37,13 @@ export function FootageTrim({
       volumePercent: clip.volumePercent ?? 100,
       reframe: clip.reframe,
     }),
-    [clip],
-  );
-  const createPreview = useMemo(
-    () => (range: ClipFrameRange) => createFootageTrimPreview(draft, slotId, range),
-    [draft, slotId],
+    [clip, footage],
   );
   return (
     <SingleClipTrim
       clip={input}
-      timelineStartUs={timelineStartUs}
       initialPositionUs={initialPositionUs}
-      createPreview={createPreview}
+      footage={footage}
       onApply={onApply}
       onCancel={onCancel}
     />

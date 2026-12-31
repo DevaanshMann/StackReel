@@ -93,6 +93,11 @@ enum AudioCompositionBuilder {
         try VideoCompositionBuilder.insert(
           edit.source, of: source.track, into: lane.track, at: edit.target)
       }
+      // AVFoundation can apply the preceding gain to the first buffer of a retimed fade.
+      // Set silence inside the unused gap without touching the preceding clip's ramp.
+      if entry.fadeInUs > 0 && entry.startUs > lane.endUs {
+        lane.parameters.setVolume(0, at: VideoCompositionBuilder.time(lane.endUs))
+      }
       AudioEnvelope(entry).apply(to: lane.parameters)
       lanes[laneIndex].endUs = entry.endUs
       lanesByBoost[boost] = lanes

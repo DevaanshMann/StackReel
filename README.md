@@ -475,6 +475,12 @@ The checkboxes below track implementation in the shared editor. Device acceptanc
    - [x] Arrange template footage by thumbnail, drag it into shot order, and undo the arrangement in one step
    - [x] Mobile trim sheet with a source filmstrip and a draggable window for longer clips. Clips that meet the template minimum can hold their last frame through the rest of the slot.
    - [x] Trim either end of a single video before preview and export
+   - [x] Cut out a section of one take and preview the join before applying it
+   - [x] Start a separate reel from an edited single clip and keep the original draft
+   - [x] Insert videos after a clip or append them to a saved reel in one edit
+   - [x] Split footage at the playhead, duplicate clips with or without captions, and adjust Fit or Fill per clip
+   - [x] Relink a shared source once to recover all its clips and their individual edits
+   - [x] Remove a shot and its caption from a multi-clip footage reel and close the gap
    - [x] See the first or last retained video frame while dragging a trim boundary in the template and single-clip editors
    - [x] Fit a single clip inside the reel or fill the vertical frame and adjust the crop with drag and zoom
    - [x] Reframe a single clip or template shot at the paused playhead and review the crop at that same moment
@@ -486,7 +492,10 @@ The checkboxes below track implementation in the shared editor. Device acceptanc
    - [x] Play a template rough cut from the first video and locate unfilled shots on the filmstrip
    - [x] Mobile template preview safe-zone toggle for TikTok, Reels, and Shorts
    - [x] Preview unsaved template captions and labels on their reel frames from the storyboard toolbar
-   - [x] Write and position a single-clip caption on the paused reel before applying it
+   - [x] Write, position and time multiple captions on a single clip, with gaps between captions
+   - [x] Adjust individual clips from 0.5× to 2× in a multi-clip footage reel
+   - [x] Blend adjacent clips with a crossfade or directional slide and fade between their audio tracks
+   - [x] Time multiple captions per clip and keep them aligned through trims, speed changes and reordering
    - [x] Open the caption inspector from the preview or the Text tool.
    - [ ] Choose a caption style preset, color and font.
    - [x] Import background music from Files, choose where the song starts, and adjust its volume
@@ -502,7 +511,7 @@ The checkboxes below track implementation in the shared editor. Device acceptanc
    - [x] Restore missing template soundtracks with their saved start point and volume
 6. **Export & share**
    - [x] Open Export from the template or single-clip editor to review the file settings, render the MP4, and save or share it
-   - [x] Choose 720p or 1080p for single-clip exports
+   - [x] Choose 720p or 1080p for single-clip and multi-clip footage exports
    - [ ] Resolution choices for templates, frame rate (30/60 fps), and quality (standard/high)
    - [x] Mobile MP4 export progress with cancel and screen sleep prevention during export
    - [x] Save or share the last completed export when reopening a template or single-clip draft

@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { canvas } from "../src/clip-source";
+import { singleClipCaptionLayer } from "../src/single-clip-caption";
 import type { PreviewCaption } from "../src/preview-captions";
 import {
   captionFrame,
@@ -34,6 +36,22 @@ describe("editable layers on the preview", () => {
   const source = createTemplateSource(template, clips, { "labels/2": "Three pots, one summer" })!;
   const layers = getPreviewCaptionLayers(source, fieldIds);
   const label = layers[0]!;
+  it("targets only the active single-clip caption, including after a gap", () => {
+    const first = singleClipCaptionLayer("Hook", canvas, 2_000_000);
+    const last = { ...first, id: "caption/1", itemIndex: 1, startUs: 6_000_000, endUs: 8_000_000, text: "Reveal" };
+    const plan = JSON.stringify({ plan: { layers: [first, label, last] } });
+    const captions = getPreviewCaptionLayers(plan);
+    const block = { width: 300, height: 90 };
+    const at = (timeUs: number) =>
+      captionsAtTime(captions, timeUs, { [first.id]: block, [last.id]: block }, canvas).map(({ layer }) => layer.text);
+    expect(captions.map(({ id }) => id)).toEqual(["caption/0", "caption/1"]);
+    expect(at(1_999_999)).toEqual(["Hook"]);
+    expect(at(2_000_000)).toEqual([]);
+    expect(at(6_000_000)).toEqual(["Reveal"]);
+    expect(at(8_000_000)).toEqual([]);
+    expect(getPreviewCaptionLayers(plan, [])).toEqual([]);
+  });
+
   function captionAt(timeUs: number, ids = fieldIds, editSource = source) {
     return captionsAtTime(getPreviewCaptionLayers(editSource, ids), timeUs, bounds, template.canvas);
   }

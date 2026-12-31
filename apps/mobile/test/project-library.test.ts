@@ -80,6 +80,15 @@ describe("template project cards", () => {
 });
 
 describe("single-clip project cards", () => {
+  it("shows the midpoint of the retained footage after cutting out a pause", () => {
+    const selection = { startFrame: 30, endFrame: 90 };
+    const cuts = [{ startFrame: 60, endFrame: 150 }];
+    expect(getSingleProjectSummary({ clip: { uri: clip.uri, selection, cuts } })).toMatchObject({
+      detail: "2 s",
+      cover: { uri: clip.uri, timeUs: 5_000_000 },
+    });
+  });
+
   it.each([
     { startFrame: 60, endFrame: 105, timeUs: 2_733_333, detail: "1.5 s" },
     { startFrame: 120, endFrame: 121, timeUs: 4_000_000, detail: "0.03 s" },

@@ -214,6 +214,7 @@ export function TemplateVideoSlots({
   onSelect,
   onSelectOrdered,
   onClear,
+  onRemoveClip,
 }: {
   shots: readonly StoryboardShot[];
   selected: StoryboardShot;
@@ -226,9 +227,16 @@ export function TemplateVideoSlots({
   onSelect: (slot: TemplateVideoSlot, source: VideoPickerSource) => void;
   onSelectOrdered: (slots: readonly TemplateVideoSlot[]) => void;
   onClear: (slot: TemplateVideoSlot) => void;
+  onRemoveClip?: ((slot: TemplateVideoSlot) => void) | undefined;
 }) {
   const { slot, clip } = selected;
   const missing = selected.status === "Missing";
+  const remove = slot.freeTrim && shots.length > 1 ? onRemoveClip : undefined;
+  const replacement = !slot.freeTrim
+    ? "Replace it or clear this slot."
+    : remove
+      ? "Replace it or remove this clip."
+      : "Replace it to continue.";
   return (
     <View style={styles.list}>
       {emptySlots.length >= 2 && (
@@ -315,7 +323,7 @@ export function TemplateVideoSlots({
             <Text accessibilityRole="alert" style={textStyles.error}>
               {recoverableName !== undefined
                 ? `“${recoverableName}” is unavailable. Relink the original to keep your trim, framing, and audio level.`
-                : "Saved video is missing. Replace it or clear this slot."}
+                : `Saved video is missing. ${replacement}`}
             </Text>
           )}
         </View>
@@ -329,7 +337,18 @@ export function TemplateVideoSlots({
             onSelect={(source) => onSelect(slot, source)}
           />
         )}
-        {(clip || missing) && (
+        {remove && (
+          <View style={styles.slotAction}>
+            <Action
+              label="Remove clip"
+              accessibilityLabel={`Remove ${slot.label}`}
+              testID={`remove-clip-${slot.id}`}
+              onPress={() => remove(slot)}
+              disabled={busy}
+            />
+          </View>
+        )}
+        {!slot.freeTrim && (clip || missing) && (
           <View style={styles.slotAction}>
             <Action
               label="Clear video"

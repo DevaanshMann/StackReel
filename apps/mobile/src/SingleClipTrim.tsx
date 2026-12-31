@@ -9,8 +9,10 @@ import { textStyles } from "./Screen";
 import { SingleClipFilmstrip } from "./SingleClipFilmstrip";
 import { trimTimeLabel } from "./TemplateTrim";
 import { TrimPreview } from "./TrimPreview";
+import { cutBounds } from "./clip-cuts";
 import { canvas, getClipFrameRange } from "./clip-source";
 import type { ClipFrameRange } from "./clip-source";
+import type { createFootageTrim } from "./footage-trim";
 import { createSingleClipSource } from "./single-clip-draft";
 import type { SingleClip } from "./single-clip-draft";
 import { remapTrimmedPlayhead, trimOutAudition } from "./trim-filmstrip";
@@ -25,19 +27,17 @@ function timeAtFrame(frame: number) {
 export function SingleClipTrim({
   clip,
   initialPositionUs,
-  timelineStartUs = 0,
-  createPreview,
+  footage,
   onApply,
   onCancel,
 }: {
   clip: Omit<SingleClip, "source" | "draftId" | "exportResolution">;
-  createPreview?: (selection: ClipFrameRange) => string;
+  footage?: ReturnType<typeof createFootageTrim>;
   initialPositionUs?: number | undefined;
-  timelineStartUs?: number;
   onApply: (selection: ClipFrameRange) => void;
   onCancel: () => void;
 }) {
-  const bounds = useMemo(() => getClipFrameRange(clip.media), [clip.media]);
+  const bounds = useMemo(() => cutBounds(getClipFrameRange(clip.media), clip.cuts), [clip.media, clip.cuts]);
   const [selection, setSelection] = useState(clip.selection);
   const current = useRef(clip.selection);
   const [drag, setDrag] = useState<{ boundary: Boundary; frame: number } | null>(null);
@@ -49,27 +49,28 @@ export function SingleClipTrim({
   const [error, setError] = useState<string | null>(null);
   const { fontScale } = useWindowDimensions();
   const shown = drag ? { ...selection, [drag.boundary]: drag.frame } : selection;
+  const span = useMemo(() => footage?.span(selection), [footage, selection]);
+  const playback = (drag ? footage?.span(shown) : span) ?? shown;
+  const timelineStartUs = span ? frameToUs(span.startFrame, canvas.fps) : 0;
+  const speed = footage?.shot.speed ?? 1;
+  const hiddenCount = (footage?.shot.captionTrack?.cues ?? clip.captions)?.filter(
+    (cue) => cue.endFrame <= shown.startFrame || cue.startFrame >= shown.endFrame,
+  ).length;
   const makeSource = useMemo(
-    () => createPreview ?? ((range: ClipFrameRange) => createSingleClipSource({ ...clip, selection: range })),
-    [clip, createPreview],
+    () => footage?.preview ?? ((range: ClipFrameRange) => createSingleClipSource({ ...clip, selection: range })),
+    [clip, footage],
   );
   const previewSource = useMemo(() => makeSource(selection), [makeSource, selection]);
   const monitorSource = useMemo(
-    () => (bounds.endFrame - bounds.startFrame > 1 ? makeSource(bounds) : null),
-    [makeSource, bounds],
+    () => (bounds.endFrame - bounds.startFrame > 1 ? (footage?.monitor ?? makeSource)(bounds) : null),
+    [makeSource, footage, bounds],
   );
 
   function select(next: ClipFrameRange, handle?: Boundary) {
-    setCueUs(
-      handle
-        ? 0
-        : remapTrimmedPlayhead(
-            Math.max(0, (preview.current?.positionUs() ?? timelineStartUs + cueUs) - timelineStartUs),
-            current.current,
-            next,
-            canvas.fps,
-          ),
-    );
+    const positionUs = preview.current?.positionUs() ?? cueUs;
+    if (handle) setCueUs(footage ? frameToUs(footage.span(next).startFrame, canvas.fps) : 0);
+    else if (footage) setCueUs(footage.remapCue(positionUs, current.current, next));
+    else setCueUs(remapTrimmedPlayhead(positionUs, current.current, next, canvas.fps));
     setPreviewEnd(handle === "endFrame");
     current.current = next;
     setSelection(next);
@@ -118,12 +119,11 @@ export function SingleClipTrim({
           source={previewSource}
           playbackRevision={playbackRevision}
           previewRef={preview}
-          initialPositionUs={timelineStartUs + cueUs}
-          monitorOffsetUs={timelineStartUs}
+          initialPositionUs={cueUs}
           monitorSource={monitorSource}
           sourceStartFrame={bounds.startFrame}
           drag={drag}
-          trimOut={previewEnd ? trimOutAudition(selection, canvas.fps, timelineStartUs) : undefined}
+          trimOut={previewEnd ? trimOutAudition(span ?? selection, canvas.fps, timelineStartUs) : undefined}
           testID="single-trim-preview"
         />
       }
@@ -131,7 +131,8 @@ export function SingleClipTrim({
       <View style={styles.editor}>
         <View style={styles.summary}>
           <Text style={styles.duration} testID="single-trim-duration">
-            Duration {timeAtFrame(shown.endFrame - shown.startFrame)}
+            Duration {timeAtFrame(playback.endFrame - playback.startFrame)}
+            {speed !== 1 && ` at ${speed}×`}
           </Text>
           <Pressable
             accessibilityRole="button"
@@ -145,8 +146,15 @@ export function SingleClipTrim({
             <Text style={styles.resetLabel}>Reset trim</Text>
           </Pressable>
         </View>
+        {!!hiddenCount && (
+          <Text style={textStyles.muted}>
+            {hiddenCount} {hiddenCount === 1 ? "caption hidden" : "captions hidden"}. Extend the trim to bring{" "}
+            {hiddenCount === 1 ? "it" : "them"} back.
+          </Text>
+        )}
         <SingleClipFilmstrip
           uri={clip.uri}
+          cuts={clip.cuts}
           bounds={bounds}
           selection={shown}
           activeBoundary={drag?.boundary}
@@ -158,7 +166,7 @@ export function SingleClipTrim({
             if (frame !== null) {
               if (frame === current.current[boundary]) {
                 // Returning to the original cut should still park on the handle the editor released.
-                setCueUs(0);
+                setCueUs(timelineStartUs);
                 setPreviewEnd(boundary === "endFrame");
                 setPlaybackRevision((revision) => revision + 1);
               } else setBoundary(boundary, frame, boundary);
@@ -190,7 +198,7 @@ export function SingleClipTrim({
                   accessible
                   testID={`single-trim-${id}-adjustable`}
                   accessibilityRole="adjustable"
-                  accessibilityLabel={`Trim ${id}`}
+                  accessibilityLabel={`${speed !== 1 ? "Source trim" : "Trim"} ${id}`}
                   accessibilityValue={{ min, max, now: frame, text: timeAtFrame(frame) }}
                   accessibilityState={{ disabled }}
                   accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
@@ -201,7 +209,9 @@ export function SingleClipTrim({
                   }}
                   style={styles.readout}
                 >
-                  <Text style={styles.boundary}>{isStart ? "In" : "Out"}</Text>
+                  <Text style={styles.boundary}>
+                    {speed !== 1 ? (isStart ? "Source in" : "Source out") : isStart ? "In" : "Out"}
+                  </Text>
                   <Text style={styles.time} testID={`single-trim-${id}-time`}>
                     {timeAtFrame(frame)}
                   </Text>

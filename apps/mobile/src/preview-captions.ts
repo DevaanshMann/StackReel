@@ -10,7 +10,6 @@ import {
 import type { Matrix3, Rect, RenderPlan, Size, TextLayer } from "@stackreel/core";
 import { MIN_HIT_TARGET } from "@stackreel/ui";
 
-const singleCaptionIds = ["caption/0"];
 const segmenter =
   typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
 
@@ -24,16 +23,16 @@ export function captionCharacters(text: string) {
 export type CaptionBounds = Readonly<Record<string, CaptionBlock>>;
 
 /** Read the editable words in paint order so taps and the Caption tool choose the same layer. */
-export function getPreviewCaptionLayers(
-  source: string,
-  editableIds: readonly string[] = singleCaptionIds,
-): PreviewCaption[] {
+export function getPreviewCaptionLayers(source: string, editableIds?: readonly string[]): PreviewCaption[] {
   try {
     const { plan }: { plan: RenderPlan } = JSON.parse(source);
     return plan.layers
       .filter(
         (layer): layer is TextLayer =>
-          layer.kind === "text" && layer.opacity > 0 && !!layer.text.trim() && editableIds.includes(layer.id),
+          layer.kind === "text" &&
+          layer.opacity > 0 &&
+          !!layer.text.trim() &&
+          (editableIds ? editableIds.includes(layer.id) : layer.trackId === "caption"),
       )
       .sort((a, b) => a.z - b.z || a.itemIndex - b.itemIndex)
       .map((layer) => ({

@@ -11,11 +11,10 @@ import android.os.SystemClock
 import java.io.File
 import kotlin.math.roundToLong
 
-/** Encode each 24 fps source index in vertical black/white bands, low bit first. */
-internal fun writeNumberedVideo(file: File, frameCount: Int = 24, fixedNumber: Int? = null) {
+/** Encode each source index in vertical black/white bands, low bit first. */
+internal fun writeNumberedVideo(file: File, frameCount: Int = 24, fixedNumber: Int? = null, fps: Int = 24) {
   val width = 160
   val height = 288
-  val fps = 24
   val bands = maxOf(5, Int.SIZE_BITS - Integer.numberOfLeadingZeros(frameCount - 1))
   val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
     setInteger(MediaFormat.KEY_FRAME_RATE, fps)
@@ -72,7 +71,7 @@ internal fun writeNumberedVideo(file: File, frameCount: Int = 24, fixedNumber: I
         }
       }
     }
-    error("Timed out encoding the numbered 24 fps source")
+    error("Timed out encoding the numbered $fps fps source")
   } finally {
     encoder.release()
     muxer.release()

@@ -1,4 +1,4 @@
-import { frameToUs } from "@stackreel/core";
+import { frameToUs, usToFrame } from "@stackreel/core";
 import { addExportProgressListener, cancelExport, exportMP4, probeVideo } from "@stackreel/engine";
 import { darkColors, fontSize, radius, space } from "@stackreel/ui";
 import { randomUUID } from "expo-crypto";
@@ -28,14 +28,20 @@ import { ReframeSheet } from "./ReframeSheet";
 import { Action, Screen, ScreenShell, textStyles } from "./Screen";
 import type { ScreenRef } from "./Screen";
 import { ShotStoryboard } from "./ShotStoryboard";
-import { SingleClipCaptionEditor } from "./SingleClipCaptionEditor";
+import { FootageCaptionEditor, SingleClipCaptionEditor } from "./SingleClipCaptionEditor";
+import { FootagePlaybackEditor } from "./FootagePlaybackEditor";
+import { applyFootageCaptions, footageCaptionEdit } from "./footage-captions";
+import { footageTimeline } from "./footage-timing";
+import type { FootageSpan } from "./footage-timing";
 import { SingleClipFramePanel } from "./SingleClipFramePanel";
 import { SingleClipToolDock } from "./SingleClipToolDock";
+import { SingleClipCut } from "./SingleClipCut";
+import { remapCutPlayhead } from "./clip-cuts";
 import { SingleClipTrim } from "./SingleClipTrim";
 import { TemplateExample } from "./TemplateExample";
 import { TemplateMusicControls } from "./TemplateMusicControls";
 import { TemplateMusicStart } from "./TemplateMusicStart";
-import { ReelLibrary } from "./ReelLibrary";
+import { FootageImportProgress, ReelLibrary } from "./ReelLibrary";
 import { TemplateProjects, TemplateVideoSlots } from "./TemplateSelection";
 import type { ImportRecovery } from "./TemplateSelection";
 import { TemplateShotToolDock } from "./TemplateShotToolDock";
@@ -50,8 +56,16 @@ import { discardPickerCopy } from "./draft-files";
 import { saveExportToFolder } from "./save-export-to-folder";
 import { FootageTrim } from "./FootageTrim";
 import type { FootageProgress } from "./footage-import";
-import { startFootageDraft } from "./footage-import";
-import { arrangeFootage, footageFamily, footageTemplate, mapFootagePlayhead } from "./footage-reel";
+import { addFootageClips, startFootageDraft } from "./footage-import";
+import {
+  arrangeFootage,
+  duplicateFootageClip,
+  footageFamily,
+  footageTemplate,
+  mapFootagePlayhead,
+  replaceFootageMedia,
+  splitFootageClip,
+} from "./footage-reel";
 import { getNamedDrafts, nextDraftName } from "./draft-names";
 import {
   canResumeTemplate,
@@ -65,6 +79,7 @@ import {
   createSingleClipDraftId,
   createSingleClipDraftSession,
   createSingleClipSource,
+  cutSingleClipDraft,
   deleteSingleClipDraft,
   importSingleClipDraft,
   legacySingleClipDraftId,
@@ -73,6 +88,7 @@ import {
   MissingSingleClipVideoError,
   relinkSingleClipDraft,
   setSingleClipCaption,
+  setSingleClipCaptions,
   setSingleClipExportResolution,
   setSingleClipFit,
   setSingleClipReframe,
@@ -84,11 +100,13 @@ import {
   clearTemplateMusic,
   clearTemplateVideoSlot,
   createTemplateDraftSession,
+  createFootagePlaybackPreview,
   createDraftSource,
   deleteTemplateDraft,
   duplicateTemplateDraft,
   listTemplateDraftIds,
   loadTemplateDraft,
+  removeFootageClip,
   renameTemplateDraft,
 } from "./template-drafts";
 import type { TemplateDraftEdits, TemplateDraftSession } from "./template-drafts";
@@ -120,6 +138,7 @@ import { createBeforeAfterSample } from "./template-sample";
 import {
   getRoughCutGaps,
   getSelectedShot,
+  getShotAtTime,
   getShotTimeRanges,
   getStoryboardCueTimes,
   getStoryboardShots,
@@ -168,7 +187,7 @@ type SlotEdit = {
   previewCueUs: number;
 };
 type SingleEdit = {
-  kind: "single-trim" | "single-volume" | "single-caption" | "single-reframe";
+  kind: "single-cut" | "single-trim" | "single-volume" | "single-caption" | "single-reframe";
   clip: SingleClip;
   cueUs: number;
 };
@@ -186,7 +205,7 @@ type ExportJob = { kind: "export"; id: string; cancelling: boolean };
 type ExportSheetSession = { kind: "export-sheet" };
 type Operation =
   | ImportOperation
-  | { kind: "sample" }
+  | { kind: "sample" | "split-clip" | "duplicate-clip" }
   | { kind: "footage"; importing?: FootageProgress & { cancel: () => void } }
   | { kind: "example"; template: MobileTemplate; source: number }
   | { kind: "fullscreen" }
@@ -195,6 +214,8 @@ type Operation =
   | SingleEdit
   | MusicEdit
   | { kind: "arrange"; cueUs: number }
+  | { kind: "speed" | "transition"; slotId: string; cueUs: number }
+  | { kind: "footage-caption"; span: FootageSpan; label: string; cueUs: number; localCueUs: number }
   | TextEdit
   | { kind: HistoryDirection }
   | { kind: "duplicate"; templateId: string; draftId: string }
@@ -287,20 +308,29 @@ function getSlotPreviewTemplateGainDb(template: MobileTemplate, slotId: string) 
   return undefined;
 }
 
-function chooseFootageSource(): Promise<VideoPickerSource | null> {
+function chooseFootageAction<T extends string>(
+  title: string,
+  options: readonly [T, T],
+  message?: string,
+): Promise<T | null> {
   return new Promise((resolve) => {
-    const sources = ["Photos", "Files"] as const;
     if (Platform.OS === "ios") {
       ActionSheetIOS.showActionSheetWithOptions(
-        { title: "New reel", options: [...sources, "Cancel"], cancelButtonIndex: 2, userInterfaceStyle: "dark" },
-        (index) => resolve(sources[index] ?? null),
+        {
+          title,
+          ...(message && { message }),
+          options: [...options, "Cancel"],
+          cancelButtonIndex: 2,
+          userInterfaceStyle: "dark",
+        },
+        (index) => resolve(options[index] ?? null),
       );
     } else {
       Alert.alert(
-        "New reel",
-        undefined,
+        title,
+        message,
         [
-          ...sources.map((source) => ({ text: source, onPress: () => resolve(source) })),
+          ...options.map((option) => ({ text: option, onPress: () => resolve(option) })),
           { text: "Cancel", style: "cancel", onPress: () => resolve(null) },
         ],
         { cancelable: true, onDismiss: () => resolve(null) },
@@ -339,11 +369,13 @@ export default function App() {
 
   const templateDraft = getEditorDraft(templateDrafts, route);
   const footageShots = templateDraft.footageShots;
+  const spans = useMemo(() => footageTimeline(footageShots ?? []), [footageShots]);
+  const footageResolution = footageShots ? (templateDraft.exportResolution ?? 720) : undefined;
   const editor = useMemo<Editor>(() => {
     if (route.kind !== "template" || !footageShots) return route;
-    const template = footageTemplate(footageShots);
+    const template = footageTemplate(footageShots, footageResolution);
     return { ...route, template, slots: getVideoSlots(template) };
-  }, [route, footageShots]);
+  }, [route, footageShots, footageResolution]);
   const template = editor.kind === "template" ? editor.template : null;
   const cueTimes = useMemo(() => (template ? getStoryboardCueTimes(template) : {}), [template]);
   const textFields = useMemo(() => (template ? getTemplateTextFields(template) : []), [template]);
@@ -359,9 +391,12 @@ export default function App() {
   const shotRanges = useMemo(() => (template ? getShotTimeRanges(template, shots) : []), [template, shots]);
   const selectedShot = getSelectedShot(shots, selectedSlotId);
   const effectiveSlotId = selectedShot?.slot.id;
+  const selectedSpan = spans.find((span) => span.id === effectiveSlotId);
   // Keep the initial selection when its footage arrives or its readiness changes.
   useEffect(() => {
-    if (effectiveSlotId !== undefined && effectiveSlotId !== selectedSlotId) setSelectedSlotId(effectiveSlotId);
+    if (effectiveSlotId !== undefined && effectiveSlotId !== selectedSlotId) {
+      setSelectedSlotId((current) => (current === selectedSlotId ? effectiveSlotId : current));
+    }
   }, [effectiveSlotId, selectedSlotId]);
   const canRelinkShot =
     selectedShot?.status === "Missing" && Object.hasOwn(templateDraft.recoverableSlots, selectedShot.slot.id);
@@ -402,7 +437,13 @@ export default function App() {
     if (activity !== null) return;
     const cueUs = pendingEditCueUs.current;
     pendingEditCueUs.current = undefined;
-    if (cueUs !== undefined) reelPreviewRef.current?.cueShot(cueUs);
+    if (cueUs === undefined) return;
+    if (footageShots && template) {
+      // Select immediately, including during undo before the new player has loaded.
+      const slot = getShotAtTime(shotRanges, cueUs, template.durationUs);
+      if (slot && slot !== effectiveSlotId) setSelectedSlotId(slot);
+    }
+    reelPreviewRef.current?.cueShot(cueUs);
   });
   const outputUri = template ? templateDraft.outputUri : singleDraft.outputUri;
   const canvas = template?.canvas ?? singleClipCanvas;
@@ -570,33 +611,78 @@ export default function App() {
 
   async function startWithFootage() {
     const operation = { kind: "footage" } as const;
-    if (editor.kind !== "home" || !begin(operation)) return;
+    const initialClip = singleDraft.clip;
+    if (editor.kind === "single" && !initialClip) return;
+    if (editor.kind === "template" && !footageShots) return;
+    if (!begin(operation)) return;
+    reelPreviewRef.current?.pause();
+    const isCurrent = () => isCurrentOperation(operation);
+    const onProgress = (progress: FootageProgress) => {
+      if (isCurrent()) setActivity({ ...operation, importing: { ...progress, cancel: () => finish(operation) } });
+    };
     try {
+      let afterId: string | undefined;
+      if (footageShots && selectedShot && selectedShot.slot.id !== footageShots.at(-1)?.id) {
+        const choice = await chooseFootageAction("Add clips", [`After ${selectedShot.slot.label}`, "At the end"]);
+        if (!choice || !isCurrent()) return;
+        if (choice !== "At the end") afterId = selectedShot.slot.id;
+      }
+      const source = await chooseFootageAction<VideoPickerSource>(
+        initialClip ? "Add clips to a new reel" : footageShots ? "Add clips" : "New reel",
+        ["Photos", "Files"],
+        initialClip
+          ? "Your draft stays saved, but its undo history ends. The new reel starts with your edit, split at cuts and caption changes."
+          : undefined,
+      );
+      if (!source || !isCurrent()) return;
+      if (editor.kind === "template" && footageShots) {
+        await addFootageClips({
+          draftId: editor.draftId,
+          source,
+          shots: footageShots,
+          afterId,
+          isCurrent,
+          onProgress,
+          commit: (added, firstId) => {
+            const draft = {
+              ...templateDraft,
+              footageShots: added.footageShots,
+              clips: { ...templateDraft.clips, ...added.clips },
+            };
+            const cues = getStoryboardCueTimes(footageTemplate(added.footageShots, footageResolution));
+            commitDraftEdit(editor, draft, Object.keys(added.clips).length === 1 ? "add clip" : "add clips");
+            pendingEditCueUs.current = cues[firstId];
+            setSelectedSlotId(firstId);
+          },
+        });
+        return;
+      }
+      const home = editor.kind === "home" ? editor : editor.home;
       const draftId = createSingleClipDraftId();
-      const source = await chooseFootageSource();
-      if (!source || !isCurrentOperation(operation)) return;
       const result = await startFootageDraft(
         draftId,
         source,
-        () => isCurrentOperation(operation),
+        isCurrent,
         templateDrafts?.[footageFamily.id],
-        (progress) => {
-          if (isCurrentOperation(operation))
-            setActivity({ ...operation, importing: { ...progress, cancel: () => finish(operation) } });
-        },
+        onProgress,
+        initialClip ?? undefined,
       );
       if (!result || !isCurrentOperation(operation)) return;
       if (result.kind === "single") {
         storeSingleDraft(draftId, { clip: result.clip, outputUri: null });
         finish(operation);
-        navigate({ kind: "single", draftId, home: editor });
+        navigate({ kind: "single", draftId, home });
         return;
       }
       const draft = result.draft;
-      const template = footageTemplate(draft.footageShots);
+      const template = footageTemplate(draft.footageShots, draft.exportResolution);
       storeTemplateDraft({ template, draftId }, draft);
       finish(operation);
-      navigate({ kind: "template", template, slots: getVideoSlots(template), draftId, home: editor });
+      navigate({ kind: "template", template, slots: getVideoSlots(template), draftId, home });
+      if (initialClip) {
+        const { startFrame, endFrame } = initialClip.selection;
+        pendingEditCueUs.current = frameToUs(endFrame - startFrame, template.canvas.fps);
+      }
     } catch (cause) {
       if (isCurrentOperation(operation))
         Alert.alert("Couldn’t import footage", errorMessage("Try selecting the clips again.", cause));
@@ -738,12 +824,7 @@ export default function App() {
         const restored = session.history[direction]();
         publishSingleEdit(restored);
         if (singleDraft.clip?.uri === restored.uri && cueUs !== undefined) {
-          pendingEditCueUs.current = remapTrimmedPlayhead(
-            cueUs,
-            singleDraft.clip.selection,
-            restored.selection,
-            singleClipCanvas.fps,
-          );
+          pendingEditCueUs.current = remapCutPlayhead(cueUs, singleDraft.clip, restored, singleClipCanvas.fps);
         }
       } else if (editor.kind === "template") {
         const restored = session.history[direction]({ source: readySource, outputUri });
@@ -764,36 +845,52 @@ export default function App() {
     }
   }
 
-  function confirmClearVideo(slot: TemplateVideoSlot) {
+  function confirmVideoRemoval(slot: TemplateVideoSlot) {
     if (editor.kind !== "template") return;
-    if (!Object.hasOwn(templateDraft.clips, slot.id) && !templateDraft.missingSlots.includes(slot.id)) return;
+    if (footageShots) {
+      if (footageShots.length < 2) return;
+    } else if (!Object.hasOwn(templateDraft.clips, slot.id) && !templateDraft.missingSlots.includes(slot.id)) return;
     const operation = { kind: "clear-video" } as const;
-    const cueUs = reelPreviewRef.current?.positionUs() ?? cueTimes[slot.id];
+    const cueUs = reelPreviewRef.current?.positionUs() ?? cueTimes[slot.id] ?? 0;
     if (!begin(operation)) return;
+    reelPreviewRef.current?.pause();
 
     Alert.alert(
-      `Clear video for ${slot.label}?`,
-      "This empties the slot in this draft. Your original video stays in place.",
+      footageShots ? `Remove ${slot.label}?` : `Clear video for ${slot.label}?`,
+      footageShots
+        ? "This removes the clip and its caption and closes the gap. You can undo this edit. Your original video stays in place."
+        : "This empties the slot in this draft. Your original video stays in place.",
       [
         { text: "Cancel", style: "cancel", onPress: () => finish(operation) },
         {
-          text: "Clear video",
+          text: footageShots ? "Remove clip" : "Clear video",
           style: "destructive",
           onPress: () => {
             if (!isCurrentOperation(operation)) return;
             try {
-              commitDraftEdit(
+              const changes = footageShots
+                ? removeFootageClip(templateDraft, slot.id)
+                : clearTemplateVideoSlot(templateDraft, slot.id);
+              const updated = commitDraftEdit(
                 editor,
-                { ...templateDraft, ...clearTemplateVideoSlot(templateDraft, slot.id) },
-                "clear video",
+                { ...templateDraft, ...changes },
+                footageShots ? "remove clip" : "clear video",
               );
-              pendingEditCueUs.current = cueUs;
+              if (footageShots) {
+                const index = footageShots.findIndex((shot) => shot.id === slot.id);
+                setSelectedSlotId((footageShots[index + 1] ?? footageShots[index - 1])?.id);
+                AccessibilityInfo.announceForAccessibility("Clip removed. Undo is available.");
+              }
+              pendingEditCueUs.current = mapFootagePlayhead(templateDraft, updated, cueUs);
               setMediaPanel(null);
             } catch (cause) {
               setFeedback({
                 kind: "error",
                 slotId: slot.id,
-                message: errorMessage(`Couldn’t clear the video for ${slot.label}.`, cause),
+                message: errorMessage(
+                  footageShots ? `Couldn’t remove ${slot.label}.` : `Couldn’t clear the video for ${slot.label}.`,
+                  cause,
+                ),
               });
             } finally {
               finish(operation);
@@ -802,6 +899,46 @@ export default function App() {
         },
       ],
     );
+  }
+
+  async function editFootageClip(kind: "split-clip" | "duplicate-clip") {
+    if (editor.kind !== "template" || !footageShots || selectedShot?.status !== "Ready") return;
+    const { id, label } = selectedShot.slot;
+    const operation = { kind };
+    if (!begin(operation)) return;
+    reelPreviewRef.current?.pause();
+    try {
+      let withCaption = true;
+      if (
+        kind === "duplicate-clip" &&
+        (templateDraft.textOverrides[`caption-${id}/0`] || selectedFootage?.captionTrack?.cues.length)
+      ) {
+        const choice = await chooseFootageAction(`Duplicate ${label}`, ["With caption", "Without caption"]);
+        if (!choice || !isCurrentOperation(operation)) return;
+        withCaption = choice === "With caption";
+      }
+      const { selectedId, cueUs, ...changes } =
+        kind === "split-clip"
+          ? splitFootageClip(templateDraft, id, reelPreviewRef.current?.positionUs() ?? 0)
+          : duplicateFootageClip(templateDraft, id, withCaption);
+      commitDraftEdit(
+        editor,
+        { ...templateDraft, ...changes },
+        kind === "split-clip" ? "split clip" : "duplicate clip",
+      );
+      setSelectedSlotId(selectedId);
+      pendingEditCueUs.current = cueUs;
+    } catch (cause) {
+      if (isCurrentOperation(operation)) {
+        setFeedback({
+          kind: "error",
+          slotId: id,
+          message: errorMessage(`Couldn’t ${kind === "split-clip" ? "split" : "duplicate"} ${label}.`, cause),
+        });
+      }
+    } finally {
+      finish(operation);
+    }
   }
 
   function openSlotEdit(kind: SlotEdit["kind"], slot: TemplateVideoSlot) {
@@ -858,12 +995,38 @@ export default function App() {
     if (begin({ kind: "arrange", cueUs })) reelPreviewRef.current?.pause();
   }
 
+  function openPlaybackEdit(kind: "speed" | "transition") {
+    if (!selectedSpan || selectedShot?.status !== "Ready") return;
+    const cueUs = reelPreviewRef.current?.positionUs() ?? cueTimes[selectedSpan.id] ?? 0;
+    if (begin({ kind, slotId: selectedSpan.id, cueUs })) reelPreviewRef.current?.pause();
+  }
+
   function openTextEdit(fieldId?: string, previewCueUs?: number) {
     if (editor.kind !== "template" || !textFields.length) return;
     const cueUs = reelPreviewRef.current?.positionUs() ?? 0;
-    const targetId =
-      fieldId ??
-      (footageShots && selectedShot ? `caption-${selectedShot.slot.id}/0` : reelPreviewRef.current?.visibleCaptionId());
+    if (footageShots) {
+      const span = fieldId ? spans.find((s) => fieldId.startsWith(`caption-${s.id}/`)) : selectedSpan;
+      const shot = shots.find((item) => item.slot.id === span?.id);
+      if (!span || !shot) return;
+      if (shot.status !== "Ready") {
+        Alert.alert("Clip unavailable", "Add or relink the video before timing its captions.");
+        return;
+      }
+      const reelFrame = usToFrame(previewCueUs ?? cueUs, editor.template.canvas.fps);
+      const localFrame = Math.max(0, Math.min(span.visibleEndFrame - span.startFrame - 1, reelFrame - span.startFrame));
+      if (
+        begin({
+          kind: "footage-caption",
+          span,
+          label: shot.slot.label,
+          cueUs,
+          localCueUs: frameToUs(localFrame, editor.template.canvas.fps),
+        })
+      )
+        reelPreviewRef.current?.pause();
+      return;
+    }
+    const targetId = fieldId ?? reelPreviewRef.current?.visibleCaptionId();
     const field = targetId
       ? textFields.find((item) => item.id === targetId)
       : textFields.reduce((best, next) => (Math.abs(next.cueUs - cueUs) < Math.abs(best.cueUs - cueUs) ? next : best));
@@ -874,7 +1037,7 @@ export default function App() {
         editor,
         textOverrides: templateDraft.textOverrides,
         fieldId: field.id,
-        showLayerPicker: !fieldId && !footageShots,
+        showLayerPicker: !fieldId,
         cueUs,
         previewCueUs: previewCueUs ?? (targetId ? cueUs : field.cueUs),
       })
@@ -949,8 +1112,23 @@ export default function App() {
           const recoverableSlots = Object.fromEntries(
             Object.entries(templateDraft.recoverableSlots).filter(([id]) => !Object.hasOwn(imported, id)),
           );
-          commitDraftEdit(editor, { ...templateDraft, clips, missingSlots, recoverableSlots }, label);
-          pendingEditCueUs.current = cueUs ?? (operation.slotId ? cueTimes[operation.slotId] : undefined);
+          const saved = commitDraftEdit(
+            editor,
+            {
+              ...templateDraft,
+              clips,
+              missingSlots,
+              recoverableSlots,
+              ...(footageShots && { footageShots: replaceFootageMedia(footageShots, imported) }),
+            },
+            label,
+          );
+          pendingEditCueUs.current =
+            cueUs !== undefined
+              ? mapFootagePlayhead(templateDraft, saved, cueUs)
+              : operation.slotId
+                ? cueTimes[operation.slotId]
+                : undefined;
           setMediaPanel(null);
         },
       });
@@ -1063,12 +1241,24 @@ export default function App() {
     removeCachedFile(singleDraft.outputUri);
   }
 
-  function changeSingleFraming(fit: SingleClipFit) {
-    const clip = singleDraft.clip;
-    if (!clip || clip.fit === fit || activeOperation.current || !isCurrentScreen()) return;
+  function toggleFraming() {
+    if (activeOperation.current || !isCurrentScreen()) return;
+    reelPreviewRef.current?.pause();
+    setFrameOpen((open) => !open);
+  }
+
+  const selectedFootage = footageShots?.find((shot) => shot.id === effectiveSlotId);
+  function changeFraming(fit: SingleClipFit) {
+    if (activeOperation.current || !isCurrentScreen()) return;
     try {
       const cueUs = reelPreviewRef.current?.positionUs();
-      publishSingleEdit(setSingleClipFit(clip, fit));
+      if (editor.kind === "template" && footageShots && selectedFootage) {
+        if ((selectedFootage.fit ?? "cover") === fit || selectedShot?.status !== "Ready") return;
+        const shots = footageShots.map((shot) => (shot.id === selectedFootage.id ? { ...shot, fit } : shot));
+        commitDraftEdit(editor, { ...templateDraft, footageShots: shots }, "clip framing");
+      } else if (singleDraft.clip && singleDraft.clip.fit !== fit) {
+        publishSingleEdit(setSingleClipFit(singleDraft.clip, fit));
+      } else return;
       pendingEditCueUs.current = cueUs;
       setFeedback(null);
     } catch (cause) {
@@ -1078,15 +1268,17 @@ export default function App() {
 
   function changeExportResolution(resolution: SingleClipResolution) {
     const clip = singleDraft.clip;
-    if (
-      !clip ||
-      clip.exportResolution === resolution ||
-      activity?.kind !== "export-sheet" ||
-      !isCurrentOperation(activity)
-    )
-      return;
+    if (activity?.kind !== "export-sheet" || !isCurrentOperation(activity)) return;
+    if ((clip?.exportResolution ?? footageResolution) === resolution) return;
     try {
-      publishSingleEdit(setSingleClipExportResolution(clip, resolution));
+      if (clip) {
+        publishSingleEdit(setSingleClipExportResolution(clip, resolution));
+      } else if (editor.kind === "template" && footageShots) {
+        // Changing the footage canvas remounts the preview under the sheet.
+        const cueUs = pendingEditCueUs.current ?? reelPreviewRef.current?.positionUs();
+        commitDraftEdit(editor, { ...templateDraft, exportResolution: resolution }, "export resolution");
+        pendingEditCueUs.current = cueUs;
+      } else return;
       setFeedback(null);
     } catch (cause) {
       setFeedback({ kind: "error", message: errorMessage("Couldn’t save the export resolution.", cause) });
@@ -1458,6 +1650,7 @@ export default function App() {
   const exportCanvas = clip ? exportCanvases[clip.exportResolution] : canvas;
   const projectTitle = templateDraft.name ?? template?.name ?? singleProjectLabel ?? "Single-clip editor";
   const mediaOpen = mediaPanel !== null && !!preview.source;
+  const onRemoveClip = footageShots && footageShots.length > 1 ? confirmVideoRemoval : undefined;
   function showMedia(panel: typeof mediaPanel) {
     if (activeOperation.current || !isCurrentScreen()) return;
     reelPreviewRef.current?.pause();
@@ -1484,6 +1677,10 @@ export default function App() {
       if (cue !== undefined) storyboardCues[shot.slot.id] = cue;
     }
   }
+  function selectShot(slotId: string) {
+    if (slotId !== effectiveSlotId) setFrameOpen(false);
+    setSelectedSlotId(slotId);
+  }
   const storyboard = selectedShot && (
     <ShotStoryboard
       compact={!!preview.source}
@@ -1493,7 +1690,7 @@ export default function App() {
       cueTimes={storyboardCues}
       captions={textFields}
       onSelectCaption={openTextEdit}
-      onSelectSlot={setSelectedSlotId}
+      onSelectSlot={selectShot}
       onCueShot={(timeUs) => {
         if (!activeOperation.current && isCurrentScreen()) reelPreviewRef.current?.cueShot(timeUs);
       }}
@@ -1518,7 +1715,8 @@ export default function App() {
           recovery={importing ? activity.recovery : undefined}
           onSelectOrdered={(slots) => selectTemplateVideos(slots, "Photos")}
           onSelect={(slot, source) => selectTemplateVideos([slot], source)}
-          onClear={confirmClearVideo}
+          onClear={confirmVideoRemoval}
+          onRemoveClip={onRemoveClip}
         />
       )}
       {mediaOpen && selectedShot && selectedShot.status !== "Ready" && (
@@ -1621,6 +1819,23 @@ export default function App() {
       onRemove={removeMusic}
     />
   );
+  const framePanel = frameOpen && (clip || (selectedFootage && selectedShot?.status === "Ready")) && (
+    <SingleClipFramePanel
+      fit={clip?.fit ?? selectedFootage?.fit ?? "cover"}
+      onChangeFit={changeFraming}
+      onReframe={() => {
+        if (clip) openSingleEdit("single-reframe", clip);
+        else if (selectedShot) openSlotEdit("reframe", selectedShot.slot);
+      }}
+      onClose={() => {
+        setFrameOpen(false);
+        requestAnimationFrame(() => {
+          if (frameButtonRef.current) AccessibilityInfo.sendAccessibilityEvent(frameButtonRef.current, "focus");
+        });
+      }}
+      error={feedback?.scope === "framing" ? feedback.message : undefined}
+    />
+  );
   const editorScreen = (
     <Screen
       ref={editorScreenRef}
@@ -1649,60 +1864,80 @@ export default function App() {
         )
       }
       footer={
-        !fullScreen && !mediaOpen && selectedShot ? (
-          <TemplateShotToolDock
-            shot={selectedShot}
-            recoverable={canRelinkShot}
-            onArrange={readySlots.length >= 2 ? openArranger : undefined}
-            onMusic={
-              editor.kind === "template" && editor.template.audio?.music && preview.source
-                ? () => showMedia("music")
-                : undefined
-            }
-            error={
-              feedback?.kind === "error" && feedback.slotId === selectedShot.slot.id ? feedback.message : undefined
-            }
-            importingFrom={
-              importing && activity.slotId === selectedShot.slot.id && !!activity.relink === canRelinkShot
-                ? activity.source
-                : undefined
-            }
-            busy={busy}
-            onEdit={(kind) => openSlotEdit(kind, selectedShot.slot)}
-            onText={textFields.length > 0 ? () => openTextEdit() : undefined}
-            onPick={(picker) => selectTemplateVideos([selectedShot.slot], picker, canRelinkShot)}
-          />
+        activity?.kind === "footage" && activity.importing ? (
+          <FootageImportProgress importing={activity.importing} />
+        ) : !fullScreen && !mediaOpen && selectedShot ? (
+          <View>
+            {framePanel}
+            <TemplateShotToolDock
+              shot={selectedShot}
+              frameExpanded={frameOpen}
+              frameButtonRef={frameButtonRef}
+              onAddClips={footageShots ? startWithFootage : undefined}
+              speed={selectedFootage?.speed}
+              transition={selectedSpan?.transitionFrames ? selectedFootage?.transition : undefined}
+              onSpeed={selectedFootage && preview.source ? () => openPlaybackEdit("speed") : undefined}
+              onTransition={
+                selectedFootage && preview.source && shots[selectedShot.number - 2]?.status === "Ready"
+                  ? () => openPlaybackEdit("transition")
+                  : undefined
+              }
+              onSplit={
+                selectedFootage &&
+                selectedFootage.frames > 1 &&
+                selectedSpan &&
+                selectedSpan.visibleEndFrame - selectedSpan.startFrame > 1 &&
+                selectedShot.status === "Ready" &&
+                preview.source
+                  ? () => editFootageClip("split-clip")
+                  : undefined
+              }
+              onDuplicate={
+                footageShots && selectedShot.status === "Ready" ? () => editFootageClip("duplicate-clip") : undefined
+              }
+              onRemoveClip={preview.source ? onRemoveClip : undefined}
+              recoverable={canRelinkShot}
+              onArrange={readySlots.length >= 2 ? openArranger : undefined}
+              onMusic={
+                editor.kind === "template" && editor.template.audio?.music && preview.source
+                  ? () => showMedia("music")
+                  : undefined
+              }
+              error={
+                feedback?.kind === "error" && feedback.slotId === selectedShot.slot.id ? feedback.message : undefined
+              }
+              importingFrom={
+                importing && activity.slotId === selectedShot.slot.id && !!activity.relink === canRelinkShot
+                  ? activity.source
+                  : undefined
+              }
+              busy={busy}
+              onEdit={(kind) =>
+                kind === "reframe" && selectedFootage ? toggleFraming() : openSlotEdit(kind, selectedShot.slot)
+              }
+              onText={textFields.length > 0 ? () => openTextEdit() : undefined}
+              onPick={(picker) => selectTemplateVideos([selectedShot.slot], picker, canRelinkShot)}
+            />
+          </View>
         ) : (
           !fullScreen &&
           !mediaOpen &&
           clip && (
             <View>
-              {frameOpen && (
-                <SingleClipFramePanel
-                  fit={clip.fit}
-                  onChangeFit={changeSingleFraming}
-                  onReframe={() => openSingleEdit("single-reframe", clip)}
-                  onClose={() => {
-                    setFrameOpen(false);
-                    requestAnimationFrame(() => {
-                      if (frameButtonRef.current)
-                        AccessibilityInfo.sendAccessibilityEvent(frameButtonRef.current, "focus");
-                    });
-                  }}
-                  error={feedback?.scope === "framing" ? feedback.message : undefined}
-                />
-              )}
+              {framePanel}
               <SingleClipToolDock
+                onAddClips={startWithFootage}
                 disabled={busy}
                 frameExpanded={frameOpen}
                 frameButtonRef={frameButtonRef}
-                hasCaption={!!clip.caption}
+                hasCaption={!!clip.caption || !!clip.captions?.length}
                 onTrim={() => openSingleEdit("single-trim", clip)}
-                onFrame={() => {
-                  if (activeOperation.current || !isCurrentScreen()) return;
-                  reelPreviewRef.current?.pause();
-                  setFrameOpen((open) => !open);
-                }}
+                onCut={
+                  clip.selection.endFrame - clip.selection.startFrame > 1
+                    ? () => openSingleEdit("single-cut", clip)
+                    : undefined
+                }
+                onFrame={toggleFraming}
                 onVolume={() => openSingleEdit("single-volume", clip)}
                 onCaption={() => openSingleEdit("single-caption", clip)}
               />
@@ -1724,6 +1959,7 @@ export default function App() {
             height: activity.clip.media.height,
             trimInUs: frameToUs(activity.clip.selection.startFrame, singleClipCanvas.fps),
             trimOutUs: frameToUs(activity.clip.selection.endFrame, singleClipCanvas.fps),
+            cuts: activity.clip.cuts,
             reframe: activity.clip.reframe,
           }}
           onApply={(reframe) => {
@@ -1754,6 +1990,20 @@ export default function App() {
           onCancel={() => cancelPlayheadEdit(activity)}
         />
       )}
+      {activity?.kind === "single-cut" && (
+        <SingleClipCut
+          clip={activity.clip}
+          initialPositionUs={activity.cueUs}
+          onApply={(range) => {
+            if (!isCurrentOperation(activity)) return;
+            const updated = cutSingleClipDraft(activity.clip, range);
+            publishSingleEdit(updated);
+            const join = Math.min(range.startFrame, updated.selection.endFrame - 1);
+            finishPlayheadEdit(activity, frameToUs(join - updated.selection.startFrame, singleClipCanvas.fps));
+          }}
+          onCancel={() => cancelPlayheadEdit(activity)}
+        />
+      )}
       {activity?.kind === "single-trim" && (
         <SingleClipTrim
           clip={activity.clip}
@@ -1767,8 +2017,7 @@ export default function App() {
           slotId={activity.slot.id}
           clip={activity.clip}
           draft={templateDraft}
-          timelineStartUs={shotRanges.find(({ slotId }) => slotId === activity.slot.id)?.startUs ?? 0}
-          initialPositionUs={activity.previewCueUs}
+          initialPositionUs={activity.cueUs}
           onApply={({ startFrame, endFrame }) =>
             applySlotEdit(activity, (clip) => ({
               ...clip,
@@ -1912,7 +2161,7 @@ export default function App() {
                         (activeOperation.current && activeOperation.current.kind !== "fullscreen")
                       )
                         return;
-                      setSelectedSlotId(slotId);
+                      selectShot(slotId);
                     },
                   }
                 : undefined
@@ -1994,7 +2243,8 @@ export default function App() {
           width={exportCanvas.width}
           height={exportCanvas.height}
           fps={exportCanvas.fps}
-          resolution={clip?.exportResolution}
+          resolution={clip?.exportResolution ?? footageResolution}
+          resolutionScope={footageShots ? "footage" : "single"}
           outputUri={outputUri}
           operation={exportOperation}
           feedback={feedback}
@@ -2013,14 +2263,62 @@ export default function App() {
           onShare={shareVideo}
         />
       )}
+      {(activity?.kind === "speed" || activity?.kind === "transition") && editor.kind === "template" && (
+        <FootagePlaybackEditor
+          kind={activity.kind}
+          draft={templateDraft}
+          slotId={activity.slotId}
+          cueUs={activity.cueUs}
+          onApply={(shots) => {
+            if (!isCurrentOperation(activity)) return;
+            const saved = commitDraftEdit(
+              editor,
+              { ...templateDraft, footageShots: shots },
+              activity.kind === "speed" ? "clip speed" : "transition",
+            );
+            finishPlayheadEdit(activity, mapFootagePlayhead(templateDraft, saved, activity.cueUs));
+          }}
+          onCancel={() => cancelPlayheadEdit(activity)}
+        />
+      )}
+      {activity?.kind === "footage-caption" && editor.kind === "template" && footageShots && (
+        <FootageCaptionEditor
+          initialEdit={footageCaptionEdit(
+            footageShots.find((shot) => shot.id === activity.span.id)!,
+            activity.span,
+            templateDraft.textOverrides,
+          )}
+          frameCount={activity.span.visibleEndFrame - activity.span.startFrame}
+          cueUs={activity.localCueUs}
+          timelineStartUs={frameToUs(activity.span.startFrame, canvas.fps)}
+          canvas={canvas}
+          label={activity.label}
+          createPreview={(edit) => {
+            const changes = applyFootageCaptions(templateDraft, activity.span, edit);
+            return createFootagePlaybackPreview({ ...templateDraft, ...changes }, changes.footageShots);
+          }}
+          onApply={(edit, localUs) => {
+            if (!isCurrentOperation(activity)) return;
+            const changes = applyFootageCaptions(templateDraft, activity.span, edit);
+            commitDraftEdit(editor, { ...templateDraft, ...changes }, "captions");
+            const frame = activity.span.startFrame + usToFrame(localUs, canvas.fps);
+            finishPlayheadEdit(activity, frameToUs(Math.min(frame, activity.span.visibleEndFrame - 1), canvas.fps));
+          }}
+          onCancel={() => cancelPlayheadEdit(activity)}
+        />
+      )}
       {activity?.kind === "single-caption" && (
         <SingleClipCaptionEditor
           clip={activity.clip}
           cueUs={Math.min(activity.cueUs, trimOutPreviewUs(activity.clip.selection, singleClipCanvas.fps))}
-          onApply={(value, position) => {
+          onApply={(edit, cueUs) => {
             if (!isCurrentOperation(activity)) return;
-            publishSingleEdit(setSingleClipCaption(activity.clip, value, position));
-            finishPlayheadEdit(activity);
+            publishSingleEdit(
+              "captions" in edit
+                ? setSingleClipCaptions(activity.clip, edit.captions)
+                : setSingleClipCaption(activity.clip, edit.text, edit.position),
+            );
+            finishPlayheadEdit(activity, cueUs);
           }}
           onCancel={() => cancelPlayheadEdit(activity)}
         />

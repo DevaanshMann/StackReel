@@ -63,12 +63,18 @@ internal class AudioReading(private val frequencies: IntArray) {
   private val real = DoubleArray(frequencies.size)
   private val imaginary = DoubleArray(frequencies.size)
   private var count = 0
+  var durationUs = 0L
+    private set
   var peak = 0.0
     private set
 
-  fun add(sample: Double, seconds: Double) {
+  fun add(sample: Double, sampleRate: Int) {
     peak = max(peak, abs(sample))
+    // Use timestamps to select the window, but correlate the decoded samples on
+    // their PCM clock. An AAC padding adjustment can shift the last packet's PTS.
+    val seconds = count.toDouble() / sampleRate
     count++
+    durationUs = count * 1_000_000L / sampleRate
     for (i in frequencies.indices) {
       val phase = 2 * PI * frequencies[i] * seconds
       real[i] += sample * cos(phase)
@@ -86,7 +92,10 @@ internal fun audioPeaks(file: File, vararg windows: LongRange): List<Double> =
   readAudio(file, intArrayOf(), *windows).map { it.peak }
 
 /** A track ending before a window represents silence. */
-internal fun readAudio(file: File, frequencies: IntArray, vararg windows: LongRange): List<AudioReading> {
+internal fun readAudio(file: File, frequencies: IntArray, vararg windows: LongRange): List<AudioReading> =
+  readAudioChannels(file, frequencies, *windows).first()
+
+internal fun readAudioChannels(file: File, frequencies: IntArray, vararg windows: LongRange): List<List<AudioReading>> {
   val input = MediaExtractor()
   var codec: MediaCodec? = null
   try {
@@ -94,14 +103,15 @@ internal fun readAudio(file: File, frequencies: IntArray, vararg windows: LongRa
     val track = (0 until input.trackCount).first { input.getTrackFormat(it).getString(MediaFormat.KEY_MIME)!!.startsWith("audio/") }
     val format = input.getTrackFormat(track)
     input.selectTrack(track)
-    input.seekTo(windows.first().first, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+    // Decode a few AAC packets before measuring so decoder priming cannot shorten the first window.
+    input.seekTo((windows.first().first - 100_000L).coerceAtLeast(0L), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
     val decoder = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
     codec = decoder
     decoder.configure(format, null, null, 0)
     decoder.start()
     val info = MediaCodec.BufferInfo()
     var eof = false
-    val readings = windows.map { AudioReading(frequencies) }
+    val readings = List(format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)) { windows.map { AudioReading(frequencies) } }
     val deadline = android.os.SystemClock.elapsedRealtime() + 30_000
     while (android.os.SystemClock.elapsedRealtime() < deadline) {
       if (!eof) {
@@ -116,22 +126,25 @@ internal fun readAudio(file: File, frequencies: IntArray, vararg windows: LongRa
       }
       val id = decoder.dequeueOutputBuffer(info, 10_000)
       if (id < 0) continue
-      val window = windows.indexOfFirst { info.presentationTimeUs in it }
-      if (window >= 0 && info.size > 0) {
+      if (info.size > 0) {
         val bytes = decoder.getOutputBuffer(id)!!.order(ByteOrder.nativeOrder())
         val outputFormat = decoder.outputFormat
         val floating = outputFormat.containsKey(MediaFormat.KEY_PCM_ENCODING) &&
           outputFormat.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT
         val channels = outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
         val rate = outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-        var sampleIndex = 0
-        while (bytes.remaining() >= if (floating) 4 else 2) {
-          val sample = if (floating) bytes.float.toDouble() else bytes.short.toDouble() / 32768.0
-          if (sampleIndex % channels == 0) {
-            val seconds = info.presentationTimeUs / 1_000_000.0 + (sampleIndex / channels).toDouble() / rate
-            readings[window].add(sample, seconds)
+        check(channels == readings.size) { "Expected ${readings.size} channels, decoder returned $channels" }
+        val frameSize = channels * (if (floating) 4 else 2)
+        var frame = 0
+        while (bytes.remaining() >= frameSize) {
+          // A decoded AAC buffer can straddle a short fade measurement window.
+          val timeUs = info.presentationTimeUs + frame * 1_000_000.0 / rate
+          val window = windows.indexOfFirst { timeUs.toLong() in it }
+          for (channel in readings) {
+            val sample = if (floating) bytes.float.toDouble() else bytes.short.toDouble() / 32768.0
+            if (window >= 0) channel[window].add(sample, rate)
           }
-          sampleIndex++
+          frame++
         }
       }
       decoder.releaseOutputBuffer(id, false)

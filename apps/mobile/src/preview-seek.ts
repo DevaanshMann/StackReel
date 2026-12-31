@@ -1,3 +1,5 @@
+import { frameToUs, usToFrame, US_PER_SECOND } from "@stackreel/core";
+
 type ScrubPhase = "start" | "change" | "complete";
 type PreviewSeek = { seconds: number; held: boolean; playing?: boolean };
 
@@ -14,6 +16,15 @@ export function accessiblePlayheadTarget(seconds: number, duration: number, acti
   const tick = seconds * ticksPerSecond;
   const next = action === "increment" ? Math.floor(tick) + 1 : Math.ceil(tick) - 1;
   return Math.max(0, Math.min(next / ticksPerSecond, duration));
+}
+
+export function stepPlayhead(seconds: number, duration: number, fps: number, direction: -1 | 1): number {
+  // At the exclusive end the preview is already showing the last picture.
+  const lastUs = Math.max(0, Math.round(duration * US_PER_SECOND) - 1);
+  const displayedUs = Math.max(0, Math.min(Math.round(seconds * US_PER_SECOND), lastUs));
+  const frame = usToFrame(displayedUs, fps);
+  const next = Math.max(0, Math.min(frame + direction, usToFrame(lastUs, fps)));
+  return frameToUs(next, fps) / US_PER_SECOND;
 }
 
 export function createPreviewSeeker({

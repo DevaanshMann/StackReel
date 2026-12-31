@@ -36,6 +36,7 @@ import {
 
 import type { TemplateClip } from "../src/template-editor";
 import * as templateEditor from "../src/template-editor";
+import { footageFamily } from "../src/footage-reel";
 import { importTemplateVideos } from "../src/template-video-import";
 import { pickOrderedVideos, pickVideo } from "../src/video-picker";
 
@@ -259,6 +260,17 @@ describe("duplicating a template draft", () => {
 });
 
 describe("template draft storage", () => {
+  it("keeps a fixed template's canvas and export independent of the footage resolution setting", () => {
+    const { edits, beforeFile } = fixture();
+    const source = createTemplateSource(beforeAfter, edits.clips, edits.textOverrides, edits.music);
+    const outputUri = "file:///Caches/template.mp4";
+    const saved = commitTemplateDraftUpdate(beforeAfter, { ...edits, source, outputUri, exportResolution: 720 });
+    expect(saved).toEqual({ source, outputUri });
+    expect(loadTemplateDraft(beforeAfter)).not.toHaveProperty("exportResolution");
+    const snapshot = new File(beforeFile.parentDirectory, "draft-1.json");
+    expect(JSON.parse(snapshot.textSync())).not.toHaveProperty("exportResolution");
+  });
+
   it("reopens a short clip swapped into a longer countdown slot with its sound and held frame intact", () => {
     const template = mobileTemplates.find(({ id }) => id === "top-5-countdown")!;
     const slots = getVideoSlots(template);
@@ -1783,6 +1795,100 @@ describe("recovering a missing template soundtrack", () => {
   });
 });
 
+describe("recovering shared footage", () => {
+  const render = { source: null, outputUri: null };
+  const load = () => loadTemplateDraft(footageFamily, firstDraftId)!;
+
+  function splitFootage() {
+    const shared = createDraftMediaFile(footageFamily, "Camera.mov", firstDraftId);
+    const separate = createDraftMediaFile(footageFamily, "Camera.mov", firstDraftId);
+    shared.writeSync("split footage");
+    separate.writeSync("other footage");
+    const slot = getVideoSlots(footageFamily)[0]!;
+    const clip = createTemplateClip(slot, shared.uri, "Camera.mov", metadata);
+    const footageShots = [
+      { id: "shot-1", frames: 60 },
+      { id: "shot-2", frames: 270 },
+      { id: "shot-3", frames: 180 },
+    ];
+    const clips = {
+      "shot-1": { ...clip, trimInUs: 1_000_000, trimOutUs: 3_000_000, volumePercent: 0 },
+      "shot-2": { ...clip, uri: separate.uri },
+      "shot-3": { ...clip, trimInUs: 3_000_000, volumePercent: 45, reframe: { zoom: 2, x: 0.4, y: 0.6 } },
+    };
+    const textOverrides = { "caption-shot-1/0": "Before", "caption-shot-3/0": "After" };
+    saveTemplateDraft(
+      footageFamily,
+      { footageShots, clips, textOverrides, music: null, exportResolution: 1080 },
+      firstDraftId,
+    );
+    const original = load();
+    shared.delete();
+    const snapshot = new File(shared.parentDirectory, "draft-1.json");
+    const session = createTemplateDraftSession(footageFamily, firstDraftId);
+    const file = createDraftMediaFile(footageFamily, "Recovered.mov", firstDraftId);
+    file.writeSync("split footage");
+    const imported = { ...clip, uri: file.uri, name: "Recovered.mov", sourceEndUs: clip.sourceEndUs + 1 };
+    return { session, original, snapshot, imported };
+  }
+
+  it("recovers nonadjacent shots together and preserves each cut and an unrelated file with the same name", () => {
+    const { session, original, snapshot, imported } = splitFootage();
+    const saved = JSON.parse(snapshot.textSync());
+    saved.clips["shot-1"].extraSetting = "preserved";
+    snapshot.writeSync(JSON.stringify(saved));
+    const clips = { ...original.clips };
+    for (const id of ["shot-1", "shot-3"]) {
+      clips[id] = { ...clips[id]!, uri: imported.uri, sourceEndUs: imported.sourceEndUs };
+    }
+    try {
+      expect(load().missingSlots).toEqual(["shot-1", "shot-3"]);
+      session.prepareRelink("shot-3")(imported);
+      const restored = session.relink("shot-3", imported, render);
+      expect(restored.source).toBeTruthy();
+      expect(restored).toMatchObject({ ...original, clips });
+      const updated = JSON.parse(new File(snapshot.parentDirectory, "draft-2.json").textSync());
+      expect(updated.clips["shot-1"].extraSetting).toBe("preserved");
+    } finally {
+      session.close();
+    }
+    expect(load()).toEqual({ ...original, clips });
+  });
+
+  it.each([
+    ["invalid settings", { trimInUs: "invalid" }, /settings/i],
+    ["different dimensions", { width: 1080 }, /dimensions/i],
+    ["different duration", { sourceEndUs: 8_000_000 }, /frame range/i],
+  ] as const)("rejects a shared shot with %s before publishing any changes", (_reason, changes, message) => {
+    const { session, snapshot, imported } = splitFootage();
+    const saved = JSON.parse(snapshot.textSync());
+    Object.assign(saved.clips["shot-1"], changes);
+    snapshot.writeSync(JSON.stringify(saved));
+    const unchanged = new Map(storage.files);
+    try {
+      expect(() => session.prepareRelink("shot-3")(imported)).toThrow(message);
+      expect(() => session.relink("shot-3", imported, render)).toThrow(message);
+      expect(storage.files).toEqual(unchanged);
+    } finally {
+      session.close();
+    }
+  });
+
+  it("requires a fresh selection after an edit in the same session", () => {
+    const { session, imported } = splitFootage();
+    try {
+      session.prepareRelink("shot-1")(imported);
+      session.commit({ ...load(), ...render, name: "Revised cut" }, "Rename");
+      expect(() => session.relink("shot-1", imported, render)).toThrow(/changed/i);
+      expect(load()).toMatchObject({ name: "Revised cut", missingSlots: ["shot-1", "shot-3"] });
+      session.prepareRelink("shot-1")(imported);
+      expect(session.relink("shot-1", imported, render).missingSlots).toEqual([]);
+    } finally {
+      session.close();
+    }
+  });
+});
+
 describe("recovering a missing template video", () => {
   const picked = { uri: "file:///Documents/pick.mov", name: "Selected.mov", draftFileName: "pick.mov" };
   const load = () => loadTemplateDraft(beforeAfter, firstDraftId)!;
@@ -1943,6 +2049,20 @@ describe("recovering a missing template video", () => {
       }
     },
   );
+
+  it("recovers only the selected fixed template slot even if both reference the same file", async () => {
+    const { edits, beforeFile } = fixture(firstDraftId);
+    edits.clips[after.id] = { ...edits.clips[after.id]!, uri: beforeFile.uri };
+    saveTemplateDraft(beforeAfter, edits, firstDraftId);
+    beforeFile.delete();
+    const session = createTemplateDraftSession(beforeAfter, firstDraftId);
+    try {
+      await recover(session, "Files");
+      expect(load().missingSlots).toEqual([after.id]);
+    } finally {
+      session.close();
+    }
+  });
 
   it("recovers an unreadable video independently while another slot and the soundtrack are missing", async () => {
     const { original } = missingVideo();

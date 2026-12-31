@@ -13,6 +13,8 @@ type Boundary = keyof ClipFrameRange;
 
 export function SingleClipFilmstrip({
   uri,
+  cuts,
+  removal = false,
   bounds,
   selection,
   activeBoundary,
@@ -20,6 +22,8 @@ export function SingleClipFilmstrip({
   onRelease,
 }: {
   uri: string;
+  cuts?: readonly ClipFrameRange[] | undefined;
+  removal?: boolean;
   bounds: ClipFrameRange;
   selection: ClipFrameRange;
   activeBoundary?: Boundary | undefined;
@@ -97,6 +101,7 @@ export function SingleClipFilmstrip({
         <View style={styles.track}>
           <FilmstripThumbnails
             uri={uri}
+            cuts={cuts}
             firstFrame={bounds.startFrame}
             endFrame={bounds.endFrame}
             onUnavailableChange={setUnavailable}
@@ -104,13 +109,18 @@ export function SingleClipFilmstrip({
         </View>
         {trackWidth > 0 && (
           <>
-            <View style={[styles.shade, { left: gutter, width: left - gutter }]} />
-            <View style={[styles.shade, { left: right, right: gutter }]} />
-            <View style={[styles.range, { left, width: right - left }]} />
+            {!removal && (
+              <>
+                <View style={[styles.shade, { left: gutter, width: left - gutter }]} />
+                <View style={[styles.shade, { left: right, right: gutter }]} />
+              </>
+            )}
+            <View style={[styles.range, removal && styles.removal, { left, width: right - left }]} />
             <View
               style={[
                 styles.handle,
                 styles.inHandle,
+                removal && styles.removeHandle,
                 { left: left - gutter },
                 activeBoundary === "startFrame" && styles.active,
               ]}
@@ -118,7 +128,13 @@ export function SingleClipFilmstrip({
               <View style={styles.grip} />
             </View>
             <View
-              style={[styles.handle, styles.outHandle, { left: right }, activeBoundary === "endFrame" && styles.active]}
+              style={[
+                styles.handle,
+                styles.outHandle,
+                removal && styles.removeHandle,
+                { left: right },
+                activeBoundary === "endFrame" && styles.active,
+              ]}
             >
               <View style={styles.grip} />
             </View>
@@ -142,6 +158,8 @@ const styles = StyleSheet.create({
     backgroundColor: darkColors.elevated,
   },
   shade: { position: "absolute", top: 0, bottom: 0, backgroundColor: "rgba(0,0,0,0.68)" },
+  removal: { borderColor: darkColors.danger, backgroundColor: `${darkColors.danger}66` },
+  removeHandle: { backgroundColor: darkColors.danger },
   range: {
     position: "absolute",
     top: 0,

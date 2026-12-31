@@ -12,7 +12,10 @@ import androidx.media3.common.OverlaySettings
 import androidx.media3.common.VideoCompositorSettings
 import androidx.media3.common.util.Size
 import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.ChannelMixingAudioProcessor
+import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.audio.GainProcessor
+import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.effect.Crop
 import androidx.media3.effect.MultipleInputVideoGraph
@@ -55,6 +58,7 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
   val fps = canvas.getInt("fps")
   val layers = plan.getJSONArray("layers").objects()
   val videos = layers.filter { it.getString("kind") == "video" }.sortedBy { it.start }
+  private val audio = plan.getJSONArray("audio").objects().sortedBy { it.start }
   val transitions = plan.getJSONArray("transitions").objects()
   private val application = context.applicationContext
 
@@ -116,10 +120,13 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
     videos.none { it.getJSONObject("source").getString("afterEnd") == "loop" } &&
     videos.all { holdStart(it) == it.end && it.getLong("fadeInUs") == 0L && it.getLong("fadeOutUs") == 0L && it.f("opacity") == 1f }
 
-  // CompositionPlayer cannot select a different decoder. Only probe the selected
-  // ranges on affected devices, when the editor actually requests playback.
+  // CompositionPlayer seeks by source time and cannot account for the separate Sonic
+  // processor. Render retimed sound on the export clock, but keep silent cuts direct.
   val directPlayback by lazy {
-    simpleCuts && (!hasGoldfishAvc || videos.none { layer ->
+    simpleCuts && audio.none { entry ->
+      entry.getDouble("gainDb") > -60 && abs(entry.getJSONObject("source").getDouble("rate") - 1) > 0.0001 &&
+        LocalMedia.probeIfPresent(file(entry), false) != null
+    } && (!hasGoldfishAvc || videos.none { layer ->
       val source = layer.getJSONObject("source")
       LocalMedia.hasReorderedAvc(file(layer), source.getLong("sourceStartUs"), source.getLong("sourceEndUs"))
     })
@@ -133,14 +140,13 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
       val clock = stillFile("frame-clock") { Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888) }
       sequences.add(EditedMediaItemSequence.withVideoFrom(listOf(imageItem(clock, durationUs, emptyList()))))
     }
-    val dissolves = transitions.filter { it.getString("type") == "crossfade" && !it.isNull("fromLayerId") }
-    val dissolveStarts = dissolves.associate { it.getString("fromLayerId") to it.start }
-    fun streamEnd(layer: JSONObject) = dissolveStarts[layer.getString("id")] ?: layer.end
-    // The prepared dissolve covers the full canvas on every overlap tick. Sequential
-    // footage can then use one decoder lane, with the incoming movie already running
-    // underneath the blend when it ends. Concurrent lanes can retain the outgoing
-    // texture after a repeated source resumes on a different input.
-    val sequential = dissolves.isNotEmpty() && dissolves.size == transitions.size &&
+    // Compute both sides of a transition at the same output tick. With separate decoder
+    // clocks a slow incoming shot can keep its old slide position, leaving a black strip.
+    val overlaps = transitions.filterNot { it.isNull("fromLayerId") }
+    val overlapStarts = overlaps.associate { it.getString("fromLayerId") to it.start }
+    fun streamEnd(layer: JSONObject) = overlapStarts[layer.getString("id")] ?: layer.end
+    // The staged pictures cover the canvas while the next shot starts on the same lane.
+    val sequential = overlaps.isNotEmpty() && overlaps.size == transitions.size &&
       Color.alpha(background) == 255 && videos.all {
         it.getString("fit") == "cover" && it.f("opacity") == 1f &&
           it.optLong("fadeInUs") == 0L && it.optLong("fadeOutUs") == 0L
@@ -182,33 +188,33 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
     // Allocate overlapping music and clip audio to separate sequences and reuse lanes across cuts.
     data class Lane(val sequence: EditedMediaItemSequence.Builder, var end: Long)
     val lanes = mutableListOf<Lane>()
-    val audioRanges = mutableMapOf<File, LongRange?>()
-    for (entry in plan.getJSONArray("audio").objects().sortedBy { it.start }) {
-      if (entry.getDouble("gainDb") <= -60) continue
-      val asset = file(entry)
-      if (!audioRanges.containsKey(asset)) {
-        audioRanges[asset] = runCatching {
-          val track = LocalMedia.probe(asset, false)
-          val first = track.getValue("startUs").toLong()
-          first until first + track.getValue("durationUs").toLong()
-        }.getOrNull()
-      }
-      val range = audioRanges[asset]
-      if (range == null) {
+    val audible = audio.filter { it.getDouble("gainDb") > -60 }
+    val tracks = audible.map(::file).distinct().associateWith {
+      LocalMedia.probeIfPresent(it, video = false, includeChannels = true)
+    }
+    // Media3 chooses the mixer's channel count from the first registered input.
+    // Center mono before mixing so a mono clip or music bed cannot collapse later stereo.
+    val hasStereo = tracks.values.any { it?.get("channelCount") == 2.0 }
+    for (entry in audible) {
+      val track = tracks[file(entry)]
+      if (track == null) {
         require(entry.getString("kind") == "video") { "This audio file has no playable track." }
         continue
       }
+      val first = track.getValue("startUs").toLong()
+      val range = first until first + track.getValue("durationUs").toLong()
       val lane = lanes.firstOrNull { it.end <= entry.start } ?: Lane(
         EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO)), 0L
       ).also { lanes.add(it) }
       if (entry.start > lane.end) lane.sequence.addGap(entry.start - lane.end)
-      lane.end = addMedia(lane.sequence, entry, entry.end, false, range)
+      lane.end = addMedia(lane.sequence, entry, entry.end, false, range,
+        centerMono = hasStereo && track["channelCount"] == 1.0, stereo = track["channelCount"] == 2.0)
     }
     sequences.addAll(lanes.map { it.sequence.build() })
 
     val overlays = buildList {
-      if (dissolves.isNotEmpty()) add(DissolveOverlay(application, this@ReelComposition, dissolves,
-        requireNotNull(scratch) { "Dissolve pictures must belong to an active render." }))
+      if (overlaps.isNotEmpty()) add(TransitionOverlay(application, this@ReelComposition, overlaps,
+        requireNotNull(scratch) { "Transition pictures must belong to an active render." }))
       if (layers.any { it.getString("kind") == "text" }) add(ReelOverlay(application, this@ReelComposition))
     }
     return Composition.Builder(sequences)
@@ -219,7 +225,8 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
   }
 
   private fun addMedia(sequence: EditedMediaItemSequence.Builder, layer: JSONObject, until: Long, video: Boolean,
-                       audioRange: LongRange? = null, directPlayback: Boolean = false): Long {
+                       audioRange: LongRange? = null, directPlayback: Boolean = false,
+                       centerMono: Boolean = false, stereo: Boolean = false): Long {
     val source = layer.getJSONObject("source")
     val asset = file(layer)
     val start = source.getLong("sourceStartUs")
@@ -260,6 +267,12 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
       return until
     }
 
+    // An unbounded audio item runs until the end of the container. If the video
+    // outlasts its audio, Media3 would count the silent tail again after a trim.
+    val atAudioEnd = audioRange != null && includesAudioEnd(asset, audioRange, end)
+    val atFileEnd = atAudioEnd && LocalMedia.probeIfPresent(asset, true).let { picture ->
+      picture == null || picture.getValue("startUs").toLong() + picture.getValue("durationUs").toLong() <= end
+    }
     var time = layer.start
     do {
       if (Thread.currentThread().isInterrupted) throw InterruptedException("Composition preparation was cancelled.")
@@ -274,12 +287,27 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
         val tail = ((cutEnd - last) / rate).roundToLong()
         if (head > 0) sequence.addGap(head)
         val audioEffects: List<AudioProcessor> = if (video) emptyList() else buildList {
+          // Media3 item speed changes pitch as well. Stretch the audio alone before
+          // applying gain so voices keep their pitch and fades use the reel clock.
+          if (stereo && rate == 2.0) add(StereoDoubleSpeed())
+          else if (abs(rate - 1) > 0.0001) add(SonicAudioProcessor().apply { setSpeed(rate.toFloat()) })
           val boostDb = layer.getDouble("gainDb")
           if (boostDb > 0) add(ReelBoost(10.0.pow(boostDb.coerceAtMost(12.0) / 20)))
           add(GainProcessor(ReelGain(layer, time + head)))
+          if (centerMono) add(ChannelMixingAudioProcessor().apply {
+            putChannelMixingMatrix(ChannelMixingMatrix.createForConstantGain(1, 2))
+            putChannelMixingMatrix(ChannelMixingMatrix.createForConstantGain(2, 2))
+          })
         }
-        if (video) addVideo(sequence, layer, asset, first, last, rate, visualEffects, directPlayback)
-        else sequence.addItem(clippedItem(asset, first, last, rate, false, Effects(audioEffects, emptyList())))
+        if (video) {
+          // At the end of the reel the decoder can retain its last picture. Inserting
+          // a separate still here can replace it with an earlier frame on slow footage.
+          addVideo(sequence, layer, asset, first, last, rate, visualEffects, directPlayback,
+            holdThroughCut = until < durationUs)
+        } else {
+          sequence.addItem(clippedItem(asset, first, last, 1.0, false, Effects(audioEffects, emptyList()),
+            throughEnd = atFileEnd && last == end))
+        }
         if (tail > 0) sequence.addGap(tail)
       }
       time += length
@@ -426,8 +454,13 @@ internal class ReelComposition(context: Context, source: String, maxOutputWidth:
     }
   }
 
-  private fun clippedItem(asset: File, start: Long, end: Long, rate: Double, video: Boolean, effects: Effects): EditedMediaItem {
-    val clip = MediaItem.ClippingConfiguration.Builder().setStartPositionUs(start).setEndPositionUs(end).build()
+  private fun clippedItem(asset: File, start: Long, end: Long, rate: Double, video: Boolean, effects: Effects,
+                          throughEnd: Boolean = false): EditedMediaItem {
+    // AAC packet times include priming. A clip at the exact track duration can discard
+    // the final packets before the decoder removes encoder delay and padding.
+    val clip = MediaItem.ClippingConfiguration.Builder().setStartPositionUs(start).apply {
+      if (!throughEnd) setEndPositionUs(end)
+    }.build()
     val media = MediaItem.Builder().setUri(Uri.fromFile(asset)).setClippingConfiguration(clip).build()
     val item = EditedMediaItem.Builder(media).setDurationUs(end)
       .setRemoveAudio(video).setRemoveVideo(!video).setEffects(effects)
@@ -562,8 +595,7 @@ private class ReelGain(entry: JSONObject, val timelineStart: Long) : GainProcess
   val constantUnity = gain == 1.0 && fadeIn == 0L && fadeOut == 0L && regions.isEmpty()
 
   override fun getGainFactorAtSamplePosition(position: Long, sampleRate: Int): Float {
-    // Media3 applies item speed before this processor. PCM positions are already
-    // on the output timeline used by the fades and ducking regions.
+    // PCM positions after time stretching are on the output timeline.
     val time = timelineStart + position * 1_000_000.0 / sampleRate
     val amount = minOf(if (fadeIn > 0) (time - start) / fadeIn else 1.0,
       if (fadeOut > 0) (end - time) / fadeOut else 1.0).coerceIn(0.0, 1.0)

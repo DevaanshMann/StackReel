@@ -40,6 +40,9 @@ internal class ReelPreview(context: Context, appContext: AppContext) : ExpoView(
   companion object {
     // Views and encoders are owned by the Android main thread.
     private val attachedViews = Collections.newSetFromMap(WeakHashMap<ReelPreview, Boolean>())
+    fun activeMoviePaths() = attachedViews.mapNotNull {
+      (it.player as? ExoPlayer)?.currentMediaItem?.localConfiguration?.uri?.path
+    }.toSet()
     var activeExports = 0
       private set
     fun beginExport() {
