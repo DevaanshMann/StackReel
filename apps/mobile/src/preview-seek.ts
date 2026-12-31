@@ -8,6 +8,14 @@ export function accessiblePlayheadPercent(fraction: number): number {
   return Math.max(1, Math.min(99, Math.round(fraction * 100)));
 }
 
+// Land on clock marks even after a drag or a seek to a fractional shot boundary.
+export function accessiblePlayheadTarget(seconds: number, duration: number, action: "increment" | "decrement"): number {
+  const ticksPerSecond = duration < 1 ? 10 : 1;
+  const tick = seconds * ticksPerSecond;
+  const next = action === "increment" ? Math.floor(tick) + 1 : Math.ceil(tick) - 1;
+  return Math.max(0, Math.min(next / ticksPerSecond, duration));
+}
+
 export function createPreviewSeeker({
   seek,
   onTarget,
