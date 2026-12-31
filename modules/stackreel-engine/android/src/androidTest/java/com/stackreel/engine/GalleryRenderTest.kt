@@ -1212,6 +1212,38 @@ class GalleryRenderTest {
     }
   }
 
+  @Test fun doubleSpeedKeepsShortCuesOverContinuousStereoTones() {
+    val source = File(directory, "numbered.mp4")
+    val video = colorSource("#555555", "picture.mp4", 4_000)
+    makeAudibleSource(video, tone("stereo-layered"), source, 4_000_000)
+    val output = export(reel("double-speed", 360))
+    verifyCadence(output, 60)
+
+    // Cues at 0.643 s, 1.643 s, ... move to 0.3215 s, 0.8215 s, ... at 2×.
+    val tones = intArrayOf(440, 680, 3000)
+    val windows = List(4) { index ->
+      val center = 321_500L + index * 500_000L
+      center - 50_000 until center + 50_000
+    }
+    val channels = readAudioChannels(output, tones, *windows.toTypedArray())
+    assertEquals(2, channels.size)
+    for ((channel, readings) in channels.withIndex()) {
+      for ((index, reading) in readings.withIndex()) {
+        val label = "Channel $channel, cue $index"
+        assertTrue("$label incomplete", reading.durationUs >= 95_000L)
+        assertEquals("$label background pitch", .045, reading.amplitude(tones[channel]), .015)
+        if (index % 2 == channel) {
+          assertTrue("$label missing cue, peak ${reading.peak}", reading.peak > .35)
+          // The tapered cue averages 2/π of its peak over 4 or 8 ms in a 100 ms window.
+          val expected = .75 * (2 / Math.PI) * (if (channel == 0) 4 else 8) / 100
+          assertEquals("$label cue retention", expected, reading.amplitude(3000), expected * .45)
+        } else {
+          assertTrue("$label leaked opposite cue, peak ${reading.peak}", reading.peak < .12)
+        }
+      }
+    }
+  }
+
   @Test fun stereoSurvivesCutsBetweenMonoClips() {
     val mono = audible("mono", "#333333", "first")
     val stereo = audible("stereo", "#DDDDDD", "stereo")

@@ -22,7 +22,7 @@ import kotlin.coroutines.resumeWithException
 
 /** Playback-only cache. Pausing, scrubbing and editing never enqueue an encode. */
 internal object PreviewMovies {
-  internal const val VERSION = 18
+  internal const val VERSION = 19
   private const val DIRECTORY = "StackReelPlayback"
   private const val LIMIT_BYTES = 64L * 1024 * 1024
   private val movieName = Regex("""v([0-9]+)-[0-9a-fA-F]{64}\.mp4""")
