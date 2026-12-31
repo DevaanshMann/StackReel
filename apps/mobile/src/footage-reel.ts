@@ -1,11 +1,24 @@
-import { frameToUs, usToFrame } from "@stackreel/core";
+import { frameToUs, itemKey, usToFrame } from "@stackreel/core";
+import type { TemplateDraftEdits } from "./template-drafts";
 import type { MobileTemplate, TemplateClip } from "./template-editor";
-import { canvas, exportCanvases, isSingleClipResolution } from "./clip-source";
-import type { ClipFrameRange, SingleClipResolution } from "./clip-source";
+import { canvas, exportCanvases, isSingleClipFit, isSingleClipResolution } from "./clip-source";
+import type { ClipFrameRange, SingleClipFit, SingleClipResolution } from "./clip-source";
+import { readCaptionPosition, singleClipCaptionLayer } from "./single-clip-caption";
+import type { CaptionPosition } from "./single-clip-caption";
 
 export const footageFamilyId = "footage-reel";
-export type FootageShot = { id: string; frames: number };
+export type FootageShot = { id: string; frames: number; fit?: SingleClipFit; captionPosition?: CaptionPosition };
 const { fps } = canvas;
+
+export function nextFootageId(shots: readonly FootageShot[]): string {
+  const highest = shots.reduce((max, shot) => Math.max(max, Number(shot.id.slice(5))), 0);
+  if (highest < 99_999_999_999) return `shot-${highest + 1}`;
+  // Saved IDs allow up to eleven digits. Reuse a gap at that limit.
+  const ids = new Set(shots.map(({ id }) => id));
+  let next = 1;
+  while (ids.has(`shot-${next}`)) next++;
+  return `shot-${next}`;
+}
 
 export function readFootageShots(value: unknown): FootageShot[] {
   if (!Array.isArray(value) || !value.length) throw new Error("The saved footage timeline is unavailable.");
@@ -25,7 +38,13 @@ export function readFootageShots(value: unknown): FootageShot[] {
     )
       throw new Error("A saved shot has invalid timing or identity.");
     ids.add(entry.id);
-    return { id: entry.id, frames: entry.frames };
+    const shot: FootageShot = { id: entry.id, frames: entry.frames };
+    if ("fit" in entry) {
+      if (!isSingleClipFit(entry.fit)) throw new Error("A saved shot has invalid framing.");
+      shot.fit = entry.fit;
+    }
+    if ("captionPosition" in entry) shot.captionPosition = readCaptionPosition(entry.captionPosition);
+    return shot;
   });
 }
 
@@ -47,7 +66,7 @@ export function footageTemplate(shots: readonly FootageShot[], resolution: Singl
   };
   const video: Extract<MobileTemplate["tracks"][number], { type: "video" }> = { id: "video", type: "video", items: [] };
   template.tracks.push(video);
-  shots.forEach(({ id, frames }, index) => {
+  shots.forEach(({ id, frames, fit = "cover", captionPosition }, index) => {
     const startUs = frameToUs(cursor, fps);
     cursor += frames;
     const durationUs = frameToUs(cursor, fps) - startUs;
@@ -56,7 +75,8 @@ export function footageTemplate(shots: readonly FootageShot[], resolution: Singl
       { id, kind: "video", label, minDurationUs: frameToUs(1, fps) },
       { id: `text-${id}`, kind: "text", label: `${label} caption`, optional: true },
     );
-    video.items.push({ slot: id, startUs, durationUs, fit: "cover" });
+    video.items.push({ slot: id, startUs, durationUs, fit });
+    const caption = captionPosition && singleClipCaptionLayer("", target, durationUs, captionPosition);
     template.tracks.push({
       id: `caption-${id}`,
       type: "overlay",
@@ -67,14 +87,20 @@ export function footageTemplate(shots: readonly FootageShot[], resolution: Singl
           startUs,
           durationUs,
           text: { default: "", editable: true, maxChars: 140 },
-          style: {
+          style: caption?.style ?? {
             font: "Inter-Bold",
             sizePx: 40 * scale,
             color: "#FFFFFF",
             align: "center",
             stroke: { color: "#000000", widthPx: 2.7 * scale },
           },
-          position: { anchor: "bottom", x: 0.5, y: 0.8 },
+          position: caption
+            ? {
+                anchor: caption.placement.anchor,
+                x: caption.placement.xPx / target.width,
+                y: caption.placement.yPx / target.height,
+              }
+            : { anchor: "bottom", x: 0.5, y: 0.8 },
         },
       ],
     });
@@ -102,6 +128,48 @@ export function updateFootageLengths(shots: readonly FootageShot[], clips: Reado
   });
 }
 
+function frameCount(shots: readonly FootageShot[]) {
+  return shots.reduce((total, shot) => total + shot.frames, 0);
+}
+
+/** Both operations insert a separately editable shot backed by the same media file. */
+function insertFootageCopy(draft: TemplateDraftEdits, slotId: string, includeCaption: boolean, cueUs?: number) {
+  const shots = draft.footageShots;
+  if (!shots) throw new Error("You can only split or duplicate clips in footage reels.");
+  const index = shots.findIndex((shot) => shot.id === slotId);
+  const shot = shots[index];
+  const clip = draft.clips[slotId];
+  if (!shot || !clip || draft.missingSlots?.includes(slotId)) throw new Error("The clip is unavailable.");
+  const start = frameCount(shots.slice(0, index));
+  const selectedId = nextFootageId(shots);
+  const copy = { ...shot, id: selectedId };
+  const clips = { ...draft.clips, [selectedId]: { ...clip } };
+  const footageShots = [...shots];
+  if (cueUs !== undefined) {
+    const offset = usToFrame(cueUs, fps) - start;
+    if (offset <= 0 || offset >= shot.frames)
+      throw new RangeError("Move the playhead inside the selected clip to split it.");
+    const cutUs = frameToUs(footageSelection(clip).startFrame + offset, fps);
+    footageShots[index] = { ...shot, frames: offset };
+    copy.frames -= offset;
+    clips[slotId] = { ...clip, trimOutUs: cutUs };
+    clips[selectedId] = { ...clip, trimInUs: cutUs };
+  }
+  footageShots.splice(index + 1, 0, copy);
+  const textOverrides = { ...draft.textOverrides };
+  const caption = textOverrides[itemKey(`caption-${slotId}`, 0)];
+  if (includeCaption && caption !== undefined) textOverrides[itemKey(`caption-${selectedId}`, 0)] = caption;
+  return { footageShots, clips, textOverrides, selectedId, cueUs: frameToUs(start + footageShots[index]!.frames, fps) };
+}
+
+export function splitFootageClip(draft: TemplateDraftEdits, slotId: string, cueUs: number) {
+  return insertFootageCopy(draft, slotId, true, cueUs);
+}
+
+export function duplicateFootageClip(draft: TemplateDraftEdits, slotId: string, includeCaption = true) {
+  return insertFootageCopy(draft, slotId, includeCaption);
+}
+
 /** Unavailable or cleared shots keep their positions while ready footage moves around them. */
 export function arrangeFootage(shots: readonly FootageShot[], ready: readonly string[], order: readonly string[]) {
   const selected = new Set(ready);
@@ -123,6 +191,11 @@ type FootageDraft = { footageShots?: readonly FootageShot[]; clips: Readonly<Rec
 export function mapFootagePlayhead(before: FootageDraft, after: FootageDraft, cueUs: number) {
   if (!before.footageShots || !after.footageShots?.length) return cueUs;
   const frame = usToFrame(Math.max(0, cueUs), fps);
+  // A split or its undo changes shot IDs without moving any frame on the timeline.
+  if (before.footageShots.length !== after.footageShots.length) {
+    const total = frameCount(after.footageShots);
+    if (frameCount(before.footageShots) === total) return frameToUs(Math.min(frame, total - 1), fps);
+  }
   let start = 0;
   for (const [index, shot] of before.footageShots.entries()) {
     if (frame < start + shot.frames || index === before.footageShots.length - 1) {
@@ -140,8 +213,10 @@ export function mapFootagePlayhead(before: FootageDraft, after: FootageDraft, cu
         }
         newStart += next.frames;
       }
-      // Removing this shot brings the next shot to its start, or leaves the previous shot's final frame.
-      return frameToUs(Math.min(start, newStart - 1), fps);
+      // Undoing a batch insert can remove several shots together. Land at the next surviving cut.
+      const following = new Set(before.footageShots.slice(index + 1).map(({ id }) => id));
+      const next = after.footageShots.findIndex(({ id }) => following.has(id));
+      return frameToUs(next < 0 ? newStart - 1 : frameCount(after.footageShots.slice(0, next)), fps);
     }
     start += shot.frames;
   }

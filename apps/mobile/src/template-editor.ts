@@ -498,6 +498,7 @@ function resolveTemplateSource(
 
   const musicSlotId = music ? template.audio?.music?.slot : undefined;
   // Keep the editor's freeze policy for other slots while allowing the resolver to loop music.
+  const fittedShots = new Set<string>();
   const project = createProject({
     ...template,
     tracks: template.tracks.map((track) => {
@@ -505,6 +506,7 @@ function resolveTemplateSource(
       return {
         ...track,
         items: track.items.map((item) => {
+          if (template.id === footageFamilyId && item.fit === "contain") fittedShots.add(item.slot);
           const percent = clipFor(item.slot)?.volumePercent;
           if (percent === undefined || percent === 100) return item;
           return { ...item, gainDb: getTemplateGainDb(percent, item.gainDb) };
@@ -525,7 +527,8 @@ function resolveTemplateSource(
     getTemplateTrimWindow(slot, clip);
     const assetUri = `slot:${slot.id}`;
     const binding: SlotBinding = { assetUri, trimInUs: clip.trimInUs, trimOutUs: clip.trimOutUs };
-    if (clip.reframe) {
+    // Fit shows the entire frame. Keep the saved crop for a later switch back to Fill.
+    if (clip.reframe && !fittedShots.has(slot.id)) {
       const crop = getTemplateCrop(clip, template.canvas);
       if (!sameCrop(crop, getTemplateCrop(clip, template.canvas, defaultTemplateReframe))) binding.crop = crop;
     }

@@ -34,7 +34,13 @@ import type {
   TemplateVideoSlot,
 } from "./template-editor";
 
-import { footageFamilyId, footageTemplate, readFootageShots, updateFootageLengths } from "./footage-reel";
+import {
+  footageFamily,
+  footageFamilyId,
+  footageTemplate,
+  readFootageShots,
+  updateFootageLengths,
+} from "./footage-reel";
 import { isSingleClipResolution } from "./clip-source";
 import type { ClipFrameRange, SingleClipResolution } from "./clip-source";
 import type { FootageShot } from "./footage-reel";
@@ -141,6 +147,40 @@ export function createDraftMediaFile(template: MobileTemplate, importedName: str
   session?.allocated.add(file.name);
   session?.staged.add(file.name);
   return file;
+}
+
+function latestRevision(directory: Directory) {
+  return directory.exists ? (draftSnapshots(directory).at(-1)?.revision ?? 0) : 0;
+}
+
+/** An add operation can outlive its editor or an intervening edit in the same session. */
+export function guardFootageImport(draftId: string) {
+  const directory = draftDirectory(footageFamily, draftId);
+  const session = activeSessionFiles.get(directory.uri);
+  const revision = latestRevision(directory);
+  return () => {
+    if (session !== activeSessionFiles.get(directory.uri) || latestRevision(directory) !== revision)
+      throw new Error("The saved draft changed. Reopen it before adding clips.");
+  };
+}
+
+export function discardStagedVideo(file: File) {
+  const session = activeSessionFiles.get(file.parentDirectory.uri);
+  // A UI callback can fail after the history commit has already published the file.
+  if (session?.allocated.has(file.name)) {
+    if (!session.staged.has(file.name)) return;
+  } else {
+    // The original session may have closed before the callback returned.
+    try {
+      const { manifest } = currentManifest(footageFamily, file.parentDirectory);
+      const clips = Object.values(manifest?.clips ?? {});
+      if (clips.some((clip) => hasDraftMediaFile(clip) && clip.file === file.name)) return;
+    } catch {
+      // Keep possible recovery files until a readable cold load.
+      return;
+    }
+  }
+  removeDraftFile(file);
 }
 
 export function deleteTemplateDraft(template: MobileTemplate, draftId = template.id) {
@@ -414,6 +454,17 @@ export type TemplateDraftSession = ReturnType<typeof createTemplateDraftSession>
 
 export function createTemplateDraftSession(template: MobileTemplate, draftId = template.id) {
   const directory = draftDirectory(template, draftId);
+  // A footage editor can start with a long picker operation before its first commit.
+  let lastRevision: number | undefined;
+  let openError: Error | undefined;
+  if (template.id === footageFamilyId) {
+    try {
+      lastRevision = latestRevision(directory);
+    } catch (cause) {
+      // Session setup runs during navigation. Keep the reel visible but refuse unverified writes.
+      openError = new Error("Couldn’t verify the saved draft. Reopen it before editing.", { cause });
+    }
+  }
   const sessionFiles: SessionFiles = {
     historyMedia: new Set(),
     allocated: new Set(),
@@ -423,11 +474,11 @@ export function createTemplateDraftSession(template: MobileTemplate, draftId = t
   activeSessionFiles.set(directory.uri, sessionFiles);
   let past: HistoryEntry[] = [];
   let future: HistoryEntry[] = [];
-  let lastRevision: number | undefined;
   let musicRelinkRevision: number | undefined;
 
   function current() {
     if (activeSessionFiles.get(directory.uri) !== sessionFiles) throw new Error("The draft session has ended.");
+    if (openError) throw openError;
     const state = currentManifest(template, directory);
     if (lastRevision !== undefined && state.revision !== lastRevision) {
       throw new Error("The saved draft changed. Reopen it before editing.");
@@ -435,15 +486,25 @@ export function createTemplateDraftSession(template: MobileTemplate, draftId = t
     return state;
   }
 
+  let footageRelinkRevision: number | undefined;
+
   function missingSlot(slotId: string) {
     const { revision, manifest } = current();
-    const slot = manifest && getVideoSlots(manifest.template).find(({ id }) => id === slotId);
     const original = manifest?.clips[slotId];
-    if (!manifest || !slot || !hasDraftMediaFile(original))
-      throw new Error("The saved slot is unavailable for relinking.");
-    const savedClip = readClipSettings(manifest.template, slot, original, directory);
-    if (hasReadableMedia(new File(savedClip.uri))) throw new Error("The saved video is already available.");
-    return { slot, original, savedClip, revision, manifest };
+    if (!manifest || !hasDraftMediaFile(original)) throw new Error("The saved slot is unavailable for relinking.");
+    // Split shots share a draft file even after reordering. Fixed template slots recover independently.
+    const bindings = getVideoSlots(manifest.template).flatMap((slot) => {
+      if (!manifest.footageShots && slot.id !== slotId) return [];
+      const binding = manifest.clips[slot.id];
+      if (!hasDraftMediaFile(binding) || binding.file !== original.file) return [];
+      return [{ slot, binding, savedClip: readClipSettings(manifest.template, slot, binding, directory) }];
+    });
+    if (!bindings.length) throw new Error("The saved slot is unavailable for relinking.");
+    if (hasReadableMedia(new File(directory, original.file))) throw new Error("The saved video is already available.");
+    function validate(imported: TemplateClip) {
+      for (const { slot, savedClip } of bindings) checkRelinkSource(slot, savedClip, imported);
+    }
+    return { bindings, validate, revision, manifest };
   }
 
   function missingSoundtrack() {
@@ -544,27 +605,35 @@ export function createTemplateDraftSession(template: MobileTemplate, draftId = t
       return render;
     },
     prepareRelink(slotId: string) {
-      const { slot, savedClip, revision } = missingSlot(slotId);
+      const { validate, revision, manifest } = missingSlot(slotId);
       // A change made while the picker or file copy is open must invalidate this recovery.
       lastRevision = revision;
-      return (clip: TemplateClip) => checkRelinkSource(slot, savedClip, clip);
+      if (manifest.footageShots) footageRelinkRevision = revision;
+      return validate;
     },
     relink(slotId: string, imported: TemplateClip, render: RenderState) {
-      const { slot, original, savedClip, revision, manifest } = missingSlot(slotId);
-      checkRelinkSource(slot, savedClip, imported);
+      const { bindings, validate, revision, manifest } = missingSlot(slotId);
+      if (footageRelinkRevision !== undefined && footageRelinkRevision !== revision)
+        throw new Error("The saved draft changed. Reopen it before relinking.");
+      validate(imported);
       const file = stagedFile(imported.uri, "video");
-      const binding = {
-        ...original,
-        file: file.name,
-        sourceStartUs: imported.sourceStartUs,
-        sourceEndUs: imported.sourceEndUs,
-      };
-      const saved = { ...manifest.saved, clips: { ...manifest.clips, [slotId]: binding } };
+      const clips = { ...manifest.clips };
+      for (const { slot, binding } of bindings) {
+        clips[slot.id] = {
+          ...binding,
+          file: file.name,
+          sourceStartUs: imported.sourceStartUs,
+          sourceEndUs: imported.sourceEndUs,
+        };
+      }
+      const saved = { ...manifest.saved, clips };
       const edits = restoreDraftEdits(directory, parseDraftManifest(template, saved));
-      if (!edits.clips[slotId]) throw new Error("Couldn’t restore the saved video edits.");
+      if (bindings.some(({ slot }) => !edits.clips[slot.id]))
+        throw new Error("Couldn’t restore the saved video edits.");
       const restored = { ...edits, ...renderDraftUpdate(template, edits, render) };
       // Undo can start with the next edit without bringing back the missing file.
       publish(revision, saved, [], [], isDegraded(edits));
+      footageRelinkRevision = undefined;
       return restored;
     },
     prepareMusicRelink() {

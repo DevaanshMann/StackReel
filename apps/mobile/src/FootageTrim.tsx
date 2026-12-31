@@ -27,7 +27,7 @@ export function FootageTrim({
     () => ({
       name: clip.name,
       uri: clip.uri,
-      fit: "cover" as const,
+      fit: draft.footageShots?.find(({ id }) => id === slotId)?.fit ?? "cover",
       media: {
         width: clip.width,
         height: clip.height,
@@ -38,7 +38,7 @@ export function FootageTrim({
       volumePercent: clip.volumePercent ?? 100,
       reframe: clip.reframe,
     }),
-    [clip],
+    [clip, draft.footageShots, slotId],
   );
   const createPreview = useMemo(
     () => (range: ClipFrameRange) => createFootageTrimPreview(draft, slotId, range),

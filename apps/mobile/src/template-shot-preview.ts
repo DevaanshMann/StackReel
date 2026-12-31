@@ -4,6 +4,7 @@ import { createClipSource } from "./clip-source";
 import type { ClipMetadata } from "./clip-source";
 import { defaultClipReframe, getClipCrop, sameCrop } from "./clip-reframe";
 import type { MobileTemplate, TemplateClip } from "./template-editor";
+import { footageFamilyId } from "./footage-reel";
 
 export function trimPlayheadFrame(startFrame: number, durationFrames: number, sourceCueUs: number, fps: number) {
   return startFrame + Math.min(durationFrames - 1, usToFrame(sourceCueUs, fps));
@@ -45,7 +46,8 @@ export function createShotMonitor(
   const item =
     [...items].reverse().find((item) => item.startUs <= frameUs && frameUs < item.startUs + item.durationUs) ??
     items[0];
-  const crop = clip.reframe && getClipCrop(clip, canvas, clip.reframe);
+  const fitted = template.id === footageFamilyId && item?.fit === "contain";
+  const crop = !fitted && clip.reframe && getClipCrop(clip, canvas, clip.reframe);
   const customCrop = crop && !sameCrop(crop, getClipCrop(clip, canvas, defaultClipReframe)) ? crop : undefined;
   const fallback = createClipSource(clip.uri, media, canvas, item?.fit ?? PLAN_DEFAULTS.fit, gainDb, customCrop);
   if (!reelSource) return fallback;

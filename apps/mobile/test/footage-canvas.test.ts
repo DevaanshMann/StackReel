@@ -4,6 +4,7 @@ import { validate } from "@stackreel/template-schema";
 import { expect, it } from "vitest";
 import type { SingleClipResolution } from "../src/clip-source";
 import { footageTemplate } from "../src/footage-reel";
+import { createShotMonitor } from "../src/template-shot-preview";
 import {
   createTemplateClip,
   createTemplatePreviewSource,
@@ -71,6 +72,23 @@ it("scales both captions and their outlines at 1080p while preserving the cut, f
       expect(layer.cropPx).toEqual(before.cropPx);
     }
   }
+});
+
+it.each([720, 1080] as const)("keeps per-shot Fit independent of saved Fill crops at %ip", (resolution) => {
+  const first = shots[0]!;
+  const edited = { ...clips[first.id]!, reframe: { zoom: 2, x: 0.8, y: 0.4 } };
+  const withCrop = { ...clips, [first.id]: edited };
+  const fit = footageTemplate([{ ...first, fit: "contain" }, shots[1]!], resolution);
+  const fill = footageTemplate(shots, resolution);
+  expect(validate(fit).ok).toBe(true);
+  expect(createTemplateSource(fit, withCrop)).toEqual(createTemplateSource(fit, clips));
+  expect(createTemplateSource(fill, withCrop)).not.toEqual(createTemplateSource(fill, clips));
+  const { plan }: { plan: RenderPlan } = JSON.parse(createTemplatePreviewSource(fit, withCrop)!);
+  const video = plan.layers.filter((layer) => layer.kind === "video");
+  expect(video.map((layer) => layer.fit)).toEqual(["contain", "cover"]);
+  const media = { width: edited.width, height: edited.height, startUs: 0, durationUs: edited.trimOutUs };
+  const monitor = createShotMonitor(fit, first.id, edited, media, 0, null, 0);
+  expect(JSON.parse(monitor).plan.layers[0]).toMatchObject({ fit: "contain", cropPx: video[0]!.cropPx });
 });
 
 it("rejects unsupported output sizes", () => {
