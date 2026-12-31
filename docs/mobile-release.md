@@ -13,6 +13,13 @@ Open the lower caption and cancel. Check that the editor stays at 0:05.0. Apply 
 
 After a touch seek between seconds, adjusting forward goes to the next whole second and adjusting backward goes to the previous one. The exact end stays reachable on clips with a partial final second. Clips shorter than one second use tenths.
 
+| Device              | Before, seven increments              | After, five increments         |
+| ------------------- | ------------------------------------- | ------------------------------ |
+| iPhone 17 simulator | [0:05.6](ios-playhead-before.jpg)     | [0:05.0](ios-playhead.jpg)     |
+| Pixel 7 emulator    | [0:05.6](android-playhead-before.jpg) | [0:05.0](android-playhead.jpg) |
+
+Both devices reached 0:05.0 again after reversing direction. Activating **Edit caption, Three pots, one summer** opened the lower caption. The iPhone comparison used UIKit accessibility actions with a test hook to open the sample in Studio. The Pixel comparison used Android accessibility actions on the installed APK. These checks cover control behavior and reported values. Listening to spoken feedback is a separate check.
+
 ## Correcting a caption at 0:05 on December 27, 2026
 
 Open **Balcony in bloom**, seek to 0:05 and tap the lower caption. The keyboard should open with the wording selected. Type a replacement longer than 40 characters. The frame stays at 0:05 with the last valid wording. The warning shows how many characters to remove and **Apply** stays disabled.
