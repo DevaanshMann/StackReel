@@ -3,6 +3,7 @@ import type { ComponentRef, RefObject } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { textStyles } from "./Screen";
 import { ClipToolIcon } from "./SingleClipToolDock";
+import type { FootageSpeed, FootageTransition } from "./footage-timing";
 import type { TemplateVideoSlot } from "./template-editor";
 import type { StoryboardShot } from "./template-storyboard";
 import type { VideoPickerSource } from "./video-picker";
@@ -27,6 +28,10 @@ export function TemplateShotToolDock({
   onArrange,
   onMusic,
   onAddClips,
+  speed = 1,
+  transition,
+  onSpeed,
+  onTransition,
   onSplit,
   onDuplicate,
   onRemoveClip,
@@ -44,6 +49,10 @@ export function TemplateShotToolDock({
   onArrange: (() => void) | undefined;
   onMusic?: (() => void) | undefined;
   onAddClips?: (() => void) | undefined;
+  speed?: FootageSpeed | undefined;
+  transition?: FootageTransition | undefined;
+  onSpeed?: (() => void) | undefined;
+  onTransition?: (() => void) | undefined;
   onSplit?: (() => void) | undefined;
   onDuplicate?: (() => void) | undefined;
   onRemoveClip?: ((slot: TemplateVideoSlot) => void) | undefined;
@@ -94,6 +103,20 @@ export function TemplateShotToolDock({
     : shotActions;
   const clipActions = [
     {
+      id: "speed",
+      label: "Speed",
+      value: `${speed}×`,
+      hint: "Changes the playback speed and duration of this clip.",
+      onPress: ready ? onSpeed : undefined,
+    },
+    {
+      id: "transition",
+      label: "Transition",
+      value: transition?.type === "slide" ? "Slide" : transition ? "Crossfade" : "Cut",
+      hint: "Changes how the previous clip leads into this one.",
+      onPress: ready && shot.number > 1 ? onTransition : undefined,
+    },
+    {
       id: "split",
       label: "Split",
       hint: "Divides the clip at the playhead and keeps both parts.",
@@ -115,6 +138,8 @@ export function TemplateShotToolDock({
 
   // At accessibility sizes the tools join the editor's vertical reading order.
   const availableWidth = Math.min(width - 2 * space[3], 440);
+  // Keep Remove alongside other tools when all five actions can't share one row.
+  const wrapActions = clipActions.length >= 4 && availableWidth < 66 * clipActions.length * fontScale;
   const labelWidth = footage ? 62 : 54;
   const padding = footage ? space[2] : space[4];
   const buttonWidth = Math.max(
@@ -237,12 +262,19 @@ export function TemplateShotToolDock({
         )}
         {footage && clipActions.length > 0 && (
           <View style={[styles.row, styles.wrap]}>
-            {clipActions.map(({ id, label, hint, onPress }) => (
+            {clipActions.map(({ id, label, value, hint, onPress }, index) => (
               <Pressable
                 key={id}
                 testID={`template-shot-${id}-${shot.slot.id}`}
                 accessibilityRole="button"
-                accessibilityLabel={`${label} ${shotLabel}`}
+                accessibilityLabel={
+                  id === "transition"
+                    ? `Transition into ${shotLabel}`
+                    : id === "speed"
+                      ? `Speed for ${shotLabel}`
+                      : `${label} ${shotLabel}`
+                }
+                accessibilityValue={value ? { text: value } : undefined}
                 accessibilityHint={hint}
                 accessibilityState={{ disabled: busy }}
                 disabled={busy}
@@ -250,12 +282,14 @@ export function TemplateShotToolDock({
                 style={({ pressed }) => [
                   styles.arrange,
                   styles.clipAction,
+                  !largeText && wrapActions && index < 2 && styles.actionPair,
                   largeText && styles.fullWidthTool,
                   pressed && styles.pressed,
                   busy && styles.disabled,
                 ]}
               >
                 <Text style={[styles.buttonLabel, id === "remove" && styles.removeLabel]}>{label}</Text>
+                {value && <Text style={styles.clipValue}>{value}</Text>}
               </Pressable>
             ))}
           </View>
@@ -277,6 +311,7 @@ const styles = StyleSheet.create({
   content: { width: "100%", maxWidth: 440, gap: space[1] },
   stackedHeading: { gap: space[1] },
   wrap: { flexWrap: "wrap" },
+  actionPair: { flexBasis: "48%" },
   fullWidthTool: { flex: 0, width: "100%" },
   heading: {
     flexDirection: "row",
@@ -288,7 +323,15 @@ const styles = StyleSheet.create({
   shotInfo: { flex: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: space[2] },
   secondary: { flexDirection: "row", alignItems: "center" },
   arrange: { minHeight: MIN_HIT_TARGET, justifyContent: "center", paddingHorizontal: space[2] },
-  clipAction: { flexGrow: 1, alignItems: "center", backgroundColor: darkColors.surface, borderRadius: radius.md },
+  clipAction: {
+    flexGrow: 1,
+    minWidth: MIN_HIT_TARGET,
+    paddingHorizontal: space[1],
+    alignItems: "center",
+    backgroundColor: darkColors.surface,
+    borderRadius: radius.md,
+  },
+  clipValue: { color: darkColors.accent, fontSize: fontSize.xs, fontWeight: "600", fontVariant: ["tabular-nums"] },
   arrangeLabel: { color: darkColors.textMuted, fontSize: fontSize.sm, fontWeight: "600" },
   removeLabel: { color: darkColors.danger },
   title: { color: darkColors.text, fontSize: fontSize.md, fontWeight: "700", flexShrink: 1 },

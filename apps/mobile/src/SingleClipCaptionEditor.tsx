@@ -1,7 +1,8 @@
 import Slider from "@react-native-community/slider";
-import { frameToUs } from "@stackreel/core";
+import { frameToUs, usToFrame } from "@stackreel/core";
+import type { Size } from "@stackreel/core";
 import { darkColors, fontSize, MIN_HIT_TARGET, radius, space } from "@stackreel/ui";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentRef } from "react";
 import type { TextInput } from "react-native";
 import { AccessibilityInfo, Keyboard, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
@@ -21,12 +22,14 @@ import {
 } from "./caption-timing";
 import type { CaptionEdit } from "./caption-timing";
 import { canvas } from "./clip-source";
+import type { ClipFrameRange } from "./clip-source";
+import { footageCaptionLimit } from "./footage-captions";
 import { accessiblePlayheadTarget } from "./preview-seek";
 import { captionLimit, captionParagraph } from "./single-clip-caption";
 import type { CaptionPosition } from "./single-clip-caption";
 import { createSingleClipSource } from "./single-clip-draft";
 import type { SingleClip } from "./single-clip-draft";
-import { trimBoundaryPreviewUs } from "./trim-filmstrip";
+import { trimBoundaryPreviewUs, trimOutPreviewUs } from "./trim-filmstrip";
 
 const positions = [
   { value: "top", label: "Top" },
@@ -41,27 +44,70 @@ function time(frame: number) {
   return trimTimeLabel(frameToUs(frame, canvas.fps));
 }
 
-export function SingleClipCaptionEditor({
-  clip,
-  cueUs,
-  onApply,
-  onCancel,
-}: {
-  clip: SingleClip;
+function reelPreviewUs(startUs: number, localUs: number, fps: number) {
+  // Adding separately rounded times can land one microsecond outside the intended frame.
+  const frame = usToFrame(startUs, fps) + usToFrame(localUs, fps);
+  return Math.max(frameToUs(frame, fps), Math.min(startUs + localUs, frameToUs(frame + 1, fps) - 1));
+}
+
+type CaptionActions = {
   cueUs: number;
   onApply: (edit: CaptionEdit, cueUs: number) => void;
   onCancel: () => void;
-}) {
+};
+
+type FootagePreview = {
+  timelineStartUs: number;
+  canvas: Size & { fps: number };
+  label: string;
+  createPreview: (edit: CaptionEdit) => string;
+};
+
+export function SingleClipCaptionEditor({ clip, ...actions }: CaptionActions & { clip: SingleClip }) {
+  const initialEdit: CaptionEdit = clip.caption
+    ? { text: clip.caption, position: clip.captionPosition ?? "bottom" }
+    : { captions: clip.captions ?? [] };
+  return <CaptionEditor {...actions} cut={clip.selection} initialEdit={initialEdit} source={clip} />;
+}
+
+export function FootageCaptionEditor({
+  frameCount,
+  initialEdit,
+  cueUs,
+  onApply,
+  onCancel,
+  ...source
+}: CaptionActions & FootagePreview & { initialEdit: CaptionEdit; frameCount: number }) {
+  // This cut is in local playback frames. Only the preview seeks on the full reel.
+  const cut = { startFrame: 0, endFrame: frameCount };
+  return (
+    <CaptionEditor
+      cut={cut}
+      initialEdit={initialEdit}
+      cueUs={Math.max(0, Math.min(cueUs, trimOutPreviewUs(cut, source.canvas.fps)))}
+      onApply={onApply}
+      onCancel={onCancel}
+      source={source}
+    />
+  );
+}
+
+function CaptionEditor({
+  cut,
+  initialEdit,
+  cueUs,
+  onApply,
+  onCancel,
+  source,
+}: CaptionActions & { cut: ClipFrameRange; initialEdit: CaptionEdit; source: SingleClip | FootagePreview }) {
+  const footage = "createPreview" in source ? source : undefined;
+  const prefix = footage ? "footage-caption" : "single-caption";
+  const maxChars = footage ? footageCaptionLimit : captionLimit;
   const input = useRef<ComponentRef<typeof TextInput>>(null);
-  const cut = clip.selection;
   const [playheadUs, setPlayheadUs] = useState(cueUs);
   const frame = captionSourceFrame(cut, playheadUs);
-  const [draft, setDraft] = useState<CaptionEdit>(() =>
-    clip.caption
-      ? { text: clip.caption, position: clip.captionPosition ?? "bottom" }
-      : { captions: clip.captions ?? [] },
-  );
-  const captions = captionTrack(draft, cut);
+  const [draft, setDraft] = useState(initialEdit);
+  const captions = useMemo(() => captionTrack(draft, cut), [draft, cut]);
   const active = captionAt(captions, frame);
   const [typing, setTyping] = useState(!captions.length || !!active);
   const [value, setValue] = useState(active?.text ?? "");
@@ -70,9 +116,10 @@ export function SingleClipCaptionEditor({
   const [drag, setDrag] = useState<Drag | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { fontScale } = useWindowDimensions();
-  const text = captionParagraph(value);
-  const count = [...text].length;
-  const overLimit = count > captionLimit;
+  // Reel text can include deliberate line breaks and spacing.
+  const text = footage ? (value.trim() ? value : "") : captionParagraph(value);
+  const count = [...(footage ? value : text)].length;
+  const overLimit = count > maxChars;
 
   useEffect(() => {
     if (!typing || overLimit || text === previewText) return;
@@ -80,35 +127,44 @@ export function SingleClipCaptionEditor({
     return () => clearTimeout(timer);
   }, [typing, text, overLimit, previewText]);
 
-  function withText(words: string): CaptionEdit {
-    if (!typing) return draft;
-    if ("text" in draft && words) return { text: words, position };
-    return { captions: editCaptionAt(captions, cut, frame, words, position) };
-  }
+  const withText = useCallback(
+    (words: string): CaptionEdit => {
+      if (!typing) return draft;
+      if ("text" in draft && words) return { text: words, position };
+      return { captions: editCaptionAt(captions, cut, frame, words, position) };
+    },
+    [typing, draft, position, captions, cut, frame],
+  );
 
-  const proposed =
-    drag && drag.control !== "playhead"
-      ? moveCaptionEdge(draft, cut, frame, drag.control, drag.frame)
-      : withText(previewText);
+  const settled = useMemo(() => withText(previewText), [withText, previewText]);
+  const edge = drag && drag.control !== "playhead" ? drag.control : undefined;
+  const proposed = edge && drag ? moveCaptionEdge(draft, cut, frame, edge, drag.frame) : settled;
   const shownFrame = drag ? drag.frame - (drag.control === "endFrame" ? 1 : 0) : frame;
   const shownTrack = captionTrack(proposed, cut);
   const shown = captionAt(shownTrack, shownFrame);
   // This inspector displays one paused frame. Keep the player mounted while dragging within the same text.
   const shownText = shown?.text;
   const shownPosition = shown?.position;
+  const boundaries = active && captionBoundaries(captions, cut, active);
+  // While dragging an edge we always inspect a frame inside that cue. Render its
+  // allowed extension once so the native reel doesn't reload for each slider tick.
+  const extension = edge === "startFrame" ? boundaries?.startFrame.min : boundaries?.endFrame.max;
   const preview = useMemo(
     () =>
-      tryPreviewSource(
-        () =>
-          createSingleClipSource({
-            ...clip,
-            captions: undefined,
-            caption: shownText,
-            captionPosition: shownPosition,
-          }),
-        "Couldn’t preview this caption.",
-      ),
-    [clip, shownText, shownPosition],
+      tryPreviewSource(() => {
+        if ("createPreview" in source) {
+          return source.createPreview(
+            edge && extension !== undefined ? moveCaptionEdge(settled, cut, frame, edge, extension) : settled,
+          );
+        }
+        return createSingleClipSource({
+          ...source,
+          captions: undefined,
+          caption: shownText,
+          captionPosition: shownPosition,
+        });
+      }, "Couldn’t preview this caption."),
+    [source, cut, frame, edge, extension, settled, shownText, shownPosition],
   );
 
   function edit(text: string) {
@@ -123,10 +179,12 @@ export function SingleClipCaptionEditor({
     setTyping(false);
   }
 
-  function openText(wholeClip = false) {
-    if (wholeClip && active) setDraft({ text: active.text, position: active.position });
-    edit(active?.text ?? "");
-    setPreviewText(active?.text ?? "");
+  function openText(mode: "current" | "whole" | "after" = "current") {
+    if (mode === "whole" && active) setDraft({ text: active.text, position: active.position });
+    if (mode === "after" && active) setPlayheadUs(seekUs("playhead", active.endFrame));
+    const words = mode === "after" ? "" : (active?.text ?? "");
+    edit(words);
+    setPreviewText(words);
     setPosition(active?.position ?? "bottom");
     setTyping(true);
     requestAnimationFrame(() => input.current?.focus());
@@ -159,31 +217,32 @@ export function SingleClipCaptionEditor({
     }
   }
 
+  const localUs = drag ? seekUs(drag.control, drag.frame) : playheadUs;
   const stage = preview.error ? (
     <Text accessibilityRole="alert" style={textStyles.error}>
       {preview.error}
     </Text>
   ) : (
     <ReelTextPreview
-      canvas={canvas}
+      canvas={footage?.canvas ?? canvas}
       source={preview.source}
-      cueUs={drag ? seekUs(drag.control, drag.frame) : playheadUs}
-      excess={count - captionLimit}
-      testID="single-caption-preview"
+      cueUs={footage ? reelPreviewUs(footage.timelineStartUs, localUs, footage.canvas.fps) : localUs}
+      excess={count - maxChars}
+      testID={`${prefix}-preview`}
     />
   );
-  const boundaries = active && captionBoundaries(captions, cut, active);
   const duration = cut.endFrame - cut.startFrame;
   const hidden = captions.filter((cue) => cue.endFrame <= cut.startFrame || cue.startFrame >= cut.endFrame).length;
   const stripWidth = useRef(0);
-  const timingProps = { origin: cut.startFrame, drag, onDrag: setDrag, onMove: move };
+  const timingProps = { prefix, origin: cut.startFrame, drag, onDrag: setDrag, onMove: move };
   return (
     <EditorInspector
       title={!typing ? "Caption timing" : active ? "Edit caption" : "Add caption"}
+      subject={footage?.label}
       preview={stage}
       applyLabel="Apply caption"
-      applyTestID="single-caption-apply"
-      cancelTestID="single-caption-cancel"
+      applyTestID={`${prefix}-apply`}
+      cancelTestID={`${prefix}-cancel`}
       onShow={() => input.current?.focus()}
       onApply={apply}
       onCancel={onCancel}
@@ -195,7 +254,7 @@ export function SingleClipCaptionEditor({
       {!typing ? (
         <>
           <Pressable
-            testID="single-caption-track"
+            testID={`${prefix}-track`}
             accessible={false}
             pointerEvents="box-only"
             style={styles.strip}
@@ -249,22 +308,31 @@ export function SingleClipCaptionEditor({
               label={active ? "Edit text" : "Add here"}
               primary
               disabled={!!drag}
-              testID={active ? "single-caption-edit" : "single-caption-add"}
+              testID={`${prefix}-${active ? "edit" : "add"}`}
               onPress={() => openText()}
             />
+            {footage && boundaries && boundaries.endFrame.frame < boundaries.endFrame.max && (
+              <Action
+                label="Add after"
+                accessibilityLabel="Add another caption after this one"
+                testID={`${prefix}-add-after`}
+                disabled={!!drag}
+                onPress={() => openText("after")}
+              />
+            )}
             {active && captions.length === 1 && "captions" in draft && (
               <Action
                 label="Whole clip"
-                testID="single-caption-whole"
+                testID={`${prefix}-whole`}
                 disabled={!!drag}
-                onPress={() => openText(true)}
+                onPress={() => openText("whole")}
               />
             )}
             {active && (
               <Action
                 label="Delete"
                 accessibilityLabel="Delete caption"
-                testID="single-caption-delete"
+                testID={`${prefix}-delete`}
                 disabled={!!drag}
                 onPress={() => {
                   setDraft({ captions: captions.filter((cue) => cue !== active) });
@@ -286,7 +354,8 @@ export function SingleClipCaptionEditor({
           </Text>
           {!!hidden && (
             <Text style={textStyles.muted}>
-              {hidden === 1 ? "1 caption is" : `${hidden} captions are`} outside this trim.
+              {hidden === 1 ? "1 caption is" : `${hidden} captions are`} outside{" "}
+              {footage ? "the visible clip" : "this trim"}.
             </Text>
           )}
         </>
@@ -304,7 +373,7 @@ export function SingleClipCaptionEditor({
                   accessibilityLabel="Caption timing"
                   accessibilityHint="Shows the caption timeline."
                   accessibilityState={{ disabled: overLimit }}
-                  testID="single-caption-timing"
+                  testID={`${prefix}-timing`}
                   disabled={overLimit}
                   onPress={openTiming}
                   style={({ pressed }) => [styles.link, (pressed || overLimit) && styles.dimmed]}
@@ -315,7 +384,7 @@ export function SingleClipCaptionEditor({
                   accessibilityRole="button"
                   accessibilityLabel="Clear caption"
                   accessibilityState={{ disabled: !value }}
-                  testID="single-caption-clear"
+                  testID={`${prefix}-clear`}
                   disabled={!value}
                   onPress={() => edit("")}
                   style={({ pressed }) => [styles.link, (pressed || !value) && styles.dimmed]}
@@ -324,10 +393,10 @@ export function SingleClipCaptionEditor({
                 </Pressable>
               </View>
             }
-            testID="single-caption-input"
+            testID={`${prefix}-input`}
             value={value}
             count={count}
-            maxChars={captionLimit}
+            maxChars={maxChars}
             overLimit={overLimit}
             onChange={edit}
           />
@@ -351,7 +420,7 @@ export function SingleClipCaptionEditor({
                     accessibilityRole="radio"
                     accessibilityLabel={option.label}
                     accessibilityState={{ checked: selected, selected }}
-                    testID={`single-caption-position-${option.value}`}
+                    testID={`${prefix}-position-${option.value}`}
                     onPress={() => {
                       setPosition(option.value);
                       setError(null);
@@ -376,6 +445,7 @@ export function SingleClipCaptionEditor({
 }
 
 function FrameControl({
+  prefix,
   control,
   frame,
   min,
@@ -385,6 +455,7 @@ function FrameControl({
   onDrag,
   onMove,
 }: {
+  prefix: string;
   control: Control;
   frame: number;
   min: number;
@@ -396,7 +467,7 @@ function FrameControl({
 }) {
   const sliding = useRef(false);
   const label = control === "playhead" ? "Playhead" : control === "startFrame" ? "Start" : "End";
-  const id = `single-caption-${label.toLowerCase()}`;
+  const id = `${prefix}-${label.toLowerCase()}`;
   const shown = drag?.control === control ? drag.frame : frame;
   const disabled = min === max || (!!drag && drag.control !== control);
   const stamp = time(shown - origin);

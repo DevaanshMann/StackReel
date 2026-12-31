@@ -173,7 +173,10 @@ export function getTemplateTextFields(template: MobileTemplate): TemplateTextFie
       const maxChars = Math.min(item.text.maxChars ?? Infinity, slot?.maxChars ?? Infinity);
       fields.push({
         id,
-        label: slot?.label ?? textFieldLabels[`${template.id}/${id}`] ?? "Text",
+        label:
+          template.id === footageFamilyId && track.items.length > 1
+            ? `${slot?.label ?? "Caption"} ${index + 1}`
+            : (slot?.label ?? textFieldLabels[`${template.id}/${id}`] ?? "Text"),
         defaultText: item.text.default,
         cueUs: textPreviewCueUs(item, template.canvas.fps),
         ...(maxChars !== Infinity && { maxChars }),
@@ -505,9 +508,18 @@ function resolveTemplateSource(
       if (track.type !== "video") return track;
       return {
         ...track,
-        items: track.items.map((item) => {
-          if (template.id === footageFamilyId && item.fit === "contain") fittedShots.add(item.slot);
-          const percent = clipFor(item.slot)?.volumePercent;
+        items: track.items.map((item, index) => {
+          const clip = clipFor(item.slot);
+          if (template.id === footageFamilyId && clip) {
+            if (item.fit === "contain") fittedShots.add(item.slot);
+            // Playback lengths round to whole frames. Fit the entire trim to that span,
+            // including the tail the resolver plays under the next incoming shot.
+            const transition = track.items[index + 1]?.transitionIn;
+            const overlapUs = transition && transition.type !== "cut" ? transition.durationUs : 0;
+            const speed = (clip.trimOutUs - clip.trimInUs) / (item.durationUs + overlapUs);
+            item = { ...item, speed };
+          }
+          const percent = clip?.volumePercent;
           if (percent === undefined || percent === 100) return item;
           return { ...item, gainDb: getTemplateGainDb(percent, item.gainDb) };
         }),
@@ -544,6 +556,17 @@ function resolveTemplateSource(
   }
 
   const plan = resolve(project, { assets: assetInfo });
+  if (template.id === footageFamilyId && plan.transitions.length) {
+    // A rough cut with a missing outgoing shot should start the next clip cleanly.
+    plan.transitions = plan.transitions.filter((transition) => transition.fromLayerId !== null);
+    const audio = new Map(plan.audio.map((entry) => [entry.id, entry]));
+    for (const transition of plan.transitions) {
+      // Ramp only the two clip soundtracks. The compositor already blends their pictures.
+      const overlapUs = transition.endUs - transition.startUs;
+      audio.get(transition.fromLayerId!)!.fadeOutUs = overlapUs;
+      audio.get(transition.toLayerId)!.fadeInUs = overlapUs;
+    }
+  }
   const heldLayers = new Set<string>();
   for (const warning of plan.warnings) {
     if (mode === "preview" && warning.type === "missing-slot" && unfilled.some((slot) => slot.id === warning.slotId)) {

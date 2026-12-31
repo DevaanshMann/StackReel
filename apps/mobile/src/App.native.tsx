@@ -1,4 +1,4 @@
-import { frameToUs } from "@stackreel/core";
+import { frameToUs, usToFrame } from "@stackreel/core";
 import { addExportProgressListener, cancelExport, exportMP4, probeVideo } from "@stackreel/engine";
 import { darkColors, fontSize, radius, space } from "@stackreel/ui";
 import { randomUUID } from "expo-crypto";
@@ -28,7 +28,11 @@ import { ReframeSheet } from "./ReframeSheet";
 import { Action, Screen, ScreenShell, textStyles } from "./Screen";
 import type { ScreenRef } from "./Screen";
 import { ShotStoryboard } from "./ShotStoryboard";
-import { SingleClipCaptionEditor } from "./SingleClipCaptionEditor";
+import { FootageCaptionEditor, SingleClipCaptionEditor } from "./SingleClipCaptionEditor";
+import { FootagePlaybackEditor } from "./FootagePlaybackEditor";
+import { applyFootageCaptions, footageCaptionEdit } from "./footage-captions";
+import { footageTimeline } from "./footage-timing";
+import type { FootageSpan } from "./footage-timing";
 import { SingleClipFramePanel } from "./SingleClipFramePanel";
 import { SingleClipToolDock } from "./SingleClipToolDock";
 import { SingleClipCut } from "./SingleClipCut";
@@ -59,6 +63,7 @@ import {
   footageFamily,
   footageTemplate,
   mapFootagePlayhead,
+  replaceFootageMedia,
   splitFootageClip,
 } from "./footage-reel";
 import { getNamedDrafts, nextDraftName } from "./draft-names";
@@ -95,6 +100,7 @@ import {
   clearTemplateMusic,
   clearTemplateVideoSlot,
   createTemplateDraftSession,
+  createFootagePlaybackPreview,
   createDraftSource,
   deleteTemplateDraft,
   duplicateTemplateDraft,
@@ -208,6 +214,8 @@ type Operation =
   | SingleEdit
   | MusicEdit
   | { kind: "arrange"; cueUs: number }
+  | { kind: "speed" | "transition"; slotId: string; cueUs: number }
+  | { kind: "footage-caption"; span: FootageSpan; label: string; cueUs: number; localCueUs: number }
   | TextEdit
   | { kind: HistoryDirection }
   | { kind: "duplicate"; templateId: string; draftId: string }
@@ -361,6 +369,7 @@ export default function App() {
 
   const templateDraft = getEditorDraft(templateDrafts, route);
   const footageShots = templateDraft.footageShots;
+  const spans = useMemo(() => footageTimeline(footageShots ?? []), [footageShots]);
   const footageResolution = footageShots ? (templateDraft.exportResolution ?? 720) : undefined;
   const editor = useMemo<Editor>(() => {
     if (route.kind !== "template" || !footageShots) return route;
@@ -382,6 +391,7 @@ export default function App() {
   const shotRanges = useMemo(() => (template ? getShotTimeRanges(template, shots) : []), [template, shots]);
   const selectedShot = getSelectedShot(shots, selectedSlotId);
   const effectiveSlotId = selectedShot?.slot.id;
+  const selectedSpan = spans.find((span) => span.id === effectiveSlotId);
   // Keep the initial selection when its footage arrives or its readiness changes.
   useEffect(() => {
     if (effectiveSlotId !== undefined && effectiveSlotId !== selectedSlotId) {
@@ -899,7 +909,10 @@ export default function App() {
     reelPreviewRef.current?.pause();
     try {
       let withCaption = true;
-      if (kind === "duplicate-clip" && templateDraft.textOverrides[`caption-${id}/0`]) {
+      if (
+        kind === "duplicate-clip" &&
+        (templateDraft.textOverrides[`caption-${id}/0`] || selectedFootage?.captionTrack?.cues.length)
+      ) {
         const choice = await chooseFootageAction(`Duplicate ${label}`, ["With caption", "Without caption"]);
         if (!choice || !isCurrentOperation(operation)) return;
         withCaption = choice === "With caption";
@@ -982,12 +995,38 @@ export default function App() {
     if (begin({ kind: "arrange", cueUs })) reelPreviewRef.current?.pause();
   }
 
+  function openPlaybackEdit(kind: "speed" | "transition") {
+    if (!selectedSpan || selectedShot?.status !== "Ready") return;
+    const cueUs = reelPreviewRef.current?.positionUs() ?? cueTimes[selectedSpan.id] ?? 0;
+    if (begin({ kind, slotId: selectedSpan.id, cueUs })) reelPreviewRef.current?.pause();
+  }
+
   function openTextEdit(fieldId?: string, previewCueUs?: number) {
     if (editor.kind !== "template" || !textFields.length) return;
     const cueUs = reelPreviewRef.current?.positionUs() ?? 0;
-    const targetId =
-      fieldId ??
-      (footageShots && selectedShot ? `caption-${selectedShot.slot.id}/0` : reelPreviewRef.current?.visibleCaptionId());
+    if (footageShots) {
+      const span = fieldId ? spans.find((s) => fieldId.startsWith(`caption-${s.id}/`)) : selectedSpan;
+      const shot = shots.find((item) => item.slot.id === span?.id);
+      if (!span || !shot) return;
+      if (shot.status !== "Ready") {
+        Alert.alert("Clip unavailable", "Add or relink the video before timing its captions.");
+        return;
+      }
+      const reelFrame = usToFrame(previewCueUs ?? cueUs, editor.template.canvas.fps);
+      const localFrame = Math.max(0, Math.min(span.visibleEndFrame - span.startFrame - 1, reelFrame - span.startFrame));
+      if (
+        begin({
+          kind: "footage-caption",
+          span,
+          label: shot.slot.label,
+          cueUs,
+          localCueUs: frameToUs(localFrame, editor.template.canvas.fps),
+        })
+      )
+        reelPreviewRef.current?.pause();
+      return;
+    }
+    const targetId = fieldId ?? reelPreviewRef.current?.visibleCaptionId();
     const field = targetId
       ? textFields.find((item) => item.id === targetId)
       : textFields.reduce((best, next) => (Math.abs(next.cueUs - cueUs) < Math.abs(best.cueUs - cueUs) ? next : best));
@@ -998,7 +1037,7 @@ export default function App() {
         editor,
         textOverrides: templateDraft.textOverrides,
         fieldId: field.id,
-        showLayerPicker: !fieldId && !footageShots,
+        showLayerPicker: !fieldId,
         cueUs,
         previewCueUs: previewCueUs ?? (targetId ? cueUs : field.cueUs),
       })
@@ -1073,8 +1112,23 @@ export default function App() {
           const recoverableSlots = Object.fromEntries(
             Object.entries(templateDraft.recoverableSlots).filter(([id]) => !Object.hasOwn(imported, id)),
           );
-          commitDraftEdit(editor, { ...templateDraft, clips, missingSlots, recoverableSlots }, label);
-          pendingEditCueUs.current = cueUs ?? (operation.slotId ? cueTimes[operation.slotId] : undefined);
+          const saved = commitDraftEdit(
+            editor,
+            {
+              ...templateDraft,
+              clips,
+              missingSlots,
+              recoverableSlots,
+              ...(footageShots && { footageShots: replaceFootageMedia(footageShots, imported) }),
+            },
+            label,
+          );
+          pendingEditCueUs.current =
+            cueUs !== undefined
+              ? mapFootagePlayhead(templateDraft, saved, cueUs)
+              : operation.slotId
+                ? cueTimes[operation.slotId]
+                : undefined;
           setMediaPanel(null);
         },
       });
@@ -1820,8 +1874,21 @@ export default function App() {
               frameExpanded={frameOpen}
               frameButtonRef={frameButtonRef}
               onAddClips={footageShots ? startWithFootage : undefined}
+              speed={selectedFootage?.speed}
+              transition={selectedSpan?.transitionFrames ? selectedFootage?.transition : undefined}
+              onSpeed={selectedFootage && preview.source ? () => openPlaybackEdit("speed") : undefined}
+              onTransition={
+                selectedFootage && preview.source && shots[selectedShot.number - 2]?.status === "Ready"
+                  ? () => openPlaybackEdit("transition")
+                  : undefined
+              }
               onSplit={
-                selectedFootage && selectedFootage.frames > 1 && selectedShot.status === "Ready" && preview.source
+                selectedFootage &&
+                selectedFootage.frames > 1 &&
+                selectedSpan &&
+                selectedSpan.visibleEndFrame - selectedSpan.startFrame > 1 &&
+                selectedShot.status === "Ready" &&
+                preview.source
                   ? () => editFootageClip("split-clip")
                   : undefined
               }
@@ -1950,8 +2017,7 @@ export default function App() {
           slotId={activity.slot.id}
           clip={activity.clip}
           draft={templateDraft}
-          timelineStartUs={shotRanges.find(({ slotId }) => slotId === activity.slot.id)?.startUs ?? 0}
-          initialPositionUs={activity.previewCueUs}
+          initialPositionUs={activity.cueUs}
           onApply={({ startFrame, endFrame }) =>
             applySlotEdit(activity, (clip) => ({
               ...clip,
@@ -2195,6 +2261,50 @@ export default function App() {
           saveToFolder={saveToFolder}
           onSave={saveVideo}
           onShare={shareVideo}
+        />
+      )}
+      {(activity?.kind === "speed" || activity?.kind === "transition") && editor.kind === "template" && (
+        <FootagePlaybackEditor
+          kind={activity.kind}
+          draft={templateDraft}
+          slotId={activity.slotId}
+          cueUs={activity.cueUs}
+          onApply={(shots) => {
+            if (!isCurrentOperation(activity)) return;
+            const saved = commitDraftEdit(
+              editor,
+              { ...templateDraft, footageShots: shots },
+              activity.kind === "speed" ? "clip speed" : "transition",
+            );
+            finishPlayheadEdit(activity, mapFootagePlayhead(templateDraft, saved, activity.cueUs));
+          }}
+          onCancel={() => cancelPlayheadEdit(activity)}
+        />
+      )}
+      {activity?.kind === "footage-caption" && editor.kind === "template" && footageShots && (
+        <FootageCaptionEditor
+          initialEdit={footageCaptionEdit(
+            footageShots.find((shot) => shot.id === activity.span.id)!,
+            activity.span,
+            templateDraft.textOverrides,
+          )}
+          frameCount={activity.span.visibleEndFrame - activity.span.startFrame}
+          cueUs={activity.localCueUs}
+          timelineStartUs={frameToUs(activity.span.startFrame, canvas.fps)}
+          canvas={canvas}
+          label={activity.label}
+          createPreview={(edit) => {
+            const changes = applyFootageCaptions(templateDraft, activity.span, edit);
+            return createFootagePlaybackPreview({ ...templateDraft, ...changes }, changes.footageShots);
+          }}
+          onApply={(edit, localUs) => {
+            if (!isCurrentOperation(activity)) return;
+            const changes = applyFootageCaptions(templateDraft, activity.span, edit);
+            commitDraftEdit(editor, { ...templateDraft, ...changes }, "captions");
+            const frame = activity.span.startFrame + usToFrame(localUs, canvas.fps);
+            finishPlayheadEdit(activity, frameToUs(Math.min(frame, activity.span.visibleEndFrame - 1), canvas.fps));
+          }}
+          onCancel={() => cancelPlayheadEdit(activity)}
         />
       )}
       {activity?.kind === "single-caption" && (

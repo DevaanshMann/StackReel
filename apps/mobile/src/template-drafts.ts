@@ -388,11 +388,12 @@ export function createFootageTrimPreview(draft: TemplateDraftEdits, slotId: stri
     trimInUs: frameToUs(selection.startFrame, 30),
     trimOutUs: frameToUs(selection.endFrame, 30),
   };
-  const next = fitFootageTimeline({
-    ...draft,
-    footageShots: draft.footageShots,
-    clips: { ...draft.clips, [slotId]: updated },
-  });
+  return createFootagePlaybackPreview({ ...draft, clips: { ...draft.clips, [slotId]: updated } }, draft.footageShots);
+}
+
+/** Match the committed timing, including a music start clamped by a longer edit. */
+export function createFootagePlaybackPreview(draft: TemplateDraftEdits, shots: readonly FootageShot[]) {
+  const next = fitFootageTimeline({ ...draft, footageShots: shots });
   const source = createTemplatePreviewSource(
     footageTemplate(next.footageShots, next.exportResolution),
     next.clips,
