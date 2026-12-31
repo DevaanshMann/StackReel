@@ -75,7 +75,8 @@ function makeTone(name, seconds, frequency, amplitude, start = 0, end = seconds,
   tone.writeUInt32LE(samples * frameSize, 40);
   for (let i = start * sampleRate; i < end * sampleRate; i++) {
     for (const [channel, hz] of frequencies.entries()) {
-      const value = Math.round(32768 * amplitude * Math.sin((2 * Math.PI * hz * i) / sampleRate));
+      const level = typeof amplitude === "function" ? amplitude(i / sampleRate, channel) : amplitude;
+      const value = Math.round(32768 * level * Math.sin((2 * Math.PI * hz * i) / sampleRate));
       tone.writeInt16LE(value, 44 + frameSize * i + 2 * channel);
     }
   }
@@ -87,6 +88,13 @@ makeTone("first.wav", 2, 440, 0.4);
 makeTone("second.wav", 3, 880, 0.18);
 makeTone("stereo.wav", 2, [600, 900], 0.18);
 makeTone("stereo-pitch.wav", 4, [440, 680], 0.2, 0, 4, 48_000);
+// Close pitches share a 100 ms period. Follow them with isolated 4 ms left and 8 ms right cues.
+function adjacentToneLevel(seconds, channel) {
+  if (seconds < 1.6) return 0.2;
+  if (channel === 0) return seconds >= 2.402 && seconds < 2.406 ? 0.65 : 0;
+  return seconds >= 3.196 && seconds < 3.204 ? 0.65 : 0;
+}
+makeTone("stereo-adjacent.wav", 4, [1000, 1010], adjacentToneLevel, 0, 4, 48_000);
 makeTone("speed-cue.wav", 1, 440, 0.4, 0.3, 0.6);
 
 // Each selected trim plays for one second. Four 12-frame overlaps leave 102 output frames.

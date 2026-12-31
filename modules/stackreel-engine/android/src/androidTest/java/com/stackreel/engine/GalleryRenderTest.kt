@@ -1180,6 +1180,38 @@ class GalleryRenderTest {
     }
   }
 
+  @Test fun doubleSpeedKeepsCloselySpacedStereoTonesAndShortBursts() {
+    val source = File(directory, "numbered.mp4")
+    val video = colorSource("#555555", "picture.mp4", 4_000)
+    makeAudibleSource(video, tone("stereo-adjacent"), source, 4_000_000)
+    val output = export(reel("double-speed", 360))
+    verifyCadence(output, 60)
+
+    // Six complete beat periods separate the two pitches. Allow AAC timing variation
+    // around the isolated cues, which land at 1.202 s and 1.6 s after retiming.
+    val tones = intArrayOf(1000, 1010)
+    val channels = readAudioChannels(output, tones, 100_000L until 700_000L,
+      1_162_000L until 1_242_000L, 1_350_000L until 1_450_000L, 1_560_000L until 1_640_000L)
+    assertEquals(2, channels.size)
+    for ((channel, windows) in channels.withIndex()) {
+      val (sustained, left, quiet, right) = windows
+      val label = "Channel $channel"
+      assertTrue("$label incomplete tone", sustained.durationUs >= 590_000L)
+      assertEquals("$label original pitch", .20, sustained.amplitude(tones[channel]), .04)
+      assertEquals("$label crosstalk", 0.0, sustained.amplitude(tones[1 - channel]), .015)
+      assertTrue("$label incomplete cue windows", windows.drop(1).all { it.durationUs >= 70_000L })
+      val cue = if (channel == 0) left else right
+      val other = if (channel == 0) right else left
+      assertTrue("$label missing short cue, peak ${cue.peak}", cue.peak > .25)
+      // A single surviving spike can have a high peak but lose the tone.
+      // Check the coherent amplitude of each burst over the 80 ms window.
+      val expected = .65 * (if (channel == 0) 4 else 8) / 80
+      assertEquals("$label short cue pitch", expected, cue.amplitude(tones[channel]), expected * .35)
+      assertTrue("$label leaked opposite cue, peak ${other.peak}", other.peak < .04)
+      assertTrue("$label expected silence between cues, peak ${quiet.peak}", quiet.peak < .02)
+    }
+  }
+
   @Test fun stereoSurvivesCutsBetweenMonoClips() {
     val mono = audible("mono", "#333333", "first")
     val stereo = audible("stereo", "#DDDDDD", "stereo")
