@@ -1,7 +1,7 @@
 import { frameToUs, usToFrame } from "@stackreel/core";
 import type { MobileTemplate, TemplateClip } from "./template-editor";
-import { canvas } from "./clip-source";
-import type { ClipFrameRange } from "./clip-source";
+import { canvas, exportCanvases, isSingleClipResolution } from "./clip-source";
+import type { ClipFrameRange, SingleClipResolution } from "./clip-source";
 
 export const footageFamilyId = "footage-reel";
 export type FootageShot = { id: string; frames: number };
@@ -30,13 +30,16 @@ export function readFootageShots(value: unknown): FootageShot[] {
 }
 
 /** Each caption has a stable track ID, so it travels with the shot across cuts and reorders. */
-export function footageTemplate(shots: readonly FootageShot[]): MobileTemplate {
+export function footageTemplate(shots: readonly FootageShot[], resolution: SingleClipResolution = 720): MobileTemplate {
+  if (!isSingleClipResolution(resolution)) throw new RangeError("Invalid footage reel resolution.");
+  const target = exportCanvases[resolution];
+  const scale = target.width / canvas.width;
   let cursor = 0;
   const template: MobileTemplate = {
     id: footageFamilyId,
     schemaVersion: 1,
     name: "Footage reel",
-    canvas: { ...canvas },
+    canvas: { ...target },
     durationUs: 1,
     slots: [{ id: "music", kind: "audio", label: "Music", optional: true }],
     tracks: [],
@@ -66,10 +69,10 @@ export function footageTemplate(shots: readonly FootageShot[]): MobileTemplate {
           text: { default: "", editable: true, maxChars: 140 },
           style: {
             font: "Inter-Bold",
-            sizePx: 40,
+            sizePx: 40 * scale,
             color: "#FFFFFF",
             align: "center",
-            stroke: { color: "#000000", widthPx: 2.7 },
+            stroke: { color: "#000000", widthPx: 2.7 * scale },
           },
           position: { anchor: "bottom", x: 0.5, y: 0.8 },
         },
@@ -118,7 +121,7 @@ type FootageDraft = { footageShots?: readonly FootageShot[]; clips: Readonly<Rec
 
 /** Follow a source frame through split-length changes or moves; clamp a removed frame to the surviving cut. */
 export function mapFootagePlayhead(before: FootageDraft, after: FootageDraft, cueUs: number) {
-  if (!before.footageShots || !after.footageShots) return cueUs;
+  if (!before.footageShots || !after.footageShots?.length) return cueUs;
   const frame = usToFrame(Math.max(0, cueUs), fps);
   let start = 0;
   for (const [index, shot] of before.footageShots.entries()) {
@@ -137,7 +140,8 @@ export function mapFootagePlayhead(before: FootageDraft, after: FootageDraft, cu
         }
         newStart += next.frames;
       }
-      break;
+      // Removing this shot brings the next shot to its start, or leaves the previous shot's final frame.
+      return frameToUs(Math.min(start, newStart - 1), fps);
     }
     start += shot.frames;
   }

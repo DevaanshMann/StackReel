@@ -2,6 +2,7 @@ import { darkColors, fontSize, MIN_HIT_TARGET, radius, space } from "@stackreel/
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { textStyles } from "./Screen";
 import { ClipToolIcon } from "./SingleClipToolDock";
+import type { TemplateVideoSlot } from "./template-editor";
 import type { StoryboardShot } from "./template-storyboard";
 import type { VideoPickerSource } from "./video-picker";
 
@@ -22,6 +23,7 @@ export function TemplateShotToolDock({
   onText,
   onArrange,
   onMusic,
+  onRemoveClip,
   onPick,
 }: {
   shot: StoryboardShot;
@@ -33,13 +35,15 @@ export function TemplateShotToolDock({
   onText: (() => void) | undefined;
   onArrange: (() => void) | undefined;
   onMusic?: (() => void) | undefined;
+  onRemoveClip?: ((slot: TemplateVideoSlot) => void) | undefined;
   onPick: (source: VideoPickerSource) => void;
 }) {
   const { height, width, fontScale } = useWindowDimensions();
   const largeText = fontScale > 1.5;
   const inlineTools = height < 480;
   const ready = shot.status === "Ready";
-  const shotLabel = `shot ${shot.number}, ${shot.slot.label}`;
+  const footage = shot.slot.freeTrim;
+  const shotLabel = footage ? shot.slot.label : `shot ${shot.number}, ${shot.slot.label}`;
   const pickAction = shot.status === "Empty" ? "Add video" : recoverable ? "Relink original" : "Replace video";
   const shotActions = ready
     ? editTools.map(({ kind, label }) => ({
@@ -66,8 +70,8 @@ export function TemplateShotToolDock({
         ...shotActions,
         {
           id: "text",
-          label: "Text",
-          accessibilityLabel: "Edit template text",
+          label: footage ? "Captions" : "Text",
+          accessibilityLabel: footage ? `Edit caption for ${shotLabel}` : "Edit template text",
           icon: <ClipToolIcon kind="caption" />,
           importing: false,
           onPress: onText,
@@ -77,7 +81,12 @@ export function TemplateShotToolDock({
 
   // At accessibility sizes the tools join the editor's vertical reading order.
   const availableWidth = Math.min(width - 2 * space[3], 440);
-  const buttonWidth = Math.max(MIN_HIT_TARGET, 54 * fontScale + (inlineTools ? 44 : space[4]));
+  const labelWidth = footage ? 62 : 54;
+  const padding = footage ? space[2] : space[4];
+  const buttonWidth = Math.max(
+    MIN_HIT_TARGET,
+    labelWidth * fontScale + (inlineTools || (footage && !ready) ? 44 : padding),
+  );
   const scrollTools = actions.length * buttonWidth + (actions.length - 1) * space[1] > availableWidth;
   const buttons = actions.map(({ id, label, accessibilityLabel, icon, importing, onPress }) => (
     <Pressable
@@ -90,6 +99,7 @@ export function TemplateShotToolDock({
       onPress={onPress}
       style={({ pressed }) => [
         styles.button,
+        footage && styles.footageButton,
         largeText ? styles.fullWidthTool : { minWidth: buttonWidth },
         (largeText || inlineTools || !ready) && styles.inline,
         pressed && styles.pressed,
@@ -111,13 +121,13 @@ export function TemplateShotToolDock({
     >
       <View style={styles.content}>
         <View style={largeText ? styles.stackedHeading : styles.heading}>
-          <View style={!largeText && styles.shotInfo}>
+          <View style={[!largeText && styles.shotInfo, footage && { minWidth: 68 * fontScale }]}>
             <Text accessibilityRole="header" style={styles.title}>
-              Shot {shot.number} · {shot.slot.label}
+              {footage ? shot.slot.label : `Shot ${shot.number} · ${shot.slot.label}`}
             </Text>
             {!ready && <Text style={styles.context}>{pickAction}</Text>}
           </View>
-          <View style={[styles.secondary, largeText && styles.wrap]}>
+          <View style={[styles.secondary, (largeText || footage) && styles.wrap]}>
             {onMusic && (
               <Pressable
                 testID="template-music-open"
@@ -142,6 +152,20 @@ export function TemplateShotToolDock({
                 style={({ pressed }) => [styles.arrange, (pressed || busy) && styles.disabled]}
               >
                 <Text style={styles.arrangeLabel}>Arrange</Text>
+              </Pressable>
+            )}
+            {footage && onRemoveClip && (
+              <Pressable
+                testID={`template-shot-remove-${shot.slot.id}`}
+                accessibilityRole="button"
+                accessibilityLabel={`Remove ${shotLabel}`}
+                accessibilityHint="Asks to remove this clip and its caption and close the gap."
+                accessibilityState={{ disabled: busy }}
+                disabled={busy}
+                onPress={() => onRemoveClip(shot.slot)}
+                style={({ pressed }) => [styles.arrange, (pressed || busy) && styles.disabled]}
+              >
+                <Text style={[styles.arrangeLabel, styles.removeLabel]}>Remove</Text>
               </Pressable>
             )}
           </View>
@@ -196,6 +220,7 @@ const styles = StyleSheet.create({
   secondary: { flexDirection: "row", alignItems: "center" },
   arrange: { minHeight: MIN_HIT_TARGET, justifyContent: "center", paddingHorizontal: space[2] },
   arrangeLabel: { color: darkColors.textMuted, fontSize: fontSize.sm, fontWeight: "600" },
+  removeLabel: { color: darkColors.danger },
   title: { color: darkColors.text, fontSize: fontSize.md, fontWeight: "700", flexShrink: 1 },
   context: { color: darkColors.textMuted, fontSize: fontSize.sm, flexShrink: 1 },
   row: { flexDirection: "row", gap: space[1] },
@@ -212,6 +237,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
   },
   inline: { flexDirection: "row" },
+  footageButton: { paddingHorizontal: space[1] },
   pressed: { backgroundColor: darkColors.elevated },
   disabled: { opacity: 0.55 },
   buttonLabel: { color: darkColors.text, fontSize: fontSize.sm, fontWeight: "600", flexShrink: 1, textAlign: "center" },

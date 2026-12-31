@@ -1,4 +1,4 @@
-import { frameToUs, usToFrame } from "@stackreel/core";
+import { frameToUs, itemKey, usToFrame } from "@stackreel/core";
 import { Id } from "@stackreel/template-schema";
 import { randomUUID } from "expo-crypto";
 import { Directory, File, Paths } from "expo-file-system";
@@ -35,11 +35,13 @@ import type {
 } from "./template-editor";
 
 import { footageFamilyId, footageTemplate, readFootageShots, updateFootageLengths } from "./footage-reel";
-import type { ClipFrameRange } from "./clip-source";
+import { isSingleClipResolution } from "./clip-source";
+import type { ClipFrameRange, SingleClipResolution } from "./clip-source";
 import type { FootageShot } from "./footage-reel";
 
 export type TemplateDraftEdits = {
   footageShots?: readonly FootageShot[];
+  exportResolution?: SingleClipResolution;
   name?: string | null;
   clips: Readonly<Record<string, TemplateClip>>;
   textOverrides: TemplateTextOverrides;
@@ -227,9 +229,24 @@ function currentManifest(template: MobileTemplate, directory: Directory) {
     : { revision: 0, manifest: null };
 }
 
+function footageResolution(value: unknown): SingleClipResolution {
+  if (value === undefined) return 720;
+  if (!isSingleClipResolution(value)) throw new RangeError("Invalid footage reel resolution.");
+  return value;
+}
+
 function buildDraftManifest(
   directory: Directory,
-  { name, clips, textOverrides, music, footageShots, missingSlots = [], missingMusic = false }: TemplateDraftEdits,
+  {
+    name,
+    clips,
+    textOverrides,
+    music,
+    footageShots,
+    exportResolution,
+    missingSlots = [],
+    missingMusic = false,
+  }: TemplateDraftEdits,
   previous: Manifest | null,
 ) {
   function storeAsset(asset: TemplateClip | TemplateMusic, original: unknown) {
@@ -270,7 +287,11 @@ function buildDraftManifest(
   return {
     ...previous?.saved,
     version: 1,
-    ...(footageShots && { footageShots }),
+    // Override the previous snapshot even when returning to the implicit 720p default.
+    ...(footageShots && {
+      footageShots,
+      exportResolution: footageResolution(exportResolution) === 720 ? undefined : exportResolution,
+    }),
     name: name ?? undefined,
     clips: Object.fromEntries(storedClips),
     textOverrides,
@@ -310,7 +331,7 @@ function fitFootageTimeline<T extends TemplateDraftEdits>(draft: T): T {
   let music = draft.music;
   if (music?.startFrame) {
     // A lengthened reel can push an existing music start beyond the last whole window.
-    const durationUs = footageTemplate(footageShots).durationUs;
+    const durationUs = footageTemplate(footageShots, draft.exportResolution).durationUs;
     const fromStart = { ...music, startFrame: 0 };
     const { maxFrame } = getTemplateMusicStartRange(fromStart, durationUs);
     if (music.startFrame > maxFrame) music = setTemplateMusicStart(fromStart, maxFrame, durationUs);
@@ -333,7 +354,7 @@ export function createFootageTrimPreview(draft: TemplateDraftEdits, slotId: stri
     clips: { ...draft.clips, [slotId]: updated },
   });
   const source = createTemplatePreviewSource(
-    footageTemplate(next.footageShots),
+    footageTemplate(next.footageShots, next.exportResolution),
     next.clips,
     next.textOverrides,
     next.music,
@@ -344,7 +365,7 @@ export function createFootageTrimPreview(draft: TemplateDraftEdits, slotId: stri
 
 export function createDraftSource(template: MobileTemplate, draft: TemplateDraftEdits) {
   return createTemplateSource(
-    draft.footageShots ? footageTemplate(draft.footageShots) : template,
+    draft.footageShots ? footageTemplate(draft.footageShots, draft.exportResolution) : template,
     draft.clips,
     draft.textOverrides,
     draft.music,
@@ -353,7 +374,15 @@ export function createDraftSource(template: MobileTemplate, draft: TemplateDraft
 
 function renderDraftUpdate(template: MobileTemplate, draft: TemplateDraftEdits, current: RenderState) {
   const source = createDraftSource(template, draft);
-  return { source, outputUri: source === current.source ? current.outputUri : null };
+  const render = { source, outputUri: source === current.source ? current.outputUri : null };
+  return draft.footageShots
+    ? {
+        ...render,
+        footageShots: draft.footageShots,
+        music: draft.music,
+        exportResolution: footageResolution(draft.exportResolution),
+      }
+    : render;
 }
 
 export function commitTemplateDraftUpdate(
@@ -364,7 +393,7 @@ export function commitTemplateDraftUpdate(
   draft = fitFootageTimeline(draft);
   const render = renderDraftUpdate(template, draft, draft);
   saveTemplateDraft(template, draft, draftId);
-  return draft.footageShots ? { ...render, footageShots: draft.footageShots, music: draft.music } : render;
+  return render;
 }
 
 // Object key order can change when clips are swapped or restored from a missing slot.
@@ -412,7 +441,7 @@ export function createTemplateDraftSession(template: MobileTemplate, draftId = t
     const original = manifest?.clips[slotId];
     if (!manifest || !slot || !hasDraftMediaFile(original))
       throw new Error("The saved slot is unavailable for relinking.");
-    const savedClip = readClipSettings(template, slot, original, directory);
+    const savedClip = readClipSettings(manifest.template, slot, original, directory);
     if (hasReadableMedia(new File(savedClip.uri))) throw new Error("The saved video is already available.");
     return { slot, original, savedClip, revision, manifest };
   }
@@ -512,7 +541,7 @@ export function createTemplateDraftSession(template: MobileTemplate, draftId = t
       } else if (!manifest) {
         publish(revision, saved, past, future, false);
       }
-      return draft.footageShots ? { ...render, footageShots: draft.footageShots, music: draft.music } : render;
+      return render;
     },
     prepareRelink(slotId: string) {
       const { slot, savedClip, revision } = missingSlot(slotId);
@@ -590,6 +619,15 @@ export function clearTemplateVideoSlot(draft: TemplateDraftEdits, slotId: string
   return { clips, missingSlots: (draft.missingSlots ?? []).filter((id) => id !== slotId), recoverableSlots };
 }
 
+export function removeFootageClip(draft: TemplateDraftEdits, slotId: string) {
+  if (!draft.footageShots) throw new Error("You can only remove clips from footage reels.");
+  const footageShots = draft.footageShots.filter((shot) => shot.id !== slotId);
+  if (footageShots.length === draft.footageShots.length) throw new Error("The clip is unavailable.");
+  if (!footageShots.length) throw new Error("Keep at least one clip in the reel.");
+  const { [itemKey(`caption-${slotId}`, 0)]: _caption, ...textOverrides } = draft.textOverrides;
+  return { ...clearTemplateVideoSlot(draft, slotId), footageShots, textOverrides };
+}
+
 export function clearTemplateMusic<T extends TemplateDraftEdits>({
   music: _music,
   missingMusic: _missingMusic,
@@ -616,7 +654,8 @@ function parseDraftManifest(template: MobileTemplate, saved: unknown) {
     throw new Error("The saved draft has an unsupported format.");
   }
   const footageShots = template.id === footageFamilyId ? readFootageShots(saved.footageShots) : undefined;
-  if (footageShots) template = footageTemplate(footageShots);
+  const exportResolution = footageResolution(footageShots ? saved.exportResolution : undefined);
+  if (footageShots) template = footageTemplate(footageShots, exportResolution);
   const videoSlotIds = new Set(template.slots.filter((slot) => slot.kind === "video").map((slot) => slot.id));
   if (Object.keys(saved.clips).some((id) => !videoSlotIds.has(id))) {
     throw new Error("The saved draft references a video slot that is unavailable in this template.");
@@ -632,7 +671,7 @@ function parseDraftManifest(template: MobileTemplate, saved: unknown) {
     // A saved override remains explicit even when a newer template has the same default.
     textOverrides[id] = normalizeTemplateText(field, value);
   }
-  return { saved, clips: saved.clips, textOverrides, template, footageShots };
+  return { saved, clips: saved.clips, textOverrides, template, footageShots, exportResolution };
 }
 
 function readAssetSettings(value: unknown, directory: Directory) {
@@ -817,7 +856,7 @@ function restoreDraftEdits(directory: Directory, manifest: ReturnType<typeof rea
   }
 
   return {
-    ...(footageShots && { footageShots }),
+    ...(footageShots && { footageShots, exportResolution: manifest.exportResolution }),
     name,
     clips,
     textOverrides,

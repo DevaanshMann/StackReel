@@ -9,6 +9,7 @@ import { textStyles } from "./Screen";
 import { SingleClipFilmstrip } from "./SingleClipFilmstrip";
 import { trimTimeLabel } from "./TemplateTrim";
 import { TrimPreview } from "./TrimPreview";
+import { cutBounds } from "./clip-cuts";
 import { canvas, getClipFrameRange } from "./clip-source";
 import type { ClipFrameRange } from "./clip-source";
 import { createSingleClipSource } from "./single-clip-draft";
@@ -37,7 +38,7 @@ export function SingleClipTrim({
   onApply: (selection: ClipFrameRange) => void;
   onCancel: () => void;
 }) {
-  const bounds = useMemo(() => getClipFrameRange(clip.media), [clip.media]);
+  const bounds = useMemo(() => cutBounds(getClipFrameRange(clip.media), clip.cuts), [clip.media, clip.cuts]);
   const [selection, setSelection] = useState(clip.selection);
   const current = useRef(clip.selection);
   const [drag, setDrag] = useState<{ boundary: Boundary; frame: number } | null>(null);
@@ -49,6 +50,9 @@ export function SingleClipTrim({
   const [error, setError] = useState<string | null>(null);
   const { fontScale } = useWindowDimensions();
   const shown = drag ? { ...selection, [drag.boundary]: drag.frame } : selection;
+  const hiddenCount = clip.captions?.filter(
+    (cue) => cue.endFrame <= shown.startFrame || cue.startFrame >= shown.endFrame,
+  ).length;
   const makeSource = useMemo(
     () => createPreview ?? ((range: ClipFrameRange) => createSingleClipSource({ ...clip, selection: range })),
     [clip, createPreview],
@@ -145,8 +149,15 @@ export function SingleClipTrim({
             <Text style={styles.resetLabel}>Reset trim</Text>
           </Pressable>
         </View>
+        {!!hiddenCount && (
+          <Text style={textStyles.muted}>
+            {hiddenCount} {hiddenCount === 1 ? "caption hidden" : "captions hidden"}. Extend the trim to bring{" "}
+            {hiddenCount === 1 ? "it" : "them"} back.
+          </Text>
+        )}
         <SingleClipFilmstrip
           uri={clip.uri}
+          cuts={clip.cuts}
           bounds={bounds}
           selection={shown}
           activeBoundary={drag?.boundary}

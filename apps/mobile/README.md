@@ -123,7 +123,7 @@ the template’s mix, lower it to soften the clip, or tap **Mute** to silence it
 in the reel and its next export. The level follows the clip when you swap slots and stays saved when you reopen
 or duplicate the draft. [See the clip volume control on iOS](../../docs/ios-template-clip-volume.png).
 
-Choose **Single-clip editor** from the gallery and pick a video from Photos or Files. The editor opens on your
+Choose **New reel** and pick one video from Photos or Files. The editor opens on your
 footage. Play or scrub the preview, or use the bottom toolbar to trim the clip, change its framing, adjust its
 volume, or add a caption. The same tools are available when you reopen the draft from **Projects**.
 [See the single-clip workspace on iPhone](../../docs/ios-single-clip-workspace.jpg).
@@ -131,18 +131,28 @@ volume, or add a caption. The same tools are available when you reopen the draft
 Tap **Trim** and drag **In** to see the first frame you’ll keep, or **Out** to see the last. The picture follows
 your finger, with the source timecode below it. Use **−1f** or **+1f** to move either boundary by one frame. Press **Play** to review the cut from
 **In**. **Apply trim** saves it for preview and export.
-Reopen **Trim** to extend either end, or tap **Reset trim** to select the full video.
+Reopen **Trim** to extend either end, or tap **Reset trim** to restore the ends.
 [See the first and last frame monitors on iPhone](../../docs/ios-live-trim.jpg).
+
+To cut out a pause, scrub to its start and tap **Cut**. Drag the handles around the section to remove.
+The red area marks the footage and sound that will disappear. Use **−1f** and **+1f** to adjust the boundaries.
+Play across the join before tapping **Apply**. Captions move with the retained footage. You can repeat the edit,
+or use **Undo** to bring back the removed section and its captions. **Reset trim** leaves these cuts in place.
 
 Open **Export** at the top of the editor. Choose **720p** (720 × 1280) or **1080p** (1080 × 1920), then tap **Export MP4**.
 Both sizes use the same framing, caption, and sound at 30 fps. Drafts start at 720p and remember your choice
 when you reopen them or replace the video. After changing resolution, export again to save or share that size.
 
-Scrub to a frame and tap **Caption**. Type up to 80 characters and choose **Top**, **Center**, or **Bottom**
-to see how the caption wraps against your footage. **Apply caption** saves the wording and position together
-for the whole cut. To remove it, tap **Clear caption**, then **Apply caption**. You can undo either edit.
-Canceling or keeping the same wording and position preserves the previous MP4. After a change, export again
-to share the updated reel. [See the caption editor on iPhone](../../docs/ios-live-caption-placement.jpg).
+Scrub to a frame and open **Captions**. Type up to 80 characters and choose **Top**, **Center**, or **Bottom**.
+A new caption starts at the playhead and lasts up to two seconds, stopping at the next caption or the end of the cut.
+Open **Timing** to adjust the start and end. To leave a gap, move to a later frame and choose **Add here**.
+Tap a visible caption to edit it. **Clear caption** removes the selected caption when you apply the edit.
+
+Timed captions follow their original footage. Trimming a second from the start of an eight-second shot moves a
+caption at 0:06–0:08 to 0:05–0:07. Extend the trim to recover captions that fell outside the cut. With just one
+caption, choose **Whole clip** to keep it on screen for the entire cut, even after trimming. Older drafts keep
+that behavior until you change the timing. Cancel keeps the saved edit and its previous MP4.
+[See the caption timing controls on iPhone](../../docs/ios-timed-captions.png).
 
 Tap **Frame** and choose **Fit** to show the whole picture or **Fill** to fill the vertical frame.
 Fill starts with a centered crop. Export again after changing the framing to save or share the result.
@@ -206,7 +216,15 @@ start a new reel from **Templates** or delete the unreadable draft from **Projec
 
 ## Start with footage
 
-Choose **New reel**, then **Photos** or **Files**. Selecting one video opens the single-clip editor. Selecting several creates a 720p vertical reel with each video’s full playable range in picker order. In **Arrange**, move a shot with its trimmed footage, caption, and audio level. Changing either trim handle moves the later cuts. The reel is saved in **Projects** as soon as the import finishes.
+Choose **New reel**, then **Photos** or **Files**. Selecting one video opens the single-clip editor. Selecting several creates a vertical reel with each video’s full playable range in picker order. In **Arrange**, move a shot with its trimmed footage, caption, and audio level. Changing either trim handle moves the later cuts. The reel is saved in **Projects** as soon as the import finishes.
+
+Open **Export** to choose **720p** or **1080p** for the reel. The default is 720p. The draft remembers the size
+you choose and keeps the same framing, caption placement and audio timing. After switching sizes, export a new
+MP4 before sharing. Reels built from fixed templates use the template’s own resolution.
+
+To drop a shot, select it and open **Project media** by tapping the project title. Choose **Remove clip** and
+confirm. Later clips move up to close the gap. **Undo** restores the shot and its caption together. The last clip
+stays in the reel. Fixed templates keep their shot positions when you choose **Clear video**.
 
 ![Multi-clip import, trim, arrange and export on iPhone](../../docs/ios-footage-reels.jpg)
 

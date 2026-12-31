@@ -8,6 +8,7 @@ export function SingleClipToolDock({
   frameButtonRef,
   hasCaption,
   onTrim,
+  onCut,
   onFrame,
   onVolume,
   onCaption,
@@ -17,13 +18,13 @@ export function SingleClipToolDock({
   frameButtonRef?: Ref<ComponentRef<typeof Pressable>>;
   hasCaption: boolean;
   onTrim: () => void;
+  onCut: (() => void) | undefined;
   onFrame: () => void;
   onVolume: () => void;
   onCaption: () => void;
 }) {
   const { width, fontScale } = useWindowDimensions();
   const availableWidth = Math.min(width - space[3] * 2, 440);
-  const twoColumns = availableWidth / 4 < 52 * fontScale + space[2];
   const tools = [
     {
       name: "Trim",
@@ -31,6 +32,13 @@ export function SingleClipToolDock({
       hint: "Adjusts the start and end of the clip.",
       onPress: onTrim,
       icon: "trim",
+    },
+    {
+      name: "Cut",
+      label: "Cut out a section",
+      hint: "Choose a section to remove and close the gap.",
+      onPress: onCut,
+      icon: "cut",
     },
     {
       name: "Frame",
@@ -47,13 +55,14 @@ export function SingleClipToolDock({
       icon: "volume",
     },
     {
-      name: "Caption",
-      label: hasCaption ? "Edit caption" : "Add caption",
-      hint: "Opens the clip’s caption editor.",
+      name: "Captions",
+      label: hasCaption ? "Edit captions" : "Add caption",
+      hint: "Set caption text, position and timing at the playhead.",
       onPress: onCaption,
       icon: "caption",
     },
   ] as const;
+  const twoColumns = availableWidth / tools.length < 60 * fontScale + space[2];
 
   return (
     <View role="toolbar" accessibilityLabel="Clip editing tools" testID="single-tool-dock" style={styles.dock}>
@@ -62,19 +71,21 @@ export function SingleClipToolDock({
           <Pressable
             key={name}
             ref={name === "Frame" ? frameButtonRef : undefined}
-            testID={`single-${name.toLowerCase()}-open`}
+            testID={`single-${icon === "caption" ? icon : name.toLowerCase()}-open`}
             accessibilityRole="button"
             accessibilityLabel={label}
             accessibilityHint={hint}
-            accessibilityState={name === "Frame" ? { disabled, expanded: frameExpanded } : { disabled }}
-            disabled={disabled}
+            accessibilityState={
+              name === "Frame" ? { disabled, expanded: frameExpanded } : { disabled: disabled || !onPress }
+            }
+            disabled={disabled || !onPress}
             onPress={onPress}
             style={({ pressed }) => [
               styles.tool,
-              fontScale > 1.5 ? styles.fullWidth : twoColumns ? styles.halfWidth : styles.quarterWidth,
+              fontScale > 1.5 ? styles.fullWidth : twoColumns ? styles.halfWidth : styles.equalWidth,
               name === "Frame" && frameExpanded && styles.activeFrame,
               pressed && styles.pressed,
-              disabled && styles.disabled,
+              (disabled || !onPress) && styles.disabled,
             ]}
           >
             <ClipToolIcon kind={icon} />
@@ -106,12 +117,14 @@ const styles = StyleSheet.create({
   },
   halfWidth: { width: "50%", flexDirection: "row" },
   fullWidth: { width: "100%", flexDirection: "row" },
-  quarterWidth: { width: "25%" },
+  equalWidth: { flex: 1, paddingHorizontal: space[1] },
   pressed: { backgroundColor: darkColors.elevated },
   activeFrame: { backgroundColor: darkColors.surface, borderColor: darkColors.accent, borderWidth: 1 },
   disabled: { opacity: 0.55 },
   label: { color: darkColors.text, fontSize: fontSize.sm, fontWeight: "600", textAlign: "center", flexShrink: 1 },
   icon: { width: 28, height: 24, alignItems: "center", justifyContent: "center" },
+  cut: { width: 24, height: 16, flexDirection: "row", justifyContent: "space-between" },
+  cutSide: { width: 8, borderRadius: 2, backgroundColor: darkColors.accent },
   scissors: { fontSize: 24, lineHeight: 26, color: darkColors.accent },
   frameIcon: {
     width: 20,
@@ -129,6 +142,12 @@ const styles = StyleSheet.create({
 });
 
 const glyphs = {
+  cut: (
+    <View style={styles.cut}>
+      <View style={styles.cutSide} />
+      <View style={styles.cutSide} />
+    </View>
+  ),
   trim: (
     <Text allowFontScaling={false} style={styles.scissors}>
       ✂︎

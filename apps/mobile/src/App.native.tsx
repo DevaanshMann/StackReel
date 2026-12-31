@@ -31,6 +31,8 @@ import { ShotStoryboard } from "./ShotStoryboard";
 import { SingleClipCaptionEditor } from "./SingleClipCaptionEditor";
 import { SingleClipFramePanel } from "./SingleClipFramePanel";
 import { SingleClipToolDock } from "./SingleClipToolDock";
+import { SingleClipCut } from "./SingleClipCut";
+import { remapCutPlayhead } from "./clip-cuts";
 import { SingleClipTrim } from "./SingleClipTrim";
 import { TemplateExample } from "./TemplateExample";
 import { TemplateMusicControls } from "./TemplateMusicControls";
@@ -65,6 +67,7 @@ import {
   createSingleClipDraftId,
   createSingleClipDraftSession,
   createSingleClipSource,
+  cutSingleClipDraft,
   deleteSingleClipDraft,
   importSingleClipDraft,
   legacySingleClipDraftId,
@@ -73,6 +76,7 @@ import {
   MissingSingleClipVideoError,
   relinkSingleClipDraft,
   setSingleClipCaption,
+  setSingleClipCaptions,
   setSingleClipExportResolution,
   setSingleClipFit,
   setSingleClipReframe,
@@ -89,6 +93,7 @@ import {
   duplicateTemplateDraft,
   listTemplateDraftIds,
   loadTemplateDraft,
+  removeFootageClip,
   renameTemplateDraft,
 } from "./template-drafts";
 import type { TemplateDraftEdits, TemplateDraftSession } from "./template-drafts";
@@ -168,7 +173,7 @@ type SlotEdit = {
   previewCueUs: number;
 };
 type SingleEdit = {
-  kind: "single-trim" | "single-volume" | "single-caption" | "single-reframe";
+  kind: "single-cut" | "single-trim" | "single-volume" | "single-caption" | "single-reframe";
   clip: SingleClip;
   cueUs: number;
 };
@@ -339,11 +344,12 @@ export default function App() {
 
   const templateDraft = getEditorDraft(templateDrafts, route);
   const footageShots = templateDraft.footageShots;
+  const footageResolution = footageShots ? (templateDraft.exportResolution ?? 720) : undefined;
   const editor = useMemo<Editor>(() => {
     if (route.kind !== "template" || !footageShots) return route;
-    const template = footageTemplate(footageShots);
+    const template = footageTemplate(footageShots, footageResolution);
     return { ...route, template, slots: getVideoSlots(template) };
-  }, [route, footageShots]);
+  }, [route, footageShots, footageResolution]);
   const template = editor.kind === "template" ? editor.template : null;
   const cueTimes = useMemo(() => (template ? getStoryboardCueTimes(template) : {}), [template]);
   const textFields = useMemo(() => (template ? getTemplateTextFields(template) : []), [template]);
@@ -738,12 +744,7 @@ export default function App() {
         const restored = session.history[direction]();
         publishSingleEdit(restored);
         if (singleDraft.clip?.uri === restored.uri && cueUs !== undefined) {
-          pendingEditCueUs.current = remapTrimmedPlayhead(
-            cueUs,
-            singleDraft.clip.selection,
-            restored.selection,
-            singleClipCanvas.fps,
-          );
+          pendingEditCueUs.current = remapCutPlayhead(cueUs, singleDraft.clip, restored, singleClipCanvas.fps);
         }
       } else if (editor.kind === "template") {
         const restored = session.history[direction]({ source: readySource, outputUri });
@@ -764,36 +765,52 @@ export default function App() {
     }
   }
 
-  function confirmClearVideo(slot: TemplateVideoSlot) {
+  function confirmVideoRemoval(slot: TemplateVideoSlot) {
     if (editor.kind !== "template") return;
-    if (!Object.hasOwn(templateDraft.clips, slot.id) && !templateDraft.missingSlots.includes(slot.id)) return;
+    if (footageShots) {
+      if (footageShots.length < 2) return;
+    } else if (!Object.hasOwn(templateDraft.clips, slot.id) && !templateDraft.missingSlots.includes(slot.id)) return;
     const operation = { kind: "clear-video" } as const;
-    const cueUs = reelPreviewRef.current?.positionUs() ?? cueTimes[slot.id];
+    const cueUs = reelPreviewRef.current?.positionUs() ?? cueTimes[slot.id] ?? 0;
     if (!begin(operation)) return;
+    reelPreviewRef.current?.pause();
 
     Alert.alert(
-      `Clear video for ${slot.label}?`,
-      "This empties the slot in this draft. Your original video stays in place.",
+      footageShots ? `Remove ${slot.label}?` : `Clear video for ${slot.label}?`,
+      footageShots
+        ? "This removes the clip and its caption and closes the gap. You can undo this edit. Your original video stays in place."
+        : "This empties the slot in this draft. Your original video stays in place.",
       [
         { text: "Cancel", style: "cancel", onPress: () => finish(operation) },
         {
-          text: "Clear video",
+          text: footageShots ? "Remove clip" : "Clear video",
           style: "destructive",
           onPress: () => {
             if (!isCurrentOperation(operation)) return;
             try {
-              commitDraftEdit(
+              const changes = footageShots
+                ? removeFootageClip(templateDraft, slot.id)
+                : clearTemplateVideoSlot(templateDraft, slot.id);
+              const updated = commitDraftEdit(
                 editor,
-                { ...templateDraft, ...clearTemplateVideoSlot(templateDraft, slot.id) },
-                "clear video",
+                { ...templateDraft, ...changes },
+                footageShots ? "remove clip" : "clear video",
               );
-              pendingEditCueUs.current = cueUs;
+              if (footageShots) {
+                const index = footageShots.findIndex((shot) => shot.id === slot.id);
+                setSelectedSlotId((footageShots[index + 1] ?? footageShots[index - 1])?.id);
+                AccessibilityInfo.announceForAccessibility("Clip removed. Undo is available.");
+              }
+              pendingEditCueUs.current = mapFootagePlayhead(templateDraft, updated, cueUs);
               setMediaPanel(null);
             } catch (cause) {
               setFeedback({
                 kind: "error",
                 slotId: slot.id,
-                message: errorMessage(`Couldn’t clear the video for ${slot.label}.`, cause),
+                message: errorMessage(
+                  footageShots ? `Couldn’t remove ${slot.label}.` : `Couldn’t clear the video for ${slot.label}.`,
+                  cause,
+                ),
               });
             } finally {
               finish(operation);
@@ -1078,15 +1095,17 @@ export default function App() {
 
   function changeExportResolution(resolution: SingleClipResolution) {
     const clip = singleDraft.clip;
-    if (
-      !clip ||
-      clip.exportResolution === resolution ||
-      activity?.kind !== "export-sheet" ||
-      !isCurrentOperation(activity)
-    )
-      return;
+    if (activity?.kind !== "export-sheet" || !isCurrentOperation(activity)) return;
+    if ((clip?.exportResolution ?? footageResolution) === resolution) return;
     try {
-      publishSingleEdit(setSingleClipExportResolution(clip, resolution));
+      if (clip) {
+        publishSingleEdit(setSingleClipExportResolution(clip, resolution));
+      } else if (editor.kind === "template" && footageShots) {
+        // Changing the footage canvas remounts the preview under the sheet.
+        const cueUs = pendingEditCueUs.current ?? reelPreviewRef.current?.positionUs();
+        commitDraftEdit(editor, { ...templateDraft, exportResolution: resolution }, "export resolution");
+        pendingEditCueUs.current = cueUs;
+      } else return;
       setFeedback(null);
     } catch (cause) {
       setFeedback({ kind: "error", message: errorMessage("Couldn’t save the export resolution.", cause) });
@@ -1458,6 +1477,7 @@ export default function App() {
   const exportCanvas = clip ? exportCanvases[clip.exportResolution] : canvas;
   const projectTitle = templateDraft.name ?? template?.name ?? singleProjectLabel ?? "Single-clip editor";
   const mediaOpen = mediaPanel !== null && !!preview.source;
+  const onRemoveClip = footageShots && footageShots.length > 1 ? confirmVideoRemoval : undefined;
   function showMedia(panel: typeof mediaPanel) {
     if (activeOperation.current || !isCurrentScreen()) return;
     reelPreviewRef.current?.pause();
@@ -1518,7 +1538,8 @@ export default function App() {
           recovery={importing ? activity.recovery : undefined}
           onSelectOrdered={(slots) => selectTemplateVideos(slots, "Photos")}
           onSelect={(slot, source) => selectTemplateVideos([slot], source)}
-          onClear={confirmClearVideo}
+          onClear={confirmVideoRemoval}
+          onRemoveClip={onRemoveClip}
         />
       )}
       {mediaOpen && selectedShot && selectedShot.status !== "Ready" && (
@@ -1652,6 +1673,7 @@ export default function App() {
         !fullScreen && !mediaOpen && selectedShot ? (
           <TemplateShotToolDock
             shot={selectedShot}
+            onRemoveClip={preview.source ? onRemoveClip : undefined}
             recoverable={canRelinkShot}
             onArrange={readySlots.length >= 2 ? openArranger : undefined}
             onMusic={
@@ -1696,8 +1718,13 @@ export default function App() {
                 disabled={busy}
                 frameExpanded={frameOpen}
                 frameButtonRef={frameButtonRef}
-                hasCaption={!!clip.caption}
+                hasCaption={!!clip.caption || !!clip.captions?.length}
                 onTrim={() => openSingleEdit("single-trim", clip)}
+                onCut={
+                  clip.selection.endFrame - clip.selection.startFrame > 1
+                    ? () => openSingleEdit("single-cut", clip)
+                    : undefined
+                }
                 onFrame={() => {
                   if (activeOperation.current || !isCurrentScreen()) return;
                   reelPreviewRef.current?.pause();
@@ -1724,6 +1751,7 @@ export default function App() {
             height: activity.clip.media.height,
             trimInUs: frameToUs(activity.clip.selection.startFrame, singleClipCanvas.fps),
             trimOutUs: frameToUs(activity.clip.selection.endFrame, singleClipCanvas.fps),
+            cuts: activity.clip.cuts,
             reframe: activity.clip.reframe,
           }}
           onApply={(reframe) => {
@@ -1750,6 +1778,20 @@ export default function App() {
             if (!isCurrentOperation(activity)) return;
             publishSingleEdit(setSingleClipVolume(activity.clip, volumePercent));
             finishPlayheadEdit(activity);
+          }}
+          onCancel={() => cancelPlayheadEdit(activity)}
+        />
+      )}
+      {activity?.kind === "single-cut" && (
+        <SingleClipCut
+          clip={activity.clip}
+          initialPositionUs={activity.cueUs}
+          onApply={(range) => {
+            if (!isCurrentOperation(activity)) return;
+            const updated = cutSingleClipDraft(activity.clip, range);
+            publishSingleEdit(updated);
+            const join = Math.min(range.startFrame, updated.selection.endFrame - 1);
+            finishPlayheadEdit(activity, frameToUs(join - updated.selection.startFrame, singleClipCanvas.fps));
           }}
           onCancel={() => cancelPlayheadEdit(activity)}
         />
@@ -1994,7 +2036,8 @@ export default function App() {
           width={exportCanvas.width}
           height={exportCanvas.height}
           fps={exportCanvas.fps}
-          resolution={clip?.exportResolution}
+          resolution={clip?.exportResolution ?? footageResolution}
+          resolutionScope={footageShots ? "footage" : "single"}
           outputUri={outputUri}
           operation={exportOperation}
           feedback={feedback}
@@ -2017,10 +2060,14 @@ export default function App() {
         <SingleClipCaptionEditor
           clip={activity.clip}
           cueUs={Math.min(activity.cueUs, trimOutPreviewUs(activity.clip.selection, singleClipCanvas.fps))}
-          onApply={(value, position) => {
+          onApply={(edit, cueUs) => {
             if (!isCurrentOperation(activity)) return;
-            publishSingleEdit(setSingleClipCaption(activity.clip, value, position));
-            finishPlayheadEdit(activity);
+            publishSingleEdit(
+              "captions" in edit
+                ? setSingleClipCaptions(activity.clip, edit.captions)
+                : setSingleClipCaption(activity.clip, edit.text, edit.position),
+            );
+            finishPlayheadEdit(activity, cueUs);
           }}
           onCancel={() => cancelPlayheadEdit(activity)}
         />

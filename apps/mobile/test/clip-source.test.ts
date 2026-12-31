@@ -1,3 +1,4 @@
+import { checkPlanInvariants } from "@stackreel/core";
 import type { RenderPlan } from "@stackreel/core";
 import { describe, expect, it } from "vitest";
 import { defaultClipReframe } from "../src/clip-reframe";
@@ -8,6 +9,7 @@ import {
   isSingleClipResolution,
 } from "../src/clip-source";
 import type { SingleClipFit, SingleClipResolution } from "../src/clip-source";
+import type { TimedCaption } from "../src/single-clip-caption";
 
 const uri = "file:///video%20clip.mov";
 const landscapeVideo = { width: 1920, height: 1080, startUs: 0, durationUs: 2_014_000 };
@@ -196,7 +198,136 @@ describe("single-clip trim", () => {
   });
 });
 
+describe("single-clip cuts", () => {
+  it("keeps one-frame ranges on a continuous clock and the same crop and caption across both cuts", () => {
+    const selection = { startFrame: 1, endFrame: 4 };
+    const cuts = [
+      { startFrame: 2, endFrame: 4 },
+      { startFrame: 5, endFrame: 7 },
+    ];
+    const reframe = { zoom: 2, x: 1, y: 0 };
+    const { plan, assets } = parseSource(
+      createTrimmedClipSource(
+        uri,
+        landscapeVideo,
+        selection,
+        "cover",
+        reframe,
+        -6,
+        "Hold",
+        1080,
+        "top",
+        undefined,
+        cuts,
+      ),
+    );
+    expect(assets).toEqual({ clip: uri });
+    expect(checkPlanInvariants(plan)).toEqual([]);
+    expect(plan.durationUs).toBe(100_000);
+    expect(plan.layers.map((layer) => layer.id)).toEqual(["video/0", "caption/0", "video/1", "video/2"]);
+    expect(plan.layers[1]).toMatchObject({ text: "Hold", startUs: 0, endUs: 100_000, placement: { anchor: "top" } });
+    const videos = plan.layers.filter((layer) => layer.kind === "video");
+    const times = [
+      [0, 33_333, 33_333, 66_667],
+      [33_333, 66_667, 133_333, 166_667],
+      [66_667, 100_000, 233_333, 266_667],
+    ] as const;
+    expect(plan.audio).toHaveLength(times.length);
+    times.forEach(([startUs, endUs, sourceStartUs, sourceEndUs], index) => {
+      expect(plan.audio[index]).toMatchObject({
+        id: `video/${index}`,
+        startUs,
+        endUs,
+        gainDb: -6,
+        source: {
+          assetUri: "clip",
+          sourceStartUs,
+          sourceEndUs,
+          rate: (sourceEndUs - sourceStartUs) / (endUs - startUs),
+        },
+      });
+      expect(videos[index]).toMatchObject({
+        ...plan.audio[index],
+        fit: "cover",
+        transform: videos[0]!.transform,
+        cropPx: videos[0]!.cropPx,
+      });
+    });
+  });
+
+  it("maps a reframe preview through cuts before, inside and after its shortened interval", () => {
+    const media = { ...landscapeVideo, startUs: 2_000_000, durationUs: 1_000_000 };
+    const cuts = [
+      { startFrame: 5, endFrame: 8 },
+      { startFrame: 65, endFrame: 66 },
+      { startFrame: 95, endFrame: 96 },
+    ];
+    const { plan } = parseSource(createClipSource(uri, media, undefined, "cover", 0, undefined, cuts));
+    expect(plan.layers).toMatchObject([
+      { startUs: 0, endUs: 66_667, source: { sourceStartUs: 2_100_000, sourceEndUs: 2_166_667 } },
+      { startUs: 66_667, endUs: 1_000_000, source: { sourceStartUs: 2_200_000, sourceEndUs: 3_133_333 } },
+    ]);
+    expect(checkPlanInvariants(plan)).toEqual([]);
+  });
+});
+
 describe("single-clip export resolution", () => {
+  it.each([720, 1080] as const)("clips timed captions on the same frame grid at %ip", (resolution) => {
+    const selection = { startFrame: 2, endFrame: 9 };
+    const cues: TimedCaption[] = [
+      { startFrame: 0, endFrame: 2, text: "Hidden", position: "bottom" },
+      { startFrame: 2, endFrame: 3, text: "One frame", position: "top" },
+      { startFrame: 3, endFrame: 5, text: "Next", position: "center" },
+      { startFrame: 7, endFrame: 11, text: "Last", position: "bottom" },
+      { startFrame: 11, endFrame: 12, text: "Later", position: "top" },
+    ];
+    const source = (captions?: TimedCaption[]) =>
+      createTrimmedClipSource(
+        uri,
+        landscapeVideo,
+        selection,
+        "contain",
+        undefined,
+        0,
+        undefined,
+        resolution,
+        undefined,
+        captions,
+      );
+    const { plan } = parseSource(source(cues));
+    expect(source(cues.slice(1, -1))).toBe(source(cues));
+    const baseline = parseSource(source()).plan;
+    expect(plan.audio).toEqual(baseline.audio);
+    expect(plan.layers[0]).toEqual(baseline.layers[0]);
+    expect(plan.layers.slice(1)).toMatchObject([
+      {
+        id: "caption/0",
+        itemIndex: 0,
+        text: "One frame",
+        startUs: 0,
+        endUs: 33_333,
+        placement: { anchor: "top", yPx: plan.canvas.height / 4 },
+      },
+      {
+        id: "caption/1",
+        itemIndex: 1,
+        text: "Next",
+        startUs: 33_333,
+        endUs: 100_000,
+        placement: { anchor: "center", yPx: plan.canvas.height / 2 },
+      },
+      {
+        id: "caption/2",
+        itemIndex: 2,
+        text: "Last",
+        startUs: 166_667,
+        endUs: plan.durationUs,
+        placement: { anchor: "bottom", yPx: plan.canvas.height * 0.75 },
+        style: { sizePx: resolution === 720 ? 38 : 57 },
+      },
+    ]);
+  });
+
   it("fits the original footage at 1080p and scales the caption with the picture", () => {
     const media = { ...landscapeVideo, width: 3840, height: 2160 };
     const selection = { startFrame: 2, endFrame: 32 };

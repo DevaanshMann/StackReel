@@ -259,6 +259,17 @@ describe("duplicating a template draft", () => {
 });
 
 describe("template draft storage", () => {
+  it("keeps a fixed template's canvas and export independent of the footage resolution setting", () => {
+    const { edits, beforeFile } = fixture();
+    const source = createTemplateSource(beforeAfter, edits.clips, edits.textOverrides, edits.music);
+    const outputUri = "file:///Caches/template.mp4";
+    const saved = commitTemplateDraftUpdate(beforeAfter, { ...edits, source, outputUri, exportResolution: 720 });
+    expect(saved).toEqual({ source, outputUri });
+    expect(loadTemplateDraft(beforeAfter)).not.toHaveProperty("exportResolution");
+    const snapshot = new File(beforeFile.parentDirectory, "draft-1.json");
+    expect(JSON.parse(snapshot.textSync())).not.toHaveProperty("exportResolution");
+  });
+
   it("reopens a short clip swapped into a longer countdown slot with its sound and held frame intact", () => {
     const template = mobileTemplates.find(({ id }) => id === "top-5-countdown")!;
     const slots = getVideoSlots(template);

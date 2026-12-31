@@ -8,6 +8,7 @@ import type { GestureResponderEvent, NativeTouchEvent } from "react-native";
 import { ClipPreview, errorMessage } from "./ClipPreview";
 import { EditorInspector } from "./EditorInspector";
 import { Action, textStyles } from "./Screen";
+import type { ClipFrameRange } from "./clip-source";
 import { createClipSource } from "./clip-source";
 import { defaultClipReframe, getClipCrop, maxClipReframeZoom } from "./clip-reframe";
 import type { ClipReframe } from "./clip-reframe";
@@ -59,7 +60,13 @@ export function ReframeSheet({
 }: {
   id: string;
   title: string;
-  clip: Size & { uri: string; trimInUs: number; trimOutUs: number; reframe?: ClipReframe | undefined };
+  clip: Size & {
+    uri: string;
+    trimInUs: number;
+    trimOutUs: number;
+    cuts?: ClipFrameRange[] | undefined;
+    reframe?: ClipReframe | undefined;
+  };
   canvas: MobileTemplate["canvas"];
   initialPositionUs: number;
   previewGainDb?: number;
@@ -86,6 +93,8 @@ export function ReframeSheet({
       { width, height, fps: canvas.fps, background: canvas.background ?? PLAN_DEFAULTS.background },
       "fill",
       previewGainDb,
+      undefined,
+      clip.cuts,
     );
     return { source, width, height };
   }, [canvas, clip, previewGainDb]);

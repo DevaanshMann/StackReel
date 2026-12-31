@@ -1,8 +1,10 @@
 import type { PlanCanvas, TextLayer } from "@stackreel/core";
+import type { ClipFrameRange } from "./clip-source";
 
 export const captionLimit = 80;
 const captionHeight = { top: 0.25, center: 0.5, bottom: 0.75 } as const;
 export type CaptionPosition = keyof typeof captionHeight;
+export type TimedCaption = ClipFrameRange & { text: string; position: CaptionPosition };
 
 export function readCaptionPosition(value: unknown): CaptionPosition {
   if (value === undefined) return "bottom";
@@ -24,20 +26,47 @@ export function readSingleClipCaption(value: unknown): string | undefined {
   return text || undefined;
 }
 
+/** Validate against the original source, including captions outside the current trim. */
+export function readTimedCaptions(value: unknown, bounds: ClipFrameRange): TimedCaption[] {
+  if (!Array.isArray(value)) throw new TypeError("The caption track must be a list.");
+  const captions: TimedCaption[] = [];
+  for (const cue of value) {
+    if (!cue || typeof cue !== "object" || cue.position === undefined) throw new Error("Invalid timed caption.");
+    const { startFrame, endFrame } = cue;
+    if (
+      !Number.isSafeInteger(startFrame) ||
+      !Number.isSafeInteger(endFrame) ||
+      startFrame < bounds.startFrame ||
+      endFrame > bounds.endFrame ||
+      endFrame <= startFrame
+    )
+      throw new RangeError("Choose at least one frame within the video for each caption.");
+    const text = readSingleClipCaption(cue.text);
+    if (!text) throw new Error("Enter text for each caption.");
+    captions.push({ startFrame, endFrame, text, position: readCaptionPosition(cue.position) });
+  }
+  captions.sort((a, b) => a.startFrame - b.startFrame);
+  if (captions.some((cue, index) => index > 0 && cue.startFrame < captions[index - 1]!.endFrame))
+    throw new RangeError("Captions cannot overlap.");
+  return captions;
+}
+
 export function singleClipCaptionLayer(
   text: string,
   canvas: PlanCanvas,
   endUs: number,
   position: CaptionPosition = "bottom",
+  startUs = 0,
+  itemIndex = 0,
 ): TextLayer {
   const scale = canvas.width / 720;
   return {
-    id: "caption/0",
+    id: `caption/${itemIndex}`,
     trackId: "caption",
-    itemIndex: 0,
+    itemIndex,
     kind: "text",
     z: 1,
-    startUs: 0,
+    startUs,
     endUs,
     opacity: 1,
     text,

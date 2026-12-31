@@ -8,11 +8,12 @@ import type { SingleClipFit } from "../src/clip-source";
 import { restoreDraftExport, retainDraftExport } from "../src/draft-export";
 import { discardPickerCopy } from "../src/draft-files";
 import { captionLimit } from "../src/single-clip-caption";
-import type { CaptionPosition } from "../src/single-clip-caption";
+import type { CaptionPosition, TimedCaption } from "../src/single-clip-caption";
 import {
   createSingleClipDraftId,
   createSingleClipDraftSession,
   createSingleClipSource,
+  cutSingleClipDraft,
   deleteSingleClipDraft,
   importSingleClipDraft,
   legacySingleClipDraftId,
@@ -21,6 +22,7 @@ import {
   MissingSingleClipVideoError,
   relinkSingleClipDraft,
   setSingleClipCaption,
+  setSingleClipCaptions,
   setSingleClipExportResolution,
   setSingleClipFit,
   setSingleClipReframe,
@@ -68,6 +70,160 @@ beforeEach(() => {
   storage.blockedDeletion = "";
 });
 afterEach(() => vi.restoreAllMocks());
+
+describe("single-clip timed captions", () => {
+  const intro: TimedCaption = { startFrame: 30, endFrame: 45, text: "Doors open", position: "top" };
+  const outro: TimedCaption = { startFrame: 99, endFrame: 150, text: "Encore", position: "center" };
+
+  it("keeps fully trimmed cues through edits, undo, redo, reopen and extending the trim", async () => {
+    const clip = (await importVideo())!;
+    const session = createSingleClipDraftSession(clip.draftId);
+    const track = setSingleClipCaptions(clip, [outro, { ...intro, text: " Doors\nopen " }]);
+    expect(track.captions).toEqual([intro, outro]);
+    const cut = trimSingleClipDraft(track, trimmed);
+    expect(JSON.parse(cut.source).plan.layers).toHaveLength(1);
+    expect(cut.source).toBe(createSingleClipSource({ ...clip, selection: trimmed }));
+    expect(session.undo()).toEqual(track);
+    expect(session.redo()).toEqual(cut);
+
+    const revised = { ...intro, text: "Welcome" };
+    const changed = setSingleClipCaptions(cut, [revised, outro]);
+    expect(changed.source).toBe(cut.source);
+    expect(setSingleClipCaptions(changed, [{ ...revised }, outro])).toBe(changed);
+    expect(() => setSingleClipVolume(cut, 25)).toThrow(/changed/);
+    expect(session.undo()).toEqual(cut);
+    expect(session.redo()).toEqual(changed);
+    session.close();
+
+    const reopened = loadSingleClipDraft()!;
+    expect(reopened.captions).toEqual([revised, outro]);
+    const extended = trimSingleClipDraft(reopened, { startFrame: 42, endFrame: 150 });
+    expect(JSON.parse(extended.source).plan.layers.slice(1)).toMatchObject([
+      { text: "Welcome", startUs: 0, endUs: 100_000 },
+      { text: "Encore", startUs: 1_900_000, endUs: 3_600_000 },
+    ]);
+  });
+
+  it("saves a switch between equivalent whole and timed captions and clears either mode", async () => {
+    const clip = (await importVideo())!;
+    const whole = setSingleClipCaption(clip, intro.text, intro.position);
+    const timed = setSingleClipCaptions(whole, [{ ...intro, ...clip.selection }]);
+    expect(timed.source).toBe(whole.source);
+    expect(timed).not.toHaveProperty("caption");
+    expect(timed).not.toHaveProperty("captionPosition");
+    expect(loadSingleClipDraft()).toEqual(timed);
+    expect(() => setSingleClipCaption(whole, "Late edit")).toThrow(/changed/);
+    const restored = setSingleClipCaption(timed, intro.text, intro.position);
+    expect(restored).toEqual(whole);
+    expect(JSON.parse(manifest(restored).textSync())).not.toHaveProperty("captions");
+    expect(setSingleClipCaptions(restored, [])).toEqual(clip);
+    expect(setSingleClipCaption(setSingleClipCaptions(clip, [intro]), "")).toEqual(clip);
+    expect(loadSingleClipDraft()).toEqual(clip);
+  });
+
+  it("clears the track on replacement and restores it with the original video on undo", async () => {
+    const clip = setSingleClipCaptions((await importVideo())!, [intro, outro]);
+    const session = createSingleClipDraftSession(clip.draftId);
+    const replacement = (await importVideo())!;
+    expect(replacement).not.toHaveProperty("captions");
+    expect(loadSingleClipDraft()).toEqual(replacement);
+    expect(session.undo()).toEqual(clip);
+    expect(loadSingleClipDraft()).toEqual(clip);
+    session.close();
+  });
+
+  it.each([
+    { captions: null },
+    { captions: [null] },
+    { captions: [{ ...intro, startFrame: 29 }] },
+    { captions: [{ ...outro, endFrame: 151 }] },
+    { captions: [{ ...intro, startFrame: 30.5 }] },
+    { captions: [{ ...intro, endFrame: 30 }] },
+    { captions: [{ ...intro, endFrame: 29 }] },
+    { captions: [intro, { ...outro, startFrame: 44 }] },
+    { captions: [{ ...intro, text: "   " }] },
+    { captions: [{ ...intro, text: "🎬".repeat(captionLimit + 1) }] },
+    { captions: [{ ...intro, position: "left" }] },
+    { captions: [intro], caption: "Both modes" },
+    { captions: [intro], captionPosition: "bottom" },
+  ])("rejects invalid caption tracks without changing the draft (%j)", async (fields) => {
+    const clip = (await importVideo())!;
+    const snapshot = manifest(clip);
+    const original = snapshot.textSync();
+    if (!("caption" in fields || "captionPosition" in fields)) {
+      expect(() => setSingleClipCaptions(clip, fields.captions as TimedCaption[])).toThrow();
+      expect(snapshot.textSync()).toBe(original);
+    }
+    const invalid = JSON.stringify({ ...JSON.parse(original), ...fields });
+    snapshot.writeSync(invalid);
+    expect(() => loadSingleClipDraft()).toThrow();
+    expect(snapshot.textSync()).toBe(invalid);
+  });
+});
+
+describe("single-clip cuts", () => {
+  it("distinguishes an extendible trim from identical output with a cut and validates the shorter bounds", async () => {
+    const clip = (await importVideo())!;
+    const session = createSingleClipDraftSession(clip.draftId);
+    const selection = { startFrame: 30, endFrame: 120 };
+    const trimmed = trimSingleClipDraft(clip, selection);
+    const original = session.undo();
+    const cut = cutSingleClipDraft(original, { startFrame: 120, endFrame: 150 });
+    expect(cut.source).toBe(trimmed.source);
+    expect(cut.selection).toEqual(selection);
+    expect(() => setSingleClipVolume(trimmed, 40)).toThrow(/changed/);
+    expect(() => trimSingleClipDraft(cut, clip.selection)).toThrow(/within the video/);
+    expect(() => setSingleClipCaptions(cut, [{ ...clip.selection, text: "Long", position: "top" }])).toThrow(
+      /within the video/,
+    );
+    expect(() => cutSingleClipDraft(cut, selection)).toThrow();
+    expect(() => cutSingleClipDraft(cut, { startFrame: 29, endFrame: 33 })).toThrow();
+    expect(loadSingleClipDraft()).toEqual(cut);
+    expect(session.undo()).toEqual(clip);
+    expect(session.redo()).toEqual(cut);
+    const replacement = (await importVideo())!;
+    expect(replacement).not.toHaveProperty("cuts");
+    expect(session.undo()).toEqual(cut);
+    session.close();
+  });
+
+  it("commits removal of a one-frame caption and its footage atomically", async () => {
+    const range = { startFrame: 73, endFrame: 74 };
+    const clip = setSingleClipCaptions((await importVideo())!, [{ ...range, text: "Flash", position: "top" }]);
+    const session = createSingleClipDraftSession(clip.draftId);
+    const before = new Map(storage.files);
+    storage.interruptMove = true;
+    expect(() => cutSingleClipDraft(clip, range)).toThrow("Interrupted write");
+    expect(storage.files).toEqual(before);
+    expect(session.undoLabel).toBeNull();
+    storage.interruptMove = false;
+    const cut = cutSingleClipDraft(clip, range);
+    expect(cut).not.toHaveProperty("captions");
+    expect(cut.cuts).toEqual([range]);
+    expect(loadSingleClipDraft()).toEqual(cut);
+    expect(session.undo()).toEqual(clip);
+    session.close();
+  });
+
+  it.each([
+    { cuts: null },
+    { cuts: [{ startFrame: 29, endFrame: 30 }] },
+    { cuts: [{ startFrame: 100, endFrame: 151 }] },
+    { cuts: [{ startFrame: 35, endFrame: 45 }], selection: { startFrame: 60, endFrame: 141 } },
+    {
+      cuts: [{ startFrame: 35, endFrame: 45 }],
+      captions: [{ startFrame: 140, endFrame: 141, text: "Hidden", position: "top" }],
+    },
+  ])("preserves an unreadable cut manifest for recovery (%j)", async (fields) => {
+    const clip = trimSingleClipDraft((await importVideo())!, trimmed);
+    const snapshot = manifest(clip);
+    const invalid = JSON.stringify({ ...JSON.parse(snapshot.textSync()), ...fields });
+    snapshot.writeSync(invalid);
+    expect(() => loadSingleClipDraft()).toThrow();
+    expect(snapshot.textSync()).toBe(invalid);
+    expect(new File(clip.uri).exists).toBe(true);
+  });
+});
 
 describe("single-clip draft storage", () => {
   it("remembers export resolution per project while keeping the editor preview at 720p", async () => {
@@ -918,6 +1074,19 @@ describe("single-clip video relinking", () => {
     setSingleClipCaption(relinked, "New cut");
     expect(session.undo()).toEqual(relinked);
     session.close();
+  });
+
+  it("relinks a cut draft against the entire original file and retains its shortened timeline", async () => {
+    const captioned = setSingleClipCaption((await importVideo())!, "Concert", "center");
+    const cut = cutSingleClipDraft(captioned, trimmed);
+    new File(cut.uri).delete();
+    const recovery = recoveryFor(cut);
+    const shorter = { ...media, durationUs: 2_200_000 };
+    await expect(relinkSingleClipDraft(recovery, replacement, shorter, () => true)).rejects.toThrow(/frame range/);
+    const relinked = (await relinkSingleClipDraft(recovery, replacement, media, () => true))!;
+    expect(relinked.cuts).toEqual([trimmed]);
+    expect(JSON.parse(relinked.source).plan).toEqual(JSON.parse(cut.source).plan);
+    expect(loadSingleClipDraft()).toEqual(relinked);
   });
 
   it("reopens a relinked legacy snapshot with the historical defaults after a cold launch", async () => {

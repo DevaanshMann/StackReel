@@ -3,24 +3,32 @@ import { getVideoThumbnails } from "@stackreel/engine";
 import { darkColors } from "@stackreel/ui";
 import { memo, useEffect, useMemo, useState } from "react";
 import { Image, StyleSheet, View } from "react-native";
+import type { ClipFrameRange } from "./clip-source";
+import { sourceFrameFor } from "./clip-cuts";
 import { canvas } from "./clip-source";
 import type { ReelFilmstripSample } from "./reel-filmstrip";
 import { filmstripSamples } from "./trim-filmstrip";
 
 export const FilmstripThumbnails = memo(function FilmstripThumbnails({
   uri,
+  cuts,
   firstFrame,
   endFrame,
   onUnavailableChange,
 }: {
   uri: string;
+  cuts?: readonly ClipFrameRange[] | undefined;
   firstFrame: number;
   endFrame: number;
   onUnavailableChange?: (unavailable: boolean) => void;
 }) {
   const samples = useMemo(
-    () => filmstripSamples(firstFrame, endFrame).map((frame) => ({ uri, timeUs: frameToUs(frame, canvas.fps) })),
-    [uri, firstFrame, endFrame],
+    () =>
+      filmstripSamples(firstFrame, endFrame).map((frame) => ({
+        uri,
+        timeUs: frameToUs(sourceFrameFor(frame, cuts), canvas.fps),
+      })),
+    [uri, firstFrame, endFrame, cuts],
   );
   return <FootageThumbnails samples={samples} onUnavailableChange={onUnavailableChange} />;
 });

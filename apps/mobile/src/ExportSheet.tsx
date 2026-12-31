@@ -14,6 +14,7 @@ type ExportSheetProps = {
   height: number;
   fps: number;
   resolution?: SingleClipResolution | undefined;
+  resolutionScope: "single" | "footage";
   outputUri: string | null;
   operation: { kind: "export"; progress: number; cancelling: boolean } | { kind: "share" | "save" } | null;
   feedback: { kind: "status" | "error"; message: string; scope?: string } | null;
@@ -32,6 +33,7 @@ export function ExportSheet({
   height,
   fps,
   resolution,
+  resolutionScope,
   outputUri,
   operation,
   feedback,
@@ -126,7 +128,7 @@ export function ExportSheet({
                   return (
                     <Pressable
                       key={option}
-                      testID={`single-export-${option}p`}
+                      testID={`${resolutionScope}-export-${option}p`}
                       accessibilityRole="button"
                       accessibilityLabel={`${option}p export resolution`}
                       accessibilityState={{ selected, disabled: busy }}
