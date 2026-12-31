@@ -227,6 +227,7 @@ function CaptionEditor({
       canvas={footage?.canvas ?? canvas}
       source={preview.source}
       cueUs={footage ? reelPreviewUs(footage.timelineStartUs, localUs, footage.canvas.fps) : localUs}
+      showReelTimeLabel={!!footage}
       excess={count - maxChars}
       testID={`${prefix}-preview`}
     />
@@ -296,6 +297,7 @@ function CaptionEditor({
           <FrameControl
             {...timingProps}
             control="playhead"
+            clipTime={!!footage}
             frame={drag && drag.control !== "playhead" ? shownFrame : frame}
             min={cut.startFrame}
             max={cut.endFrame - 1}
@@ -447,6 +449,7 @@ function CaptionEditor({
 function FrameControl({
   prefix,
   control,
+  clipTime = false,
   frame,
   min,
   max,
@@ -457,6 +460,7 @@ function FrameControl({
 }: {
   prefix: string;
   control: Control;
+  clipTime?: boolean;
   frame: number;
   min: number;
   max: number;
@@ -494,7 +498,7 @@ function FrameControl({
   return (
     <View style={styles.control}>
       <View style={styles.readout}>
-        <Text style={styles.label}>{label}</Text>
+        <Text style={styles.label}>{clipTime ? "Clip time" : label}</Text>
         <Text style={styles.stamp} testID={`${id}-time`}>
           {stamp}
         </Text>
@@ -506,7 +510,7 @@ function FrameControl({
           accessible
           testID={`${id}-adjustable`}
           accessibilityRole="adjustable"
-          accessibilityLabel={`Caption ${label.toLowerCase()}`}
+          accessibilityLabel={clipTime ? "Caption playhead in clip" : `Caption ${label.toLowerCase()}`}
           accessibilityHint="Adjusts by one second. Use the frame buttons for fine adjustments."
           accessibilityValue={{ min: min - origin, max: max - origin, now: shown - origin, text: stamp }}
           accessibilityState={{ disabled }}

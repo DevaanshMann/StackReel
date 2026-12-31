@@ -64,12 +64,14 @@ export function ReelTextPreview({
   source,
   cueUs,
   testID,
+  showReelTimeLabel = false,
   excess = 0,
 }: {
   canvas: Size;
   source: string | null;
   cueUs: number;
   testID: string;
+  showReelTimeLabel?: boolean;
   excess?: number;
 }) {
   const { width, height } = useWindowDimensions();
@@ -111,7 +113,7 @@ export function ReelTextPreview({
           </Text>
         )}
         <Text accessibilityLabel={`Reel frame at ${time}`} style={styles.time}>
-          {time}
+          {showReelTimeLabel ? `Reel time ${time}` : time}
         </Text>
       </View>
     </View>
@@ -131,6 +133,7 @@ const styles = StyleSheet.create({
   warning: { flexShrink: 1 },
   time: {
     ...textStyles.muted,
+    flexShrink: 1,
     marginLeft: "auto",
     fontVariant: ["tabular-nums"],
   },
