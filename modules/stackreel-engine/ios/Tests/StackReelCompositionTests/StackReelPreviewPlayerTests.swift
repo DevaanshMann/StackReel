@@ -63,6 +63,74 @@ final class StackReelPreviewPlayerTests: XCTestCase {
   }
 
   @MainActor
+  func testSeekingToEndDisplaysLastFadedFrameAndReplaysFromStart() async throws {
+    let composition = try await makeComposition(
+      withAudio: false, durationUs: 2_000_000, clipUs: 2_000_000, fadeOutUs: 300_000,
+      background: "#000000")
+    let preview = try await StackReelPreviewPlayer.prepare(composition: composition)
+    let item = try XCTUnwrap(preview.player.currentItem)
+    let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
+      kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+    ])
+    item.add(output)
+    var reported: CMTime?
+    preview.onPositionChange = { reported = $0 }
+    await assertSeek(preview, to: preview.duration)
+
+    // The last picture of the nine-frame fade still has some gray. At 2s it would be black.
+    let lastFrame = CMTime(value: 59, timescale: 30)
+    let parked = preview.player.currentTime()
+    XCTAssertEqual(parked.seconds, lastFrame.seconds, accuracy: 0.001)
+    let deadline = DispatchTime.now() + .seconds(3)
+    while !output.hasNewPixelBuffer(forItemTime: parked) && DispatchTime.now() < deadline {
+      try await Task.sleep(nanoseconds: 10_000_000)
+    }
+    do {
+      var displayed = CMTime.invalid
+      let frame = try XCTUnwrap(
+        output.copyPixelBuffer(forItemTime: parked, itemTimeForDisplay: &displayed))
+      XCTAssertEqual(displayed.seconds, lastFrame.seconds, accuracy: 0.001)
+      CVPixelBufferLockBaseAddress(frame, .readOnly)
+      defer { CVPixelBufferUnlockBaseAddress(frame, .readOnly) }
+      let pixel = try XCTUnwrap(CVPixelBufferGetBaseAddress(frame)).assumingMemoryBound(to: UInt8.self)
+      for channel in 0..<3 {
+        XCTAssertGreaterThan(pixel[channel], 10)
+        XCTAssertLessThan(pixel[channel], 70)
+      }
+    }
+    XCTAssertEqual(preview.currentTime, preview.duration)
+    XCTAssertEqual(reported, preview.duration)
+    XCTAssertEqual(preview.player.rate, 0)
+
+    let replayed = expectation(description: "playback restarts from the beginning")
+    preview.onPositionChange = { [weak preview] time in
+      guard time.seconds > 0.05, time.seconds < 0.5 else { return }
+      preview?.onPositionChange = nil
+      preview?.pause()
+      replayed.fulfill()
+    }
+    preview.play()
+    let result = await XCTWaiter.fulfillment(of: [replayed], timeout: 5)
+    XCTAssertEqual(result, .completed)
+  }
+
+  @MainActor
+  func testPartialFinalFrameAndExplicitSeekToItsStartReportDifferentPositions() async throws {
+    let preview = try await makePreview()
+    var reported: CMTime?
+    preview.onPositionChange = { reported = $0 }
+    // The 2.013457s composition includes a partial frame starting at exactly 2s.
+    let lastFrame = CMTime(value: 60, timescale: 30)
+    await assertSeek(preview, to: preview.duration)
+    XCTAssertEqual(preview.player.currentTime(), lastFrame)
+    XCTAssertEqual(preview.currentTime, preview.duration)
+    XCTAssertEqual(reported, preview.duration)
+    await assertSeek(preview, to: lastFrame)
+    XCTAssertEqual(preview.currentTime, lastFrame)
+    XCTAssertEqual(reported, lastFrame)
+  }
+
+  @MainActor
   func testClampsSeekTargetsAndSupersedesPendingSeeks() async throws {
     let preview = try await makePreview()
     await assertSeek(preview, to: CMTime(seconds: 10, preferredTimescale: 600))
@@ -199,23 +267,26 @@ final class StackReelPreviewPlayerTests: XCTestCase {
   }
 
   @MainActor
-  private func makeComposition(withAudio: Bool) async throws -> VideoComposition {
+  private func makeComposition(
+    withAudio: Bool, durationUs: Int = 2_013_457, clipUs: Int = 1_500_000,
+    fadeOutUs: Int = 0, background: String = "#0000FF"
+  ) async throws -> VideoComposition {
     let video = try await makeMovie()
     let tone = withAudio ? try makeTestTone(frequency: 440) : nil
     let json: [String: Any] = [
-      "renderPlanVersion": 1, "templateId": "preview-test", "durationUs": 2_013_457,
-      "canvas": ["width": 32, "height": 48, "fps": 30, "background": "#0000FF"],
+      "renderPlanVersion": 1, "templateId": "preview-test", "durationUs": durationUs,
+      "canvas": ["width": 32, "height": 48, "fps": 30, "background": background],
       "layers": [
         [
           "id": "video/0", "trackId": "video", "itemIndex": 0, "z": 0, "startUs": 0,
-          "endUs": 1_500_000, "opacity": 1, "kind": "video", "slotId": "clip",
+          "endUs": clipUs, "opacity": 1, "kind": "video", "slotId": "clip",
           "source": [
-            "assetUri": "video", "sourceStartUs": 0, "sourceEndUs": 1_500_000,
+            "assetUri": "video", "sourceStartUs": 0, "sourceEndUs": clipUs,
             "rate": 1, "afterEnd": "hold", "fitMode": "trim",
           ],
           "fit": "cover", "sourceSize": ["width": 32, "height": 48],
           "cropPx": ["x": 0, "y": 0, "width": 32, "height": 48],
-          "transform": [1, 0, 0, 0, 1, 0, 0, 0, 1], "fadeInUs": 0, "fadeOutUs": 0, "gainDb": 0,
+          "transform": [1, 0, 0, 0, 1, 0, 0, 0, 1], "fadeInUs": 0, "fadeOutUs": fadeOutUs, "gainDb": 0,
         ]
       ],
       "transitions": [], "warnings": [],
