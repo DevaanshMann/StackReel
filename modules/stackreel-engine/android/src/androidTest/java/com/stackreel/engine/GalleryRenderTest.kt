@@ -292,16 +292,17 @@ class GalleryRenderTest {
     verifyDissolve("Second dissolve", shares)
   }
 
+  private fun colorSource(color: String, name: String, durationMs: Long = 1_500): File {
+    val png = File(directory, "$name.png")
+    val solid = Bitmap.createBitmap(144, 256, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.parseColor(color)) }
+    png.outputStream().use { solid.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    solid.recycle()
+    val input = MediaItem.Builder().setUri(Uri.fromFile(png)).setImageDurationMs(durationMs).build()
+    val item = EditedMediaItem.Builder(input).setRemoveAudio(true).setFrameRate(30).build()
+    return encode(Composition.Builder(EditedMediaItemSequence.withVideoFrom(listOf(item))).build(), name)
+  }
+
   @Test fun bothDissolvesRenderEveryGrayStepOnTheOutputClock() {
-    fun colorSource(color: String, name: String): File {
-      val png = File(directory, "$name.png")
-      val solid = Bitmap.createBitmap(144, 256, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.parseColor(color)) }
-      png.outputStream().use { solid.compress(Bitmap.CompressFormat.PNG, 100, it) }
-      solid.recycle()
-      val input = MediaItem.Builder().setUri(Uri.fromFile(png)).setImageDurationMs(1_500).build()
-      val item = EditedMediaItem.Builder(input).setRemoveAudio(true).setFrameRate(30).build()
-      return encode(Composition.Builder(EditedMediaItemSequence.withVideoFrom(listOf(item))).build(), name)
-    }
     val dark = colorSource("#222222", "dark.mp4")
     val light = colorSource("#DDDDDD", "light.mp4")
     val middleGray = colorSource("#666666", "middle-gray.mp4")
@@ -1072,13 +1073,139 @@ class GalleryRenderTest {
     }
   }
 
-  @Test fun shortEmbeddedAudioKeepsItsPlacementAcrossTheNextShotAndMusic() {
-    fun tone(name: String): File {
-      val media = MediaItem.fromUri(Uri.fromFile(asset("$name.wav")))
-      val item = EditedMediaItem.Builder(media).setRemoveVideo(true).build()
-      val audio = EditedMediaItemSequence.withAudioFrom(listOf(item))
-      return encode(Composition.Builder(listOf(audio)).build(), "$name.m4a")
+  private fun tone(name: String): File {
+    val media = MediaItem.fromUri(Uri.fromFile(asset("$name.wav")))
+    val item = EditedMediaItem.Builder(media).setRemoveVideo(true).build()
+    val audio = EditedMediaItemSequence.withAudioFrom(listOf(item))
+    return encode(Composition.Builder(listOf(audio)).build(), "$name.m4a")
+  }
+
+  @Test fun clipAudioKeepsItsLastAacPacketsWithoutExtendingRealTrims() {
+    val source = File(directory, "audible.mp4")
+    val sound = tone("first")
+    makeAudibleSource(asset("samples/balcony-before.mp4"), sound, source, 5_000_000)
+    fun audioEnd(reel: ReelComposition, file: File = source): Long {
+      val audio = reel.build().sequences.single { C.TRACK_TYPE_AUDIO in it.trackTypes }
+      val item = audio.editedMediaItems.single { it.mediaItem.localConfiguration?.uri == Uri.fromFile(file) }
+      return item.mediaItem.clippingConfiguration.endPositionUs
     }
+    fun trackEnd(file: File) = LocalMedia.probe(file, false).let {
+      it.getValue("startUs").toLong() + it.getValue("durationUs").toLong()
+    }
+    val end = trackEnd(source)
+    // Neither a silent video tail nor a real trim should extend the audio item.
+    assertEquals(end, audioEnd(reel("gapped-source", 270, mapOf("clip" to source))))
+    assertEquals(1_000_000L, audioEnd(reel("half-speed", 270, mapOf("numbered.mp4" to source))))
+    // A trim exactly at the sound's endpoint still has video after it.
+    val edited = JSONObject(asset("gapped-source.json").readText())
+    edited.getJSONObject("assets").put("clip", Uri.fromFile(source).toString())
+    val entry = edited.getJSONObject("plan").getJSONArray("audio").getJSONObject(0)
+    entry.put("endUs", end)
+    entry.getJSONObject("source").put("sourceEndUs", end)
+    assertEquals(end, audioEnd(ReelComposition(context, edited.toString(), 270)))
+    // A complete AAC file needs its final padded packets even after the nominal duration.
+    edited.getJSONObject("assets").put("audio", Uri.fromFile(sound).toString())
+    val duration = trackEnd(sound)
+    entry.put("endUs", duration)
+    entry.getJSONObject("source").put("assetUri", "audio").put("sourceEndUs", duration)
+    assertEquals(C.TIME_END_OF_SOURCE, audioEnd(ReelComposition(context, edited.toString(), 270), sound))
+  }
+
+  @Test fun silentFootageIsAllowedButDamagedEmbeddedAudioStopsComposition() {
+    val video = File(directory, "silent.mp4")
+    writeNumberedVideo(video, frameCount = 48)
+    fun plan(file: File) = reel("half-speed", 270, mapOf("numbered.mp4" to file))
+    assertTrue(plan(video).directPlayback)
+    assertTrue(plan(video).build().sequences.none { C.TRACK_TYPE_AUDIO in it.trackTypes })
+    val damaged = File(directory, "incomplete.mp4")
+    makeAudibleSource(video, tone("first"), damaged, 2_000_000)
+    assertTrue("Retimed audio needs the rendered playback clock", !plan(damaged).directPlayback)
+    // A later media fragment is truncated, while the first audio and video samples remain readable.
+    damaged.appendBytes(byteArrayOf(0, 0, 1, 0) + "mdat".toByteArray())
+    assertThrows(IncompleteMediaException::class.java) { LocalMedia.probe(damaged, false) }
+    assertThrows(IncompleteMediaException::class.java) { plan(damaged).build() }
+  }
+
+  @Test fun aRepeatedSlowShotAfterASlideEndsOnItsLastSourcePicture() {
+    val source = File(directory, "numbered.mp4")
+    writeNumberedVideo(source, frameCount = 120, fps = 30)
+    val output = export(reel("repeated-slide", 270))
+    verifyCadence(output, 288)
+    // At half speed the intermediate tick can pick either neighbour. It must never jump back.
+    var previous = -1
+    for (tick in 280 until 288) {
+      val actual = sourceFrameNumber(frame(output, (tick * 1_000_000.0 / 30).roundToLong()), 7)
+      val local = tick - 48
+      val last = minOf(119, (local + 1) / 2)
+      assertTrue("Frame $tick after $previous showed source $actual", actual >= previous && actual in (local / 2)..last)
+      previous = actual
+    }
+  }
+
+  @Test fun slidesMoveInAllFourDirectionsAndCrossfadeRetimedClipAudioOverMusic() {
+    fun audible(name: String, color: String, sound: String): File {
+      val video = colorSource(color, "$name-video.mp4", 2_000)
+      val source = File(directory, "$name.mp4")
+      makeAudibleSource(video, tone(sound), source, 2_000_000)
+      return source
+    }
+    val inputs = mapOf("dark.mp4" to audible("dark", "#333333", "first"),
+      "light.mp4" to audible("light", "#DDDDDD", "second"))
+    val plan = reel("audible-slides", 360, inputs)
+    val output = export(plan)
+    verifyCadence(output, 102)
+    val stills = ReelStill(context, plan)
+    val directions = listOf("left", "right", "up", "down")
+    for ((index, direction) in directions.withIndex()) {
+      // Sample the middle of each twelfth of the canvas along the axis of travel.
+      fun checkSlide(image: Bitmap, offset: Int, label: String) {
+        val horizontal = direction == "left" || direction == "right"
+        val size = if (horizontal) image.width else image.height
+        fun red(at: Int) = Color.red(if (horizontal) image.getPixel(at, image.height / 2)
+          else image.getPixel(image.width / 2, at))
+        assertTrue("$label $direction has a black gap at offset $offset", (0 until size).all { red(it) > 20 })
+        for (band in 0 until 12) {
+          val position = if (direction == "left" || direction == "up") 11 - band else band
+          val light = if (index % 2 == 0) band < offset else band >= offset
+          assertEquals("$label $direction at offset $offset, band $band", if (light) 221.0 else 51.0,
+            red((2 * position + 1) * size / 24).toDouble(), 20.0)
+        }
+      }
+      LocalMedia.frames(output) { reader ->
+        for (offset in 0..12) {
+          val time = ((18 * (index + 1) + offset) * 1_000_000.0 / 30).roundToLong()
+          val image = requireNotNull(reader.getFrameAtTime(time, MediaMetadataRetriever.OPTION_CLOSEST))
+          checkSlide(image, offset, "Export")
+          image.recycle()
+          if (offset % 6 == 0) checkSlide(runBlocking { stills.render(time) }, offset, "Preview")
+        }
+      }
+    }
+
+    // The 440 Hz clips are at half volume, the 880 Hz clips at full volume and the middle clip muted.
+    // Center 100 ms windows on the solo shots and each quarter of every 400 ms crossfade.
+    val centers = (0..4).flatMap { shot ->
+      val solo = shot * 600_000L + 500_000
+      if (shot == 4) listOf(solo) else listOf(solo, solo + 200_000, solo + 300_000, solo + 400_000)
+    }
+    val windows = centers.map { it - 50_000 until it + 50_000 }.toTypedArray()
+    val levels = readAudio(output, intArrayOf(110, 440, 880), *windows)
+    val shotLevels = listOf(.20, .18, 0.0, .18, .20)
+    for ((i, reading) in levels.withIndex()) {
+      val shot = i / 4
+      val incoming = (i % 4) / 4.0
+      val out = if (shot % 2 == 0) 440 else 880
+      val label = "At ${centers[i]} us"
+      assertEquals("$label background", .02, reading.amplitude(110), .009)
+      assertEquals("$label outgoing", (1 - incoming) * shotLevels[shot], reading.amplitude(out), .035)
+      assertEquals("$label incoming", incoming * (shotLevels.getOrNull(shot + 1) ?: 0.0),
+        reading.amplitude(if (out == 440) 880 else 440), .035)
+    }
+    val edges = readAudio(output, intArrayOf(440), 40_000L..140_000L, 3_300_000L..3_399_999L)
+    for (edge in edges) assertEquals("First and last clip pitch and gain", .20, edge.amplitude(440), .035)
+  }
+
+  @Test fun shortEmbeddedAudioKeepsItsPlacementAcrossTheNextShotAndMusic() {
     val first = File(directory, "gapped.mp4")
     val firstVideo = encode(reel("gapped-source"), "first-video.mp4")
     makeAudibleSource(firstVideo, tone("first"), first, 5_000_000, audioStartUs = 1_000_000)

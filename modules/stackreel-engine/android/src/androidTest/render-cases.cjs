@@ -83,6 +83,32 @@ makeTone("first.wav", 2, 440, 0.4);
 makeTone("second.wav", 3, 880, 0.18);
 makeTone("speed-cue.wav", 1, 440, 0.4, 0.3, 0.6);
 
+// Each selected trim plays for one second. Four 12-frame overlaps leave 102 output frames.
+const slideShots = [2, 0.5, 1, 0.5, 1.5].map((speed, index) => ({
+  id: `shot-${index + 1}`,
+  frames: 30 * speed,
+  speed,
+  ...(index && { transition: { type: "slide", direction: ["left", "right", "up", "down"][index - 1], frames: 12 } }),
+}));
+const slides = footageTemplate(slideShots);
+const slideClips = Object.fromEntries(
+  getVideoSlots(slides).map((slot, index) => {
+    const name = index % 2 ? "light.mp4" : "dark.mp4";
+    const clip = createTemplateClip(slot, name, name, { width: 144, height: 256, startUs: 0, durationUs: 2_000_000 });
+    const trimmed = { ...clip, trimOutUs: slideShots[index].speed * 1_000_000 };
+    return [slot.id, setTemplateClipVolume(trimmed, [50, 100, 0, 100, 50][index])];
+  }),
+);
+writeFileSync(
+  path.join(destination, "audible-slides.json"),
+  createTemplateSource(
+    slides,
+    slideClips,
+    {},
+    createTemplateMusic("background.wav", "Bed", { startUs: 0, durationUs: 8_000_000 }),
+  ),
+);
+
 const audioTemplate = {
   schemaVersion: 1,
   id: "gapped-audio",
@@ -273,6 +299,15 @@ const timedClip = createTemplateClip(timedSlot, "numbered.mp4", "Numbered footag
 writeFileSync(
   path.join(destination, "half-speed.json"),
   createTemplateSource(timedTemplate, { [timedSlot.id]: timedClip }),
+);
+const repeated = footageTemplate([
+  { id: "shot-1", frames: 120, speed: 2 },
+  { id: "shot-2", frames: 120, speed: 0.5, transition: { type: "slide", direction: "left", frames: 12 } },
+]);
+const fourSeconds = { ...timedClip, sourceEndUs: 4_000_000, trimOutUs: 4_000_000 };
+writeFileSync(
+  path.join(destination, "repeated-slide.json"),
+  createTemplateSource(repeated, { "shot-1": fourSeconds, "shot-2": fourSeconds }),
 );
 timedItem.fadeInUs = 1_600_000;
 writeFileSync(

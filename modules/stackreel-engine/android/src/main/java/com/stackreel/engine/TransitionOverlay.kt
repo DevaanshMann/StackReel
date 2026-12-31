@@ -9,7 +9,7 @@ import kotlin.math.roundToLong
 
 /** Stage only overlap ticks before the encoder opens its GL pipeline. The drawing
  * callback reads finished pictures from the job's scratch file and never seeks a video. */
-internal class DissolveOverlay(
+internal class TransitionOverlay(
   context: Context,
   private val reel: ReelComposition,
   windows: List<JSONObject>,
@@ -29,7 +29,7 @@ internal class DissolveOverlay(
       val extractors = mutableMapOf<JSONObject, FrameExtractor>()
       try {
         while (time(tick) < window.end) {
-          if (Thread.currentThread().isInterrupted) throw InterruptedException("Dissolve preparation was cancelled.")
+          if (Thread.currentThread().isInterrupted) throw InterruptedException("Transition preparation was cancelled.")
           val bitmap = still.footageAt(time(tick), extractors)
           try { offsets[tick] = scratch.append(bitmap) }
           finally { bitmap.recycle() }

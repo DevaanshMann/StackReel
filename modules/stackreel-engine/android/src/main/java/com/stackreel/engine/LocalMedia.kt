@@ -35,7 +35,11 @@ internal object LocalMedia {
     }
   }
 
-  fun probe(file: File, video: Boolean): Map<String, Double> {
+  fun probe(file: File, video: Boolean): Map<String, Double> =
+    probeIfPresent(file, video) ?: error("This file has no ${if (video) "video" else "audio"} track.")
+
+  // Missing embedded audio is normal. A damaged or unreadable track must still stop export.
+  fun probeIfPresent(file: File, video: Boolean): Map<String, Double>? {
     val extractor = MediaExtractor()
     try {
       extractor.setDataSource(file.path)
@@ -43,7 +47,7 @@ internal object LocalMedia {
       val tracks = (0 until extractor.trackCount).filter {
         extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith(prefix) == true
       }
-      val track = tracks.firstOrNull() ?: error("This file has no ${if (video) "video" else "audio"} track.")
+      val track = tracks.firstOrNull() ?: return null
       checkMp4MediaData(file)
       val format = extractor.getTrackFormat(track)
       extractor.selectTrack(track)

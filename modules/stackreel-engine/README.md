@@ -68,7 +68,11 @@ processes at startup. Copy the MP4 to a persistent destination before relying on
 
 ## Expo integration on Android
 
-The native Android build registers the same probe, thumbnail, preview, export and cancellation API. The mobile editor sends one video track, its transitions, text overlays and audio entries to Media3. Scrubbing decodes the source frames at the playhead and draws the resolved crop, transition and caption. Straight cuts play directly from the sources. On first Play, overlapping video layers can take a few seconds to prepare a compact playback movie with the export compositor. Subsequent playback of the same edit reuses it. Transformer encodes the final H.264 MP4 with AAC when the timeline has audible tracks. Drafts retain the resulting local file for sharing.
+The native Android build registers the same probe, thumbnail, preview, export and cancellation API. The mobile editor sends one video track, its transitions, text overlays and audio entries to Media3. Scrubbing decodes the source frames at the playhead and draws the resolved crop, transition and caption.
+
+Straight cuts normally play directly from the sources. On first Play, transitions and speed changes with audible footage can take a few seconds to prepare a compact playback movie. Subsequent playback of the same edit reuses it. Preview and export draw both sides of a slide or crossfade at the same reel frame. Audio changes speed while preserving pitch, then fades on the reel timeline. Clips without audio play silently. An unreadable audio track stops the render.
+
+Transformer encodes the final H.264 MP4 with AAC when the timeline has audible tracks. Drafts retain the resulting local file for sharing.
 
 Build the app with `pnpm --filter @stackreel/mobile android`. After the shared packages have built, run `./gradlew :stackreel-engine:connectedDebugAndroidTest` from `apps/mobile/android` with an emulator or phone connected for the gallery render tests.
 

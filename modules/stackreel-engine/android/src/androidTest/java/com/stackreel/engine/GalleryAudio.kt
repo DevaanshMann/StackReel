@@ -66,8 +66,11 @@ internal class AudioReading(private val frequencies: IntArray) {
   var peak = 0.0
     private set
 
-  fun add(sample: Double, seconds: Double) {
+  fun add(sample: Double, sampleRate: Int) {
     peak = max(peak, abs(sample))
+    // Use timestamps to select the window, but correlate the decoded samples on
+    // their PCM clock. An AAC padding adjustment can shift the last packet's PTS.
+    val seconds = count.toDouble() / sampleRate
     count++
     for (i in frequencies.indices) {
       val phase = 2 * PI * frequencies[i] * seconds
@@ -116,8 +119,7 @@ internal fun readAudio(file: File, frequencies: IntArray, vararg windows: LongRa
       }
       val id = decoder.dequeueOutputBuffer(info, 10_000)
       if (id < 0) continue
-      val window = windows.indexOfFirst { info.presentationTimeUs in it }
-      if (window >= 0 && info.size > 0) {
+      if (info.size > 0) {
         val bytes = decoder.getOutputBuffer(id)!!.order(ByteOrder.nativeOrder())
         val outputFormat = decoder.outputFormat
         val floating = outputFormat.containsKey(MediaFormat.KEY_PCM_ENCODING) &&
@@ -128,8 +130,10 @@ internal fun readAudio(file: File, frequencies: IntArray, vararg windows: LongRa
         while (bytes.remaining() >= if (floating) 4 else 2) {
           val sample = if (floating) bytes.float.toDouble() else bytes.short.toDouble() / 32768.0
           if (sampleIndex % channels == 0) {
-            val seconds = info.presentationTimeUs / 1_000_000.0 + (sampleIndex / channels).toDouble() / rate
-            readings[window].add(sample, seconds)
+            // A decoded AAC buffer can straddle a short fade measurement window.
+            val timeUs = info.presentationTimeUs + (sampleIndex / channels) * 1_000_000.0 / rate
+            val window = windows.indexOfFirst { timeUs.toLong() in it }
+            if (window >= 0) readings[window].add(sample, rate)
           }
           sampleIndex++
         }
