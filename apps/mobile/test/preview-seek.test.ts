@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { accessiblePlayheadPercent, accessiblePlayheadTarget, createPreviewSeeker } from "../src/preview-seek";
+import {
+  accessiblePlayheadPercent,
+  accessiblePlayheadTarget,
+  createPreviewSeeker,
+  stepPlayhead,
+} from "../src/preview-seek";
 
 function setup() {
   const pending: { resolve: () => void; reject: (error: Error) => void }[] = [];
@@ -21,6 +26,36 @@ function setup() {
 }
 
 describe("preview seeking", () => {
+  it("steps from the displayed frame on either side of a rounded cut", () => {
+    expect(stepPlayhead(1.033332, 2, 30, 1)).toBe(1.033333);
+    expect(stepPlayhead(1.0333329, 2, 30, 1)).toBe(1.066667);
+    expect(stepPlayhead(1.066666, 2, 30, -1)).toBe(1);
+    expect(stepPlayhead(1.066667, 2, 30, -1)).toBe(1.033333);
+    expect(stepPlayhead(0.041667, 2, 24, 1)).toBe(0.083333);
+  });
+
+  it("clamps to pictures, including when the playhead is parked at the exclusive end", () => {
+    expect(stepPlayhead(0, 2, 30, -1)).toBe(0);
+    expect(stepPlayhead(2, 2, 30, -1)).toBe(1.933333);
+    expect(stepPlayhead(2, 2, 30, 1)).toBe(1.966667);
+    expect(stepPlayhead(0.033333, 0.066667, 30, 1)).toBe(0.033333);
+    expect(stepPlayhead(0.033333, 0.033333, 30, -1)).toBe(0);
+    expect(stepPlayhead(0, 0.033333, 30, 1)).toBe(0);
+    expect(stepPlayhead(0, 0, 30, 1)).toBe(0);
+  });
+
+  it("steps from the pending target during rapid taps and a reversal before the player catches up", async () => {
+    const { seeker, seek, onTarget, onReached, finish } = setup();
+    for (const direction of [1, 1, 1, -1] as const) {
+      seeker.jump(stepPlayhead(seeker.targetSeconds ?? 1, 2, 30, direction), 2, false);
+    }
+    expect(onTarget.mock.calls).toEqual([[1.033333], [1.066667], [1.1], [1.066667]]);
+    await finish();
+    await finish();
+    expect(seek.mock.calls).toEqual([[1.033333], [1.066667]]);
+    expect(onReached).toHaveBeenCalledExactlyOnceWith({ seconds: 1.066667, held: false, playing: false });
+  });
+
   it("waits for the reapplied cue and lets Play retry it after a failed initial seek", async () => {
     const { seeker, seek, onReached, onError, finish } = setup();
     seeker.jump(5, 8, false);
